@@ -50,6 +50,8 @@ pub struct Options {
 }
 
 struct Studio {
+    visuals: crate::visuals::Index,
+    tracks: crate::visuals::tracking::Tracks,
     fonts: Vec<crate::typography::Typeface>,
     study: crate::study::Report,
     styling: Mutex<()>,
@@ -139,7 +141,7 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
         let report = app.report.lock().map_err(failed)?.clone();
         let boards = db.picks().map_err(failed)?;
         Ok(Json(json!({
-            "items":items, "playable":playable, "boards":boards,
+            "items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
             "sync":report, "semantic":app.options.model.is_some(),"typography":!app.fonts.is_empty()
         })))
     })
@@ -242,7 +244,7 @@ async fn insights(State(app): State<App>, Path(id): Path<i64>) -> Web<Json<Value
         return Err(StatusCode::NOT_FOUND);
     }
     Ok(Json(
-        json!({"speech":db.speech(id).map_err(failed)?,"scenes":db.scenes(id).map_err(failed)?}),
+        json!({"visual":app.visuals.get(&id),"speech":db.speech(id).map_err(failed)?,"scenes":db.scenes(id).map_err(failed)?}),
     ))
 }
 
@@ -503,14 +505,26 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             }
         })
         .unwrap_or_default();
+    let db = Catalog::open(&path)?;
+    let (visuals, tracks) = if let Some(cache) = &options.cache {
+        let items = db.studio_items()?;
+        (
+            crate::visuals::load(cache, &db, &items, &study)?,
+            crate::visuals::tracking::load(cache, &items),
+        )
+    } else {
+        Default::default()
+    };
     let app = Arc::new(Studio {
+        visuals,
+        tracks,
         study,
         fonts,
         photography: Mutex::default(),
         styling: Mutex::default(),
         path: path.clone(),
         jobs: Mutex::default(),
-        db: Mutex::new(Catalog::open(&path)?),
+        db: Mutex::new(db),
         encoder: Mutex::new(Encoder::new(options.model.as_deref(), false)?),
         options,
         report: Mutex::new(Value::Null),
@@ -617,6 +631,8 @@ mod tests {
         let app = router(Arc::new(Studio {
             fonts: vec![],
             study: Default::default(),
+            visuals: Default::default(),
+            tracks: Default::default(),
             photography: Mutex::default(),
             styling: Mutex::default(),
             path: dir.path().join("studio.sqlite"),

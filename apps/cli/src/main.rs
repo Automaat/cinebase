@@ -16,6 +16,7 @@ mod timeline;
 mod titles;
 mod typography;
 mod vision;
+mod visuals;
 
 use anyhow::{Context, Result};
 use cinebase_catalog::{Catalog, inventory, scan};
@@ -50,6 +51,11 @@ enum Command {
     Draft(edit::Draft),
     /// Measure motion, exposure and texture on cached video at four samples per second
     Study(study::Study),
+    /// Index visual descriptions of local proxies for Studio
+    Visuals(visuals::Options),
+    /// Cache subject positions for automatic portrait framing
+    #[cfg(feature = "vision")]
+    Track(visuals::Options),
     /// Turn a story brief into a scored, frame-accurate edit
     Direct(direct::Direct),
     /// Propose a story brief from timed speech within a duration budget
@@ -196,6 +202,9 @@ fn main() -> Result<()> {
         Command::Reframe(o) => print_json(framing::reframe(&db, o)?),
         Command::Propose(o) => print_json(propose::propose(&db, o)?),
         Command::Direct(o) => print_json(direct::direct(&db, o)?),
+        #[cfg(feature = "vision")]
+        Command::Track(o) => print_json(visuals::tracking::index(&db, o)?),
+        Command::Visuals(o) => print_json(visuals::index(&db, o)?),
         Command::Study(o) => print_json(study::study(&db, o)?),
         Command::Draft(o) => print_json(edit::draft(&db, o)?),
         Command::Captions(o) => print_json(o.run(&db)?),

@@ -189,7 +189,7 @@ async function render() {
     }
     if (sequence !== request) return;
     const direct = items.filter((i) =>
-      [file(i), i.tags, ...i.keywords].some((x) =>
+      [file(i), i.tags, ...i.keywords, visualText(i.id)].some((x) =>
         x.toLowerCase().includes(q.toLowerCase()),
       ),
     );
@@ -522,22 +522,41 @@ setInterval(() => {
     reload();
 }, 45000);
 let insightRequest = 0;
+function visualText(id) {
+  const v = state.visuals?.[id];
+  return v ? [v.description, v.framing, v.motion].join(" · ") : "";
+}
 async function showInsights(id, ready) {
   const request = ++insightRequest;
   $("insights").hidden = true;
   $("insights").open = false;
   try {
-    const { speech, scenes } = await api("insights/" + id);
-    if (request !== insightRequest || (!speech.length && !scenes.length))
+    const { speech, scenes, visual } = await api("insights/" + id);
+    if (
+      request !== insightRequest ||
+      (!speech.length && !scenes.length && !visual)
+    )
       return;
     const labels = unique(scenes.map((s) => s.label)).slice(0, 4);
     $("scene").textContent = [
+      visual ? "Obraz · " + visual.score + "/100" : "",
       speech.length ? "Transkrypcja (" + speech.length + ")" : "",
       labels.length ? "Sugestie AI · " + labels.join(", ") : "",
     ]
       .filter(Boolean)
       .join("   /   ");
     $("cues").replaceChildren(
+      ...(visual
+        ? [
+            element(
+              "p",
+              visualText(id) +
+                (visual.preferred
+                  ? " · Lepszy dubel #" + visual.preferred
+                  : ""),
+            ),
+          ]
+        : []),
       ...speech.map((cue) => {
         const b = document.createElement("button");
         b.textContent = clock(cue.start_ms) + "   " + cue.text;

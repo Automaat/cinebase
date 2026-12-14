@@ -11,7 +11,7 @@ pub struct Reframe {
     pub output: PathBuf,
 }
 
-fn smooth(row: &[Option<f32>]) -> Result<Vec<f32>> {
+pub(crate) fn smooth(row: &[Option<f32>]) -> Result<Vec<f32>> {
     ensure!(
         row.len() <= 33 && row.iter().flatten().all(|x| (0.0..=1.0).contains(x)),
         "invalid framing samples"

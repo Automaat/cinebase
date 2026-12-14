@@ -131,7 +131,7 @@ fn material(db: &Catalog, pitches: &[Pitch], anchor: &Pitch, brief: &Brief) -> R
             let delta = at.abs_diff(t + l.start_ms / 1000);
             let required = p.asset == anchor.asset && l.start_ms == brief.hook;
             if (required || delta <= 5400) && l.text.len() <= 800 {
-                pool.push((!required, delta, l));
+                pool.push((!required, p.preferred.is_some(), delta, l));
             }
         }
     }
@@ -143,12 +143,12 @@ fn material(db: &Catalog, pitches: &[Pitch], anchor: &Pitch, brief: &Brief) -> R
                 .all(|t| anchor.lines.iter().any(|l| l.start_ms == *t)),
         "unknown omission"
     );
-    pool.sort_by_key(|(optional, gap, l)| (*optional, *gap, l.asset, l.start_ms));
+    pool.sort_by_key(|(optional, retake, gap, l)| (*optional, *retake, *gap, l.asset, l.start_ms));
     ensure!(pool.first().is_some_and(|x| !x.0), "missing quote");
     let mut quotes: Vec<Quote> = vec![];
     let mut counts = HashMap::<i64, usize>::new();
     let mut bytes = 0;
-    for (_, _, line) in pool {
+    for (_, _, _, line) in pool {
         let n = counts.entry(line.asset).or_default();
         if *n >= 6 || quotes.iter().any(|q| repeated(&q.text, &line.text)) {
             continue;
@@ -401,6 +401,11 @@ impl Job {
         previous: Option<&Decision>,
     ) -> Result<(Decision, Plan, bool)> {
         let mut prompt = self.material.prompt(&self.input.goal, review);
+        for (i, c) in self.material.inserts.iter().enumerate() {
+            if let Some(view) = self.app.visuals.get(&c.asset) {
+                prompt["inserts"][i]["visual"] = json!(view);
+            }
+        }
         if let Some(end) = self.end_id {
             prompt["required_last_quote"] = json!(end);
         }
@@ -471,6 +476,11 @@ impl Job {
             } else {
                 "rendering_revision"
             });
+            let tracked = if self.input.brief.auto_frame {
+                crate::visuals::tracking::apply(&mut plan, &self.app.tracks, None)
+            } else {
+                0
+            };
             self.cfg.render(
                 &self.db,
                 &self.input.brief.scope.collection,
@@ -479,7 +489,24 @@ impl Job {
                 stage.path(),
                 &output,
             )?;
-            let checks = assess(&output, &plan)?;
+            let mut checks = assess(&output, &plan)?;
+            checks["tracked"] = json!(tracked);
+            let text = decision
+                .beats
+                .iter()
+                .map(|b| self.material.quotes[b.quote - 1].text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            checks["visual"] = crate::visuals::review(
+                cache,
+                &output,
+                plan.shots.iter().map(|s| s.frames).sum(),
+                &text,
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("Visual review unavailable: {e}");
+                Value::Null
+            });
             let timeline=decision.beats.iter().map(|b|{
                 let line=&self.material.quotes[b.quote-1];
                 json!({"quote":b.quote,"text":line.text,"insert":b.insert,"seconds":line.frames.div_ceil(FPS)})
@@ -590,8 +617,27 @@ fn prepare(app: App, input: Input) -> Web<Job> {
     } else {
         None
     };
+    let relevant = material
+        .quotes
+        .iter()
+        .map(|q| q.asset)
+        .chain(material.inserts.iter().map(|i| i.asset))
+        .map(|asset| {
+            (
+                asset,
+                app.visuals.get(&asset),
+                if input.brief.auto_frame {
+                    app.tracks.get(&asset)
+                } else {
+                    None
+                },
+            )
+        })
+        .collect::<Vec<_>>();
     let mut id = digest(&(
-        "agent-v3",
+        "agent-v4",
+        &relevant,
+        crate::visuals::model::installed(cache),
         &input.brief,
         &input.goal,
         &input.revision,

@@ -232,10 +232,31 @@ Verify downloads before installation. The runtime executes with the Studio accou
 - Rust gathers up to 28 candidate quotes from eligible stories within 90 minutes of the selected line, in the same video collection. The pool excludes omitted lines and likely repeated takes, with a six-line cap per recording. A missing clock, an untranscribed recording or a shared phrase can exclude useful footage.
 - The model receives text, durations, recording IDs and optional insert labels. Rust resolves the returned IDs against the same SQLite snapshot, enforces the main quote, any pinned ending, at least two recordings and up to 45 seconds of speech. Checked cutaways are optional. A selected JPEG is shown in full for three seconds. The portrait slider applies to the main recording. Other clips use a center crop.
 - Studio renders the draft, samples its clean portrait at 4 Hz for clipping, brightness and loss of detail, then supplies the actual sequence and measurements to the revision pass. It allows up to three decisions per pass and rejects duplicate timelines. If the second pass exhausts the allowed choices, Rust tries a shorter selection or alternate inserts and marks the result as a rule-based variant. A job fails if there is no distinct valid edit. Both versions use source audio and existing captions. The comparison text comes from the actual quote IDs. A shorter cut can still lose context. Check names, captions, framing and meaning before approving.
-- The language model does not watch or listen to the rendered movie. Visual checks are heuristic. No external API or publishing step is involved.
+- The text model receives measurements and optional [visual observations](#visual-analysis). Neither model listens to audio. No external API or publishing step is involved.
 
 ### Agent API
 
 Use the [direction API](#direction-api) write headers and preview request. Discovery reports `agent` when the runtime, model and director config are present. The preview includes eligible `endings` with opaque IDs. Send the same `brief` and `revision` to `POST /api/direction/agent` with a top-level `goal` (up to 700 UTF-8 bytes) and optional `ending` ID. This starts the job. The endpoint does not accept paths, commands, model settings or arbitrary time ranges.
 
 `GET /api/direction/runs` reports the active stage and completed comparisons. The same choice endpoint and private review links work for agent cuts. An unchanged request reuses the saved pair. HTTP 409 indicates stale inputs or a busy renderer. HTTP 422 includes cases with no eligible second recording. A failed job leaves existing comparisons intact.
+
+## Visual analysis
+
+These optional passes use local video proxies. Use a private cache and the same catalog as Studio. Install FFmpeg, curl and the [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) from the runtime archive above as `agent/runtime/llama-server` with its sibling libraries. The visual pass runs offline on a private Unix socket. It exposes no additional TCP service.
+
+| Cache path | Source | SHA-256 |
+| --- | --- | --- |
+| `agent/vision.gguf` | [Qwen3VL-4B-Instruct-Q4_K_M.gguf](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/tree/1cd86afb9a95c410a6038ab3b40d8b578c892266) | `66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a` |
+| `agent/projector.gguf` | [mmproj-Qwen3VL-4B-Instruct-F16.gguf](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/tree/1cd86afb9a95c410a6038ab3b40d8b578c892266) | `256f3a43bd4205ffef48d6b92715e1e70b5b0e9aef06522584967513a9985331` |
+| `agent/yunet.onnx` | [OpenCV face_detection_yunet_2026may.onnx](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | `ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0` |
+
+```sh
+cinebase --db catalog.sqlite visuals /private/cache --limit 10
+cinebase --db catalog.sqlite track /private/cache --limit 10
+```
+
+- Omit the limit to finish indexing. Both commands also accept `--collection` or positional asset IDs. Only `track` requires the [vision build](VISION.md) and YuNet. Each command skips valid entries. Identity includes catalog metadata, proxy size and modification time. Move the relevant `visuals` or `tracks` directory aside before changing weights. Restart Studio after indexing.
+- Search Polish descriptions, framing and apparent motion in Studio. `GET /api/library` returns `visuals` by asset ID, and `GET /api/insights/{id}` includes `visual`. Four samples per clip can miss short actions. With matching study data, the score combines model quality (40%) and sharpness, exposure and stability (60%). Otherwise it uses the model alone.
+- Three shared four-word sequences within 20 minutes in the same collection flag a possible retake. Studio ranks the higher-scoring recording first and offers a link when both are eligible. Explicit selections take priority. Review similar takes for differences in meaning.
+- Set `brief.auto_frame` to true for face tracking in either direction workflow. Studio enables it when tracks are available. Moving the slider disables tracking. The renderer follows the largest confident face at two samples per second with smoothing. Sparse detections preserve the chosen crop. The source player shows the manual position. Check the rendered result for switches between people.
+- When the visual runtime is installed, the agent checks six frames from each captioned render for framing, caption visibility and variety. The first review informs revision. These estimates appear under **Źródła i kontrola obrazu**. If inference fails, measured checks and both edits remain available.
