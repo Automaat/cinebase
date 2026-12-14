@@ -1,0 +1,486 @@
+"use strict";
+
+(() => {
+  const panel = $("storyDesk"),
+    video = $("storyPlayer"),
+    make = $("storyMake");
+  let stories = [],
+    selected,
+    scope,
+    request,
+    previewId,
+    enabled = false,
+    loading = false,
+    history = { runs: [] },
+    scanId = 0,
+    planId = 0,
+    checkId = 0,
+    timer,
+    linked;
+  const item = (id) => state.items.find((i) => i.id === id);
+  const seconds = (n) =>
+    (n / 30).toLocaleString("pl-PL", { maximumFractionDigits: 1 }) + " s";
+  function count(n, one, few, many) {
+    if (n === 1) return "1 " + one;
+    const plural =
+      n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
+    return n + " " + (plural ? few : many);
+  }
+  const status = (text) => ($("storyStatus").textContent = text);
+  const heading = (p, start) => p.lines.find((l) => l.start_ms === start).text;
+  function image(src) {
+    const img = new Image();
+    img.alt = "";
+    img.loading = "lazy";
+    img.src = src;
+    return img;
+  }
+  function section(saved) {
+    $("storyLayout").hidden = saved;
+    $("storyLibrary").hidden = !saved;
+    $("storyBrowse").setAttribute("aria-pressed", !saved);
+    $("storySaved").setAttribute("aria-pressed", saved);
+    video.pause();
+    panel.scrollTop = 0;
+  }
+  function controls() {
+    const ready = history.runs.some((r) => r.id === previewId);
+    make.textContent = ready
+      ? "Porównaj gotowe wersje"
+      : loading || history.busy
+        ? "Trwa montaż…"
+        : "Montuj wersje";
+    make.disabled = !previewId || (!ready && (loading || history.busy));
+  }
+  function versions(r, ready) {
+    const grid = element("div", "");
+    grid.className = "storyVariants";
+    for (const v of r.cuts) {
+      const card = element("article", "");
+      const chosen = v.key === r.choice;
+      card.classList.toggle("chosen", chosen);
+      card.append(
+        element("small", v.key.toUpperCase() + " · " + seconds(v.frames)),
+        element("h3", v.label),
+      );
+      const strip = element("div", "");
+      strip.className = "storyStrip";
+      for (const s of v.shots) {
+        const insert = ready
+          ? null
+          : selected.pitch.cutaways.find((c) => c.asset === s.asset);
+        const thumb = image(
+          insert ? "/moment/" + insert.moment : "/image/" + s.asset,
+        );
+        thumb.title = "#" + s.asset + " · " + clock(s.start_ms);
+        strip.append(thumb);
+      }
+      card.append(
+        strip,
+        element(
+          "p",
+          count(v.quotes.length, "wypowiedź", "wypowiedzi", "wypowiedzi") +
+            " · " +
+            count(v.shots.length, "ujęcie", "ujęcia", "ujęć"),
+        ),
+      );
+      if (ready) {
+        const play = action("Podgląd", () => showCuts(null, v.slug, r));
+        play.className = "accent";
+        const pick = action(chosen ? "✓ Wybrano" : "Wybierz", async () => {
+          pick.disabled = true;
+          try {
+            await api("direction/" + r.id + "/choice", {
+              key: chosen ? null : v.key,
+            });
+            await refresh();
+          } catch {
+            status("Nie udało się zapisać wyboru.");
+            pick.disabled = false;
+          }
+        });
+        pick.setAttribute("aria-pressed", chosen);
+        card.append(play, pick);
+      } else {
+        const details = element("details", "");
+        details.append(element("summary", "Wypowiedzi"));
+        for (const t of v.quotes)
+          details.append(element("p", heading(selected.pitch, t)));
+        card.append(details);
+      }
+      grid.append(card);
+    }
+    return grid;
+  }
+  function library() {
+    const root = $("storyLibrary");
+    root.replaceChildren();
+    $("storySaved").textContent = "Wersje · " + history.runs.length;
+    const runs = [...history.runs].sort(
+      (a, b) => Number(b.id === linked) - Number(a.id === linked),
+    );
+    if (!runs.length)
+      root.append(
+        element(
+          "p",
+          history.busy
+            ? "Możesz zamknąć okno. Wersje pojawią się tutaj po zakończeniu montażu."
+            : "Tu znajdziesz gotowe wersje do porównania.",
+        ),
+      );
+    for (const r of runs) {
+      const group = element("section", "");
+      const href = element("a", "Link do porównania");
+      href.href = "#story-" + r.id;
+      group.append(
+        element(
+          "small",
+          r.brief.scope.collection +
+            " · " +
+            new Date(r.created * 1000).toLocaleString("pl-PL"),
+        ),
+        element("h2", r.title),
+        versions(r, true),
+        href,
+      );
+      root.append(group);
+    }
+    if (
+      linked &&
+      !runs.some((r) => r.id === linked) &&
+      linked !== history.running
+    )
+      root.prepend(element("p", "Nie znaleziono tego montażu."));
+  }
+  async function refresh() {
+    clearTimeout(timer);
+    const id = ++checkId;
+    try {
+      const data = await api("direction/runs");
+      if (id !== checkId || !panel.open) return;
+      history = data;
+      library();
+      controls();
+      status(
+        data.busy
+          ? "Trwa montaż na Macu. Możesz zamknąć okno."
+          : data.failed
+            ? "Ostatni montaż się nie udał. Sprawdź materiały i spróbuj ponownie."
+            : "",
+      );
+      if (data.busy) timer = setTimeout(refresh, 3000);
+    } catch {
+      if (id === checkId) status("Nie udało się pobrać gotowych wersji.");
+    }
+  }
+  function showLibrary(id) {
+    linked = id;
+    section(true);
+    library();
+    refresh();
+  }
+  function list() {
+    const q = $("storyFilter").value.trim().toLowerCase();
+    const matches = stories.filter(
+      ({ pitch: p }) =>
+        !q || p.lines.some((l) => l.text.toLowerCase().includes(q)),
+    );
+    $("storyCount").textContent =
+      matches.length + " z " + stories.length + " · według dopasowania";
+    $("storyList").replaceChildren(
+      ...matches.map((story) => {
+        const p = story.pitch;
+        const btn = action("", () => {
+          choose(story);
+          if (matchMedia("(max-width:760px)").matches)
+            $("storyDetail").scrollIntoView({ block: "start" });
+        });
+        const text = element("span", heading(p, p.hook));
+        const info = element(
+          "small",
+          date(item(p.asset)) +
+            " · " +
+            p.lines.length +
+            " wyp." +
+            (p.photo ? " · JPEG" : ""),
+        );
+        const block = element("div", "");
+        block.append(info, text);
+        btn.append(image("/image/" + p.asset), block);
+        btn.setAttribute("aria-pressed", story === selected);
+        return btn;
+      }),
+    );
+    if (!matches.length)
+      $("storyList").append(
+        element(
+          "p",
+          q
+            ? "Brak pasujących słów."
+            : "Potrzebne są wypowiedzi z transkrypcją oraz materiał na co najmniej dwa różne montaże.",
+        ),
+      );
+  }
+  const hook = () =>
+    Number($("storyQuotes").querySelector("input:checked[type=radio]").value);
+  async function plan() {
+    const n = ++planId;
+    previewId = null;
+    controls();
+    const p = selected.pitch;
+    const body = {
+      revision: selected.revision,
+      brief: {
+        scope,
+        asset: p.asset,
+        hook: hook(),
+        focus: Number($("storyFocus").value),
+        cutaways: [
+          ...$("storyImages").querySelectorAll("input:checked[data-clip]"),
+        ].map((c) => Number(c.value)),
+        photo: !!$("storyImages").querySelector("input:checked[data-photo]"),
+        omit: [
+          ...$("storyQuotes").querySelectorAll(
+            "input[type=checkbox]:not(:checked)",
+          ),
+        ].map((c) => Number(c.value)),
+      },
+    };
+    $("storyHeadline").textContent = heading(p, body.brief.hook);
+    $("storyPlan").replaceChildren();
+    if (!enabled) {
+      $("storyPlan").textContent = "Brak konfiguracji renderowania na Macu.";
+      return;
+    }
+    try {
+      const data = await api("direction", body);
+      if (n !== planId) return;
+      $("storyPlan").append(versions(data, false));
+      request = body;
+      previewId = data.id;
+      controls();
+    } catch (e) {
+      if (n === planId)
+        $("storyPlan").textContent =
+          e.status === 422
+            ? "Za mało materiału. Dodaj wypowiedź, zdjęcie lub przebitkę."
+            : e.status === 409
+              ? "Materiały się zmieniły. Otwórz ponownie Reżyserię."
+              : "Nie udało się przygotować planu.";
+    }
+  }
+  function choose(story) {
+    selected = story;
+    list();
+    const p = story.pitch,
+      src = item(p.asset);
+    $("storyDetail").hidden = false;
+    $("storyMeta").textContent = date(src) + " · " + label(src);
+    video.poster = "/image/" + p.asset;
+    video.src = "/video/" + p.asset;
+    video.currentTime = p.hook / 1000;
+    $("storyFocus").value = 50;
+    $("storyPosition").textContent = "50%";
+    crop();
+    $("storyQuotes").replaceChildren(
+      ...p.lines.map((l) => {
+        const row = element("div", "");
+        const radio = document.createElement("input"),
+          keep = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "storyHook";
+        radio.setAttribute("aria-label", "Główny cytat " + clock(l.start_ms));
+        radio.checked = l.start_ms === p.hook;
+        keep.type = "checkbox";
+        keep.checked = true;
+        keep.disabled = radio.checked;
+        keep.setAttribute("aria-label", "Uwzględnij " + clock(l.start_ms));
+        radio.value = keep.value = l.start_ms;
+        radio.onchange = () => {
+          for (const c of $("storyQuotes").querySelectorAll(
+            "input[type=checkbox]",
+          ))
+            c.disabled = false;
+          keep.checked = keep.disabled = true;
+          video.currentTime = l.start_ms / 1000;
+          plan();
+        };
+        keep.onchange = plan;
+        const text = action(clock(l.start_ms) + "  " + l.text, () => {
+          video.currentTime = l.start_ms / 1000;
+          video.play().catch(() => {});
+        });
+        row.append(keep, radio, text);
+        return row;
+      }),
+    );
+    const images = $("storyImages");
+    images.replaceChildren();
+    for (const c of [...p.cutaways, ...(p.photo ? [p.photo] : [])]) {
+      const card = element("label", "");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = true;
+      input.value = c.asset;
+      input.dataset[c.moment ? "clip" : "photo"] = "";
+      input.onchange = plan;
+      card.append(
+        image(c.moment ? "/moment/" + c.moment : "/image/" + c.asset),
+        input,
+        element(
+          "span",
+          (c.label || "Finał JPEG") +
+            " · " +
+            (c.gap > 0 ? "+" : "") +
+            Math.round(c.gap / 60) +
+            " min",
+        ),
+      );
+      images.append(card);
+    }
+    $("storyVisuals").hidden = !images.children.length;
+    plan();
+  }
+  async function discover() {
+    const id = ++scanId;
+    ++planId;
+    video.pause();
+    previewId = null;
+    stories = [];
+    $("storyFilter").value = "";
+    $("storyDetail").hidden = true;
+    $("storyList").replaceChildren();
+    $("storyCount").textContent = "Szukam historii…";
+    scope = {
+      collection: $("storySource").value,
+      photos: $("storyStills").value,
+      offset: Number($("storyZone").value),
+    };
+    if (!scope.collection) {
+      $("storyCount").textContent = "Brak lokalnych nagrań.";
+      return;
+    }
+    try {
+      const data = await api("direction?" + new URLSearchParams(scope));
+      if (id !== scanId) return;
+      stories = data.stories;
+      enabled = data.enabled;
+      if (stories.length) choose(stories[0]);
+      else list();
+    } catch {
+      if (id === scanId)
+        $("storyCount").textContent = "Nie udało się odczytać materiałów.";
+    }
+  }
+  function source() {
+    const c = $("storySource").value;
+    $("storyZone").value = discoverOffset(c);
+    $("storyStills").value = [...$("storyStills").options].some(
+      (o) => o.value === c,
+    )
+      ? c
+      : "";
+    discover();
+  }
+  function open(id) {
+    if (!panel.open) {
+      panel.showModal();
+      const videos = unique(
+        state.items
+          .filter((i) => state.playable.includes(i.id))
+          .map((i) => i.collection),
+      );
+      const photos = unique(
+        state.items
+          .filter((i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path))
+          .map((i) => i.collection),
+      );
+      options(
+        "storySource",
+        videos,
+        videos.includes($("source").value)
+          ? $("source").value
+          : videos.find((c) => c.includes("pocket")) || videos[0],
+      );
+      $("storyZone").replaceChildren(
+        ...[...$("photoOffset").options].map(
+          (o) => new Option(o.text, o.value),
+        ),
+      );
+      $("storyStills").replaceChildren(
+        new Option("Bez zdjęć", ""),
+        ...photos.map((c) => new Option(c, c)),
+      );
+      source();
+    }
+    if (id) showLibrary(id);
+    else {
+      section(false);
+      refresh();
+    }
+  }
+  make.onclick = async () => {
+    if (!previewId || make.disabled) return;
+    const id = previewId;
+    if (history.runs.some((r) => r.id === id)) return showLibrary(id);
+    loading = true;
+    controls();
+    try {
+      await api("direction", { ...request, render: id });
+      if (panel.open) {
+        history.busy = true;
+        showLibrary(id);
+      }
+    } catch (e) {
+      status(
+        e.status === 409
+          ? "Trwa inny montaż lub zmienił się plan. Otwórz ponownie Reżyserię."
+          : "Nie udało się uruchomić montażu.",
+      );
+    } finally {
+      loading = false;
+      controls();
+    }
+  };
+  function crop() {
+    const ratio = (9 * video.videoHeight) / (16 * video.videoWidth);
+    const focus = Number($("storyFocus").value) / 100;
+    const pos =
+      ratio < 1
+        ? Math.max(0, Math.min(1, (focus - ratio / 2) / (1 - ratio)))
+        : 0.5;
+    video.style.objectPosition = 100 * pos + "% center";
+  }
+  video.onloadedmetadata = crop;
+  $("storyFocus").oninput = (e) => {
+    ++planId;
+    crop();
+    $("storyPosition").textContent = e.target.value + "%";
+    previewId = null;
+    controls();
+  };
+  $("storyFocus").onchange = plan;
+  $("storyFilter").oninput = list;
+  $("storySource").onchange = source;
+  $("storyStills").onchange = $("storyZone").onchange = discover;
+  $("storyOpen").onclick = () => open();
+  $("storyClose").onclick = () => panel.close();
+  $("storyBrowse").onclick = () => section(false);
+  $("storySaved").onclick = () => showLibrary();
+  panel.onclose = () => {
+    ++planId;
+    ++scanId;
+    ++checkId;
+    clearTimeout(timer);
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  };
+  function route() {
+    const found = location.hash.match(/^#story-([a-f0-9]{64})$/);
+    if (found || location.hash === "#stories") open(found?.[1]);
+  }
+  window.addEventListener("hashchange", route);
+  if (state.items.length) route();
+  else window.addEventListener("cinebase-loaded", route, { once: true });
+})();

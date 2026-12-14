@@ -31,9 +31,49 @@ pub(super) struct Config {
     pub luts: BTreeMap<String, PathBuf>,
 }
 
+impl Config {
+    pub(super) fn render(
+        &self,
+        db: &Catalog,
+        collection: &str,
+        plan: &Plan,
+        cache: &std::path::Path,
+        staging: &std::path::Path,
+        output: &std::path::Path,
+    ) -> Result<()> {
+        let path = staging.join("plan.json");
+        fs::write(&path, serde_json::to_vec(plan)?)?;
+        Render {
+            plan: path,
+            cache: cache.to_owned(),
+            output: output.to_owned(),
+            masters: None,
+            font: None,
+            face: 0,
+            music: None,
+            luts: self
+                .luts
+                .get(collection)
+                .and_then(|p| p.parent().map(|p| p.to_owned())),
+            hd: false,
+        }
+        .render(db)?;
+        Captions {
+            folder: output.to_owned(),
+            font: Some(self.caption_font.clone()),
+            face: self.caption_face,
+            cues: None,
+        }
+        .run(db)?;
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Jobs {
     pub running: Option<i64>,
+    pub directing: Option<String>,
+    pub last_failure: Option<String>,
     pub failed: HashSet<i64>,
 }
 
@@ -342,27 +382,7 @@ fn generate(app: &App, id: i64) -> Result<()> {
         ensure!(!root.join(&slug).try_exists()?, "existing edit");
         plan.name = format!("{} · {}", b.title, v.to_ascii_uppercase());
         plan.shots[0] = opening;
-        let path = stage.path().join("plan.json");
-        fs::write(&path, serde_json::to_vec(&plan)?)?;
-        Render {
-            plan: path,
-            cache: cache.clone(),
-            output: output.clone(),
-            masters: None,
-            font: None,
-            face: 0,
-            music: None,
-            luts: lut.and_then(|p| p.parent().map(|p| p.to_owned())),
-            hd: false,
-        }
-        .render(&db)?;
-        Captions {
-            folder: output.clone(),
-            font: Some(cfg.caption_font.clone()),
-            face: cfg.caption_face,
-            cues: None,
-        }
-        .run(&db)?;
+        cfg.render(&db, &b.collection, &plan, cache, stage.path(), &output)?;
         outputs.push((output, root.join(slug)));
     }
     for (source, target) in outputs {
@@ -385,7 +405,7 @@ pub(super) async fn generate_ideas(State(app): State<App>, Path(id): Path<i64>) 
     }
     {
         let mut jobs = app.jobs.lock().map_err(failed)?;
-        if jobs.running.is_some() || ready(&app, id) {
+        if jobs.running.is_some() || jobs.directing.is_some() || ready(&app, id) {
             return Err(StatusCode::CONFLICT);
         }
         jobs.running = Some(id);

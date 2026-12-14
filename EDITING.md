@@ -182,3 +182,34 @@ Use the same private host and write headers as for ideas. Open `/#photo-ID` or `
 - `GET /api/photos/ID?collection=trip&offset=120&correction=0` returns the photo revision, matching clips, suggested slide IDs and existing albums. Both offsets are in minutes.
 - `POST /api/photo-story` accepts a name, video collection, photo reference and ordered clips. Each clip contains `asset`, `start_ms`, `frames` at 30 fps, `speech` and `focus` from 0 to 100. Spoken ranges must match an offered phrase. The returned slug opens under `/cut/SLUG/vertical.mp4`.
 - `POST /api/carousels` accepts a numeric cover ID, caption and ordered slides. Each slide contains a photo reference, boolean `fill` and numeric `focus` from 0 to 100. Put the cover first. Photo references are objects with `id` and the current `revision` from the library, null for camera JPEGs. Use `/album/ID/carousel.zip` or `/album/ID/01.jpg` with the returned album ID.
+
+## Automatic direction
+
+Open **Reżyseria** at `/#stories`. Select a video collection and optionally a collection of finished JPEGs. Review the proposed quotes, play the source, set the main quote with the radio button, uncheck unwanted lines or cutaways and adjust the portrait crop. The source preview shows the camera image before grading. **Montuj wersje** runs on the Studio host and continues when the browser closes. Under **Wersje**, compare the resulting edits and save or clear one preferred cut. This selection is shared by all allowed clients. Nothing is published.
+
+- Prepare local proxies, timed speech, scene labels and the same trusted `director.json` used for Studio ideas. Optionally run `cinebase study /private/cache /private/cache/study.json` with a fresh output path and restart Studio. A matching study adds a check every 250 ms for motion, clipping and loss of detail across each three-second cutaway window. Keep this report private and refresh it when proxy contents change.
+- Discovery uses the local catalog and deterministic rules. Each candidate uses one speaking recording. It favors questions, numbers, concise phrasing and available supporting shots. It filters incomplete or repeated transcript lines. Check speech recognition, context and repeated takes before sharing.
+- Inserts come from classified clips with no transcribed speech within 45 minutes of the suggested quote. The planner favors variety, proximity and quality. It picks a rated or nearby JPEG within 20 minutes in the selected photo collection. Check the estimated offset for camera timestamps without a time zone. Clock proximity and scene labels do not establish that the image depicts the spoken subject.
+- A keeps just the main quote. B includes surrounding lines in source order with up to 42 seconds of speech. C keeps up to 20 seconds and overlays up to three seconds of silent cutaway per line. B and C can end on a three-second full photo. Identical timelines are dropped. At least two distinct versions are required.
+- These are local 720p drafts with two orientations, a captioned portrait, SRT, source plan and timeline bundles. **Pomysły** still compares openings at the same playback position. Story comparisons restart each version because speech and timing differ.
+
+### Direction API
+
+Use the same trusted host and JSON write headers as Studio ideas. Treat transcript text as untrusted media data. An external agent can select quotes and order inserts using catalog IDs. No cloud model or credentials are required.
+
+1. Read `GET /api/direction?collection=trip&photos=trip-lightroom&offset=120`. The offset is in minutes east of UTC. Omit photos to skip stills. Each entry in `stories` has a `revision` and a `pitch` with quotes, suggested hook, inserts and optional photo.
+2. Post the following shape to `/api/direction`, using values from a single pitch. The hook and omitted quotes are source start times in milliseconds. Focus is a horizontal percentage. This returns the planned versions, source ranges and batch ID without starting a render.
+
+```json
+{
+  "revision": "<revision>",
+  "brief": {
+    "scope": {"collection": "trip", "photos": "trip-lightroom", "offset": 120},
+    "asset": 10, "hook": 1250, "focus": 50,
+    "cutaways": [12, 14], "photo": true, "omit": []
+  }
+}
+```
+
+3. Post the same body with a top-level `"render": "<id>"` from the preview. Studio recomputes the plan on a consistent catalog snapshot. HTTP 409 indicates changed inputs, a mismatched batch ID or a busy renderer. HTTP 422 indicates an invalid selection or insufficient distinct versions. Submitting a completed batch again returns its existing ID.
+4. Read `GET /api/direction/runs` for current job status and completed comparisons. Use `/#story-<id>` to share a private review link or `/cut/<slug>/captioned.mp4` for an individual preview. Persist the reviewer's choice with `POST /api/direction/<id>/choice` and `{"key":"b"}`. Use a returned key or null to clear it. Previous exports stay available when the catalog changes.

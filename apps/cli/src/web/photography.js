@@ -22,23 +22,6 @@
     img.src = src;
     return img;
   };
-  const discoverOffset = () => {
-    for (const i of state.items) {
-      if (i.collection !== $("photoVideos").value || !i.captured?.endsWith("Z"))
-        continue;
-      const parts = file(i).match(
-        /^DJI_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/,
-      );
-      if (!parts) continue;
-      const [y, m, d, h, min, s] = parts.slice(1).map(Number);
-      const delta =
-        (Date.UTC(y, m - 1, d, h, min, s) - Date.parse(i.captured)) / 60000;
-      const quarter = Math.round(delta / 15) * 15;
-      if (Math.abs(quarter) <= 840 && Math.abs(delta - quarter) < 1)
-        return quarter;
-    }
-    return 0;
-  };
   for (let n = -840; n <= 840; n += 15) {
     const time =
       String(Math.floor(Math.abs(n) / 60)).padStart(2, "0") +
@@ -74,7 +57,7 @@
       videos,
       videos.find((v) => v.includes("pocket")) || videos[0],
     );
-    $("photoOffset").value = discoverOffset();
+    $("photoOffset").value = discoverOffset($("photoVideos").value);
     $("photoAdjust").value = 0;
     $("photoEmpty").hidden = !!photos.length;
     $("photoChoice").hidden = !photos.length;
