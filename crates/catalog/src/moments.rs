@@ -67,6 +67,17 @@ fn lexical(field: &str, terms: &[String]) -> bool {
 impl Catalog {
     pub fn replace_moments(&mut self, asset: i64, model: &str, items: &[Moment]) -> Result<()> {
         let tx = self.0.transaction()?;
+        Self::write_moments(&tx, asset, model, items)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn write_moments(
+        tx: &rusqlite::Transaction<'_>,
+        asset: i64,
+        model: &str,
+        items: &[Moment],
+    ) -> Result<()> {
         ensure!(
             !items.is_empty() && !model.is_empty(),
             "no moments or model"
@@ -104,7 +115,6 @@ impl Catalog {
                 params![asset, s],
             )?;
         }
-        tx.commit()?;
         Ok(())
     }
 
@@ -139,14 +149,19 @@ impl Catalog {
                 offset,
             },
             Some(id),
+            None,
         )
     }
 
     pub fn moments(&self, query: &Query<'_>) -> Result<Vec<Hit>> {
-        self.rank(query, None)
+        self.rank(query, None, None)
     }
 
-    fn rank(&self, q: &Query<'_>, exclude: Option<i64>) -> Result<Vec<Hit>> {
+    pub fn studio_search(&self, query: &Query<'_>, kind: Option<&str>) -> Result<Vec<Hit>> {
+        self.rank(query, None, kind)
+    }
+
+    fn rank(&self, q: &Query<'_>, exclude: Option<i64>, kind: Option<&str>) -> Result<Vec<Hit>> {
         ensure!(
             (1..=50).contains(&q.limit) && q.offset <= 10000 && q.text.len() <= 512,
             "invalid query or page"
@@ -157,9 +172,9 @@ impl Catalog {
             !terms.is_empty() || vector.is_some(),
             "missing search terms"
         );
-        let mut stmt=self.0.prepare("SELECT m.id,a.id,a.kind,start_ms,end_ms,labels,transcript,a.tags,model,embedding
-            FROM moments m JOIN captures a ON m.asset=a.id WHERE (?1 IS NULL OR a.collection=?1) ORDER BY m.id")?;
-        let mut rows = stmt.query([q.collection])?;
+        let mut stmt=self.0.prepare("SELECT m.id,a.id,a.kind,m.start_ms,m.end_ms,m.labels,m.transcript,a.tags,m.model,m.embedding,a.digest
+            FROM moments m JOIN indexed_media a ON m.id=a.moment_id WHERE (?1 IS NULL OR a.collection=?1) AND (?2 IS NULL OR a.kind=?2 OR (?2='export' AND a.digest IS NOT NULL)) ORDER BY m.id")?;
+        let mut rows = stmt.query([q.collection, kind])?;
         let mut ranked = Vec::new();
         let mut seen = HashSet::new();
         while let Some(row) = rows.next()? {
@@ -203,6 +218,10 @@ impl Catalog {
             }
             if h.signals.is_empty() {
                 continue;
+            }
+            if !matches!(row.get_ref(10)?, rusqlite::types::ValueRef::Null) && exclude.is_none() {
+                h.score += 0.005;
+                h.signals.push("lightroom");
             }
             // Suppress repeated frames within one match set without collapsing different speech.
             use std::hash::{DefaultHasher, Hash, Hasher};

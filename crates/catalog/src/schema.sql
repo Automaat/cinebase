@@ -25,8 +25,22 @@ CREATE TABLE IF NOT EXISTS moments(
     preview BLOB NOT NULL, embedding BLOB NOT NULL, model TEXT NOT NULL,
     UNIQUE(asset,start_ms)
 );
+CREATE TABLE IF NOT EXISTS exports(
+    asset INTEGER PRIMARY KEY, digest TEXT NOT NULL, image BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS picks(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, board TEXT NOT NULL,
+    asset INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+    UNIQUE(board,asset,start_ms,end_ms)
+);
+CREATE VIEW IF NOT EXISTS indexed_media AS
+    SELECT c.*, m.id AS moment_id,m.start_ms,m.end_ms,l.metadata,
+        e.digest FROM captures c JOIN moments m ON m.asset=c.id
+        JOIN links target ON target.id=c.id JOIN links l ON l.id=target.target
+        LEFT JOIN exports e ON e.asset=c.id WHERE l.role!='raw';
 CREATE TRIGGER IF NOT EXISTS invalidate_replaced AFTER UPDATE OF bytes ON assets
 WHEN old.bytes != new.bytes BEGIN
     UPDATE links SET metadata=NULL WHERE id=new.id;
-    DELETE FROM moments WHERE asset=(SELECT owner FROM links WHERE id=new.id);
+    DELETE FROM moments WHERE asset=(SELECT owner FROM links WHERE id=new.id)
+        AND NOT EXISTS(SELECT 1 FROM exports WHERE asset=new.id);
 END;

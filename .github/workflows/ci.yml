@@ -28,7 +28,9 @@ jobs:
       - run: mise run ci
       - name: Check optional local inference
         if: runner.os == 'Linux'
-        run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+          cargo test --locked --workspace --all-features text_and_image_threads_share_ort
       - name: Exercise mixed-media review on Linux
         if: runner.os == 'Linux'
         run: |
@@ -46,3 +48,11 @@ jobs:
           mise run cinebase moments niebieski | jq -e '.[0].asset_id == 2'
           mise run cinebase selects "$RUNNER_TEMP/selects.html" 2 1 | jq -e '.previews == 2'
           mise run cinebase review demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/sheet.html" 2 1 | jq -e '.previews == 2'
+          mise run cinebase web-cache demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/proxies" | jq -e '.prepared == 2'
+          test -s "$RUNNER_TEMP/proxies/2.mp4"
+          cp "$RUNNER_TEMP/card/a.jpg" "$RUNNER_TEMP/card/skip.ARW"
+          mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.indexed == 1 and .failed == 0'
+          mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.unchanged == 1'
+          truncate -s 20 "$RUNNER_TEMP/card/a.jpg"
+          mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.failed == 1'
+          mise run cinebase moments czerwony --collection edits | jq -e '.[0].signals | index("lightroom") != null'

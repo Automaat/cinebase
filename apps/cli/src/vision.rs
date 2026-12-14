@@ -3,6 +3,15 @@ use anyhow::{Result, ensure};
 use ort::{session::Session, value::Tensor};
 use std::path::Path;
 
+#[cfg(feature = "vision")]
+fn environment() -> Result<&'static ort::environment::Environment> {
+    static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+        std::sync::OnceLock::new();
+    ENV.get_or_init(|| ort::init().build().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
 pub const MODEL: &str = "siglip2-base-patch16-224-int8";
 pub struct Encoder {
     #[cfg(feature = "vision")]
@@ -27,7 +36,7 @@ impl Encoder {
             });
         };
         let model = if image { "vision.onnx" } else { "text.onnx" };
-        let session = Session::builder(&ort::init().build()?)?
+        let session = Session::builder(environment()?)?
             .with_intra_threads(4)
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .commit_from_file(dir.join(model))?;
@@ -108,4 +117,14 @@ impl Encoder {
         }
         Ok(None)
     }
+}
+
+#[cfg(all(test, feature = "vision"))]
+#[test]
+fn text_and_image_threads_share_ort() {
+    let first = environment().unwrap();
+    let second = std::thread::spawn(|| environment().unwrap())
+        .join()
+        .unwrap();
+    assert!(std::ptr::eq(first, second));
 }

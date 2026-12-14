@@ -62,6 +62,12 @@ pub fn index(
     let mut count = 0;
     for id in ids {
         let mut asset = db.get(*id)?;
+        ensure!(
+            !db.variants(asset.id)?
+                .iter()
+                .any(|v| v.selected && v.role == "raw"),
+            "export a JPEG from Lightroom before analysis"
+        );
         if proxy {
             let rendition = db
                 .variants(*id)?
@@ -80,7 +86,7 @@ pub fn index(
     Ok(count)
 }
 
-fn decode(
+pub(crate) fn decode(
     asset: &cinebase_catalog::Asset,
     root: &Path,
     transcript: Option<&Path>,
