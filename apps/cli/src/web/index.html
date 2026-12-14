@@ -14,6 +14,7 @@
   <script src="/typography.js" defer></script>
   <script src="/photography.js" defer></script>
   <script src="/direction.js" defer></script>
+  <script src="/vlog.js" defer></script>
   <header>
     <div class="top">
       <strong class="brand"
@@ -91,6 +92,7 @@
       <div id="info" role="status"></div>
       <div class="storyActions">
         <button id="photoOpen" data-icon="photo">Fotografie</button>
+        <button id="vlogOpen">Vlog</button>
         <button id="storyOpen" class="accent" data-icon="play">
           Reżyseria
         </button>
@@ -156,6 +158,48 @@
         <summary id="scene"></summary>
         <div id="cues"></div>
       </details>
+    </div>
+  </dialog>
+  <dialog id="vlogDesk" aria-label="Vlog z podróży">
+    <div class="viewerTop">
+      <strong>Vlog z podróży</strong>
+      <button id="vlogClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="vlogBody">
+      <aside>
+        <label
+          >Tytuł filmu<input id="vlogName" maxlength="48" required
+        /></label>
+        <label>Nagrania<select id="vlogSource"></select></label>
+        <label>Zdjęcia JPEG<select id="vlogPhotos"></select></label>
+        <label>Strefa wyjazdu<select id="vlogOffset"></select></label>
+        <label
+          >Limit długości<select id="vlogLength">
+            <option value="120">2 min</option>
+            <option value="180">3 min</option>
+            <option value="300" selected>5 min</option>
+            <option value="420">7 min</option>
+            <option value="540">9 min</option>
+          </select></label
+        >
+        <label>Muzyka<select id="vlogTrack"></select></label>
+        <button id="vlogReset" hidden>Cofnij wykluczenia</button>
+        <small
+          >Jeden rozdział na dzień. Wybierz nagrania z co najmniej dwóch dni z
+          transkrypcją. Film może być krótszy od limitu.</small
+        >
+      </aside>
+      <section>
+        <div class="vlogSummary">
+          <div>
+            <small>PLAN MONTAŻU</small>
+            <h2 id="vlogTime"></h2>
+          </div>
+          <button id="vlogRender" class="accent" disabled>Montuj vlog</button>
+        </div>
+        <p id="vlogMessage" role="status"></p>
+        <div id="vlogChapters"></div>
+      </section>
     </div>
   </dialog>
   <dialog id="storyDesk" aria-label="Reżyseria">
@@ -404,7 +448,8 @@
         <button id="captioned" hidden>9:16 · Napisy</button>
         <a id="saveSrt" download hidden>Napisy SRT</a>
         <a id="saveCut" download>Pobierz MP4</a
-        ><a id="savePlan" download>Plan JSON</a>
+        ><a id="saveVlog" download hidden>Rozdziały i tekst</a>
+        <a id="savePlan" download>Plan JSON</a>
       </div>
     </div>
   </dialog>

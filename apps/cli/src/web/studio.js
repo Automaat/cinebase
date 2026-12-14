@@ -631,6 +631,8 @@ function screen(format, keepTime = false) {
   preview.src = root + format + ".mp4";
   $("saveCut").href = preview.src;
   $("savePlan").href = root + "edit.json";
+  $("saveVlog").hidden = !$("revision").value.startsWith("vlog-");
+  $("saveVlog").href = root + "vlog.json";
   for (const btn of $("compare").querySelectorAll("[data-slug]"))
     btn.setAttribute(
       "aria-pressed",

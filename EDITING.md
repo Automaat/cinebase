@@ -292,3 +292,32 @@ Open **Montaże**, select a finished edit, then **Dodaj animację**. Choose a fi
 
 - `GET /api/graphics` lists fonts and named routes without point data. Send `source` (cut slug), `font` (key), `title`, `kicker` and `route` (name or null) to `POST /api/graphics` with the Studio write headers. Use the same job status and cut links as for music.
 - The result is a preview with a copy of the source audio. Captions are drawn from existing cue text and timings using director settings. The map and its labels are visible in the movie. Keep the source bundle, atlas and fonts for future edits. Download `graphics.json` for the reusable settings. The original shot plan does not contain baked graphics.
+
+## Travel vlogs
+
+Open **Vlog** in Studio or use `/#vlog`. Prepare local proxies, scene analysis, transcripts and the [director settings](#automatic-direction). Choose a source collection, a photo collection, a trip time zone, a duration limit and optional [music](#music-in-studio). Review the excerpts, change chapter names or exclude a recording or photo before pressing **Montuj vlog**. The next plan can substitute other eligible material.
+
+- Each chapter uses a local calendar day. When there are too many days for the budget, the planner samples across the trip, including its first and last eligible days. It selects up to 14 days and six speech passages per day. At least two days and a minute of selected footage are required. The limit is a ceiling, not a target to fill with repeated material.
+- The planner uses transcript punctuation, shot quality and retake hints, then sorts selected passages chronologically. It draws from the direction candidates, reuses available face tracks and avoids repeating cutaways. This is a deterministic rough cut. Review names, continuity and transcription errors before exporting.
+- Up to one finished JPEG per selected day appears in its original framing. Ratings and exported revisions break ties. Select the Lightroom collection to use edited photographs. RAW files are excluded. With music the still gets a short interlude. Without music it covers the end of the last quote.
+- Studio renders 16:9 and 9:16 previews plus a captioned portrait, SRT and editable timelines. The player opens long cuts in landscape. Use chapter buttons to jump between days. Renders of at least one minute with multiple titles also include chapter markers in the MP4. **Rozdziały i tekst** downloads the chapter summary with speech source IDs and time ranges. Keep it private.
+- A render continues after the browser closes. Reopen **Montaże** for the result. A new edit keeps earlier versions available. [Travel graphics](#travel-graphics) can add an opening to a completed cut.
+
+### Vlog API
+
+Use Studio write headers and send a plan request to `POST /api/vlog`.
+
+```json
+{
+  "scope": {"collection":"journey","photos":"journey-exports","offset":120},
+  "title":"Eight days at sea",
+  "seconds":300,
+  "track":null,
+  "prefer":[],
+  "omit":[],
+  "titles":{}
+}
+```
+
+- Set `seconds` to 120–540 and `offset` to local minutes east of UTC. Omit music or use a filename from `GET /api/music`. Use asset IDs in `prefer` to prioritize eligible recordings and in `omit` to exclude material. Use the returned chapter `day` values as keys in `titles` to rename chapters. Day numbers count local calendar days since 1970-01-01.
+- Resubmit the request with `render` set to the preview's `id`. A changed plan or busy renderer returns HTTP 409. HTTP 422 indicates insufficient eligible footage. Check `GET /api/direction/runs` for the running or failed ID. A completed ID opens at `/#cut-ID`. Use `GET /cut/ID/vlog.json` for the chapter summary or `GET /cut/ID/edit.json` for exact shot timings after beat alignment.

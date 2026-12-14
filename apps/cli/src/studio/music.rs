@@ -28,7 +28,7 @@ pub(super) fn info(dir: &Path) -> Option<Mix> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
-fn tracks(cache: &Path) -> Vec<String> {
+pub(super) fn tracks(cache: &Path) -> Vec<String> {
     let dir = cache.join("music");
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return vec![];
@@ -59,7 +59,7 @@ pub(super) async fn list(State(app): State<App>) -> Web<Json<Vec<String>>> {
     Ok(Json(tracks(direction::cache(&app)?)))
 }
 
-struct Grid {
+pub(super) struct Grid {
     bpm: f64,
     phase: f64,
 }
@@ -102,7 +102,7 @@ fn tempo(onsets: &[f64]) -> Option<Grid> {
     best
 }
 
-fn analyze(path: &Path) -> Result<Option<Grid>> {
+pub(super) fn analyze(path: &Path) -> Result<Option<Grid>> {
     let out = ffmpeg()
         .args(["-protocol_whitelist", "file", "-i"])
         .arg(path)
@@ -137,7 +137,7 @@ fn analyze(path: &Path) -> Result<Option<Grid>> {
     Ok(tempo(&onsets))
 }
 
-fn align(plan: &mut Plan, g: &Grid) -> usize {
+pub(super) fn align(plan: &mut Plan, g: &Grid) -> usize {
     let period = 60. * f64::from(FPS) / g.bpm;
     let mut aligned = 0;
     let mut at = 0;
@@ -201,7 +201,7 @@ fn envelope(plan: &Plan) -> String {
     format!("1-0.72*min(1,{})", ramps.join("+"))
 }
 
-fn bed(source: &Path, out: &Path, plan: &Plan, frames: u32) -> Result<()> {
+pub(super) fn bed(source: &Path, out: &Path, plan: &Plan, frames: u32) -> Result<()> {
     let seconds = f64::from(frames) / f64::from(FPS);
     let mut cmd = ffmpeg();
     let filter = format!(

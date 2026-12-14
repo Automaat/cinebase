@@ -1782,3 +1782,139 @@ body:has(dialog[open]) {
 #artLegend {
   color: var(--gold);
 }
+
+#vlogDesk {
+  width: min(1050px, 96vw);
+  max-height: 94dvh;
+  overflow: auto;
+  background: var(--bg);
+}
+#vlogDesk .viewerTop {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.vlogBody {
+  display: grid;
+  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+  gap: 28px;
+  padding: 24px;
+}
+.vlogBody aside,
+.vlogBody article,
+.vlogBody label {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+}
+.vlogBody label {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.vlogBody input,
+.vlogBody select {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+.vlogBody small,
+.vlogBody p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.vlogBody article {
+  border-top: 1px solid var(--line);
+  padding: 20px 0;
+}
+.vlogBody summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.vlogBody details div {
+  border-left: 2px solid var(--line);
+  margin-top: 14px;
+  padding-left: 14px;
+}
+.vlogBody details p {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.vlogDay {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+.vlogDay input {
+  font-size: 17px;
+  font-weight: 600;
+  margin-top: 5px;
+}
+.vlogDay img,
+.vlogStill img {
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.vlogStill,
+.vlogSummary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.vlogStill img {
+  width: 68px;
+  object-fit: contain;
+  background: #111;
+}
+.vlogSummary {
+  justify-content: space-between;
+}
+.vlogSummary small {
+  color: var(--gold);
+  letter-spacing: 1px;
+  font-size: 11px;
+}
+.vlogSummary h2 {
+  margin: 5px 0;
+  font-size: 20px;
+}
+@media (max-width: 760px) {
+  .storyActions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    max-width: 100%;
+  }
+  .vlogBody {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
+    gap: 18px;
+  }
+  .vlogBody aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .vlogBody aside small,
+  .vlogBody aside button {
+    grid-column: 1/-1;
+  }
+  .vlogDay {
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .vlogDay input {
+    font-size: 15px;
+  }
+}

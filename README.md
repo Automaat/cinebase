@@ -37,6 +37,8 @@ Open [Reżyseria](EDITING.md#automatic-direction) to discover stories in local t
 
 The optional [local story agent](EDITING.md#local-story-agent) builds a narrative across recordings, checks the rendered draft and prepares a second cut for review. Add [visual analysis](EDITING.md#visual-analysis) to find actions in video, compare retakes, follow faces in portrait edits and inspect sample frames with a local vision model. [Score an edit](EDITING.md#music-in-studio) to align cutaways to beats and duck a local track under speech. [Travel graphics](EDITING.md#travel-graphics) add an animated title or regional route to both formats.
 
+Open [Vlog](EDITING.md#travel-vlogs) to turn several days of recordings and finished JPEGs into a chaptered film. Review quotes and photos before rendering both formats. The [vlog API](EDITING.md#vlog-api) exposes the same plan to agents.
+
 ## Cinebase Studio
 
 Studio serves a responsive Polish web library from the same Rust binary. It displays indexed photos and videos, with optional local SigLIP search. Keep the database, export directory and browser cache separate. Install FFmpeg with libx264 and AAC support.

@@ -73,7 +73,7 @@ pub(super) fn installed(cache: &Path) -> bool {
     base.join("runtime/llama-completion").is_file() && base.join("model.gguf").is_file()
 }
 
-fn repeated(a: &str, b: &str) -> bool {
+pub(super) fn repeated(a: &str, b: &str) -> bool {
     let words = |s: &str| {
         s.to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
