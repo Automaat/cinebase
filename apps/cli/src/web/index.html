@@ -9,6 +9,7 @@
   <title>Cinebase Studio</title>
   <link rel="stylesheet" href="/studio.css" />
   <script src="/studio.js" defer></script>
+  <script src="/typography.js" defer></script>
   <header>
     <div class="top">
       <strong class="brand"
@@ -196,7 +197,7 @@
   </dialog>
   <dialog id="screening" aria-label="Montaże">
     <div class="viewerTop">
-      <strong>Montaże</strong
+      <strong>Montaże</strong><button id="typeOpen" hidden>Typografia</button
       ><button id="dismissCut" data-icon="close" aria-label="Zamknij"></button>
     </div>
     <div class="stage">
@@ -217,6 +218,83 @@
         <a id="saveSrt" download hidden>Napisy SRT</a>
         <a id="saveCut" download>Pobierz MP4</a
         ><a id="savePlan" download>Plan JSON</a>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="typeLab" aria-label="Typografia">
+    <div class="viewerTop">
+      <strong>Typografia <span id="typeCut"></span></strong>
+      <button id="typeClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="typeGrid">
+      <div class="proof">
+        <div class="typeBar">
+          <span>PORÓWNANIE · 9:16</span>
+          <button id="typeLight">Jasny kadr</button>
+          <button id="typeDark">Ciemny kadr</button>
+        </div>
+        <div id="specimens"></div>
+        <video id="typeVideo" muted playsinline preload="auto" hidden></video>
+        <label class="typeScrub"
+          ><time id="typeTime">00:00</time
+          ><input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            id="typeSeek"
+            aria-label="Wybierz kadr"
+        /></label>
+        <label class="typeField"
+          >Tekst do porównania<select id="typeQuote"></select
+        ></label>
+        <p>
+          Wybierz kadr i wypowiedź do prób. W filmie napisy zachowają oryginalny
+          czas.
+        </p>
+      </div>
+      <div class="typeEditor">
+        <div class="typeBar">
+          <button id="typeZoom" aria-label="Wróć do dużego podglądu">
+            <canvas id="typeMini" width="270" height="480"></canvas>
+          </button>
+          <h2 id="typeName"></h2>
+          <button id="typeReset">Przywróć</button>
+        </div>
+        <label class="typeField"
+          >Tytuł otwierający · 3 s<input
+            id="typeText"
+            maxlength="64"
+            placeholder="Bez dodatkowego tytułu"
+        /></label>
+        <p id="typeLocked" hidden>
+          Tytuł jest już częścią obrazu. Możesz zmienić dialogi.
+        </p>
+        <div class="typeTabs">
+          <button id="typeDialogue">Dialogi</button
+          ><button id="typeTitle">Tytuł</button>
+        </div>
+        <label class="typeField"
+          >Krój i grubość<select id="typeFont"></select
+        ></label>
+        <div id="typeSliders"></div>
+        <label class="typeField"
+          >Tło<select id="typeBg">
+            <option value="plate">Ciemna belka</option>
+            <option value="shadow">Cień</option>
+            <option value="ink">Bursztynowa belka</option>
+          </select></label
+        >
+        <label class="typeCheck"
+          ><input type="checkbox" id="typeWrap" /> Podziel dłuższy tekst na dwa
+          wiersze</label
+        >
+        <button id="typeSave">Zapamiętaj styl na urządzeniu</button>
+        <button id="typeRender" class="accent">
+          Eksportuj nową wersję 9:16
+        </button>
+        <p role="status" id="typeStatus"></p>
+        <div id="typeVersions"></div>
       </div>
     </div>
   </dialog>
