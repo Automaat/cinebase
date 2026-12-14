@@ -1,12 +1,16 @@
 mod analyze;
 mod cache;
+mod direct;
 mod edit;
 mod enrich;
+mod framing;
 mod lightroom;
 mod mcp;
+mod propose;
 mod render;
 mod review;
 mod studio;
+mod study;
 mod timeline;
 mod titles;
 mod vision;
@@ -42,6 +46,14 @@ enum Command {
     Classify { model: PathBuf },
     /// Assemble a versioned plan from a board or ordered queries
     Draft(edit::Draft),
+    /// Measure motion, exposure and texture on cached video at four samples per second
+    Study(study::Study),
+    /// Turn a story brief into a scored, frame-accurate edit
+    Direct(direct::Direct),
+    /// Propose a story brief from timed speech within a duration budget
+    Propose(propose::Propose),
+    /// Smooth local tracking samples into a new plan for portrait framing
+    Reframe(framing::Reframe),
     /// Render two previews and editable timelines offline
     Render(render::Render),
     /// Inspect timed speech and scene suggestions
@@ -177,6 +189,10 @@ fn main() -> Result<()> {
         }
         Command::Transcribe(o) => print_json(enrich::transcribe(&mut db, o)?),
         Command::Classify { model } => print_json(enrich::classify(&mut db, &model)?),
+        Command::Reframe(o) => print_json(framing::reframe(&db, o)?),
+        Command::Propose(o) => print_json(propose::propose(&db, o)?),
+        Command::Direct(o) => print_json(direct::direct(&db, o)?),
+        Command::Study(o) => print_json(study::study(&db, o)?),
         Command::Draft(o) => print_json(edit::draft(&db, o)?),
         Command::Render(o) => print_json(o.render(&db)?),
         Command::Insights { id } => {

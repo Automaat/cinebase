@@ -549,6 +549,42 @@ async function showInsights(id, ready) {
 }
 
 const preview = $("preview");
+let revisions = [];
+function chapters(cut) {
+  const list = $("chapters");
+  list.replaceChildren();
+  list.hidden = cut.frames < 1800 || !cut.chapters.length;
+  if (list.hidden) return;
+  const entries = [...cut.chapters];
+  if (entries[0].frame > 0) entries.unshift({ frame: 0, title: "POCZĄTEK" });
+  for (const entry of entries) {
+    const button = document.createElement("button");
+    const start = entry.frame / 30;
+    button.dataset.start = String(start);
+    const time = document.createElement("time");
+    time.textContent = clock(start * 1000);
+    button.append(time, entry.title);
+    button.onclick = () => {
+      preview.onloadedmetadata = null;
+      preview.currentTime = start;
+      preview.play().catch(() => {});
+    };
+    list.append(button);
+  }
+}
+preview.ontimeupdate = () => {
+  const buttons = Array.from($("chapters").children);
+  const current = buttons.findLast(
+    (b) => Number(b.dataset.start) <= preview.currentTime + 0.001,
+  );
+  for (const b of buttons)
+    b.setAttribute("aria-current", String(current === b));
+};
+function openRevision() {
+  const cut = revisions.find((c) => c.slug === $("revision").value);
+  chapters(cut);
+  screen(cut.frames >= 1800 ? "landscape" : "vertical");
+}
 function screen(format, keepTime = false) {
   const root = "/cut/" + $("revision").value + "/";
   const position = keepTime ? preview.currentTime : 0;
@@ -576,18 +612,14 @@ $("cuts").onclick = async () => {
           ),
       ),
     );
-    screen("vertical");
+    revisions = cuts;
+    openRevision();
     $("screening").showModal();
   } catch {
     toast("Nie udało się pobrać montaży.");
   }
 };
-$("revision").onchange = () =>
-  screen(
-    $("vertical").getAttribute("aria-pressed") === "true"
-      ? "vertical"
-      : "landscape",
-  );
+$("revision").onchange = openRevision;
 for (const id of ["vertical", "landscape"])
   $(id).onclick = () => screen(id, true);
 $("dismissCut").onclick = () => $("screening").close();

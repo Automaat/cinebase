@@ -50,6 +50,9 @@ jobs:
           mise run cinebase review demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/sheet.html" 2 1 | jq -e '.previews == 2'
           mise run cinebase web-cache demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/proxies" | jq -e '.prepared == 2'
           test -s "$RUNNER_TEMP/proxies/2.mp4"
+          mise run cinebase study "$RUNNER_TEMP/proxies" "$RUNNER_TEMP/study.json" | jq -e '.videos == 1 and .samples >= 4'
+          printf '%s\n' '{"version":1,"name":"Demo","chapters":[{"shots":[{"frames":45,"assets":[1]}]}]}' | tee "$RUNNER_TEMP/brief.json"
+          mise run cinebase direct "$RUNNER_TEMP/brief.json" "$RUNNER_TEMP/study.json" "$RUNNER_TEMP/stills.json" | jq -e '.shots[0].zoom_to > 1'
           mise run cinebase draft demo "$RUNNER_TEMP/plan.json" --query czerwony --query niebieski | jq -e '(.shots | length) == 2 and .audio == []'
           mise run cinebase render "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/proxies" "$RUNNER_TEMP/cut" | jq -e '.frames == 120'
           for format in vertical landscape; do

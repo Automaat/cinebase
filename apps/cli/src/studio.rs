@@ -272,6 +272,12 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
         {
             continue;
         }
+        let modified = file
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |t| t.as_secs());
         let Some(plan) = std::fs::read(file)
             .ok()
             .and_then(|b| serde_json::from_slice::<crate::edit::Plan>(&b).ok())
@@ -279,9 +285,22 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
             continue;
         };
         let frames = plan.shots.iter().map(|s| u64::from(s.frames)).sum::<u64>();
-        list.push(json!({"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames}));
+        let mut chapters = vec![];
+        let mut start = 0_u64;
+        for shot in &plan.shots {
+            if !shot.title.trim().is_empty() {
+                chapters.push(json!({"frame":start,"title":shot.title}));
+            }
+            start += u64::from(shot.frames);
+        }
+        list.push(json!({"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
-    list.sort_by(|a, b| b["slug"].as_str().cmp(&a["slug"].as_str()));
+    list.sort_by(|a, b| {
+        b["modified"]
+            .as_u64()
+            .cmp(&a["modified"].as_u64())
+            .then_with(|| b["slug"].as_str().cmp(&a["slug"].as_str()))
+    });
     list
 }
 

@@ -2,6 +2,7 @@ use crate::vision::{Encoder, MODEL};
 use anyhow::{Context, Result, ensure};
 use cinebase_catalog::{Catalog, Pick, Query, Ranking};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -19,12 +20,47 @@ pub struct Plan {
     pub audio: Vec<Sound>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Default, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum Look {
     #[default]
     Native,
     LogPreview,
+    Lut {
+        name: String,
+        sha256: String,
+    },
+}
+
+impl Look {
+    pub fn from_lut(path: &Path) -> Result<Self> {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("missing LUT name")?;
+        ensure!(
+            path.extension().is_some_and(|ext| ext == "cube") && valid_name(name),
+            "use a safe name such as camera.cube"
+        );
+        let bytes = std::fs::read(path)?;
+        ensure!(
+            std::str::from_utf8(&bytes)?
+                .lines()
+                .any(|l| l.trim_start().starts_with("LUT_3D_SIZE")),
+            "expected 3D LUT"
+        );
+        Ok(Self::Lut {
+            name: name.to_string(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+        })
+    }
+}
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 fn center() -> f32 {
@@ -135,6 +171,14 @@ impl Plan {
                 s.title.len() <= 100 && s.subtitle.len() <= 120,
                 "oversized title"
             );
+            if let Look::Lut { name, sha256 } = &s.look {
+                ensure!(
+                    valid_name(name)
+                        && sha256.len() == 64
+                        && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid LUT identity"
+                );
+            }
             total += s.frames;
         }
         ensure!(total <= 18000, "maximum preview is ten minutes");
