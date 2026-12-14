@@ -7,6 +7,9 @@ use std::{fs::File, io::BufReader, path::Path, process::Command};
 #[serde(default)]
 pub struct Metadata {
     pub camera: Option<String>,
+    pub rating: Option<i32>,
+    pub keywords: Vec<String>,
+    pub gps: Option<[f64; 2]>,
     pub captured: Option<String>,
     pub orientation: Option<u32>,
     pub rotation: Option<i64>,
@@ -101,6 +104,22 @@ pub fn probe(path: &Path, kind: &str) -> Result<Metadata> {
                 let text = |tag| {
                     field(tag).map(|f| f.display_value().to_string().trim_matches('"').to_owned())
                 };
+                let degrees = |tag, reference| -> Option<f64> {
+                    let exif::Value::Rational(r) = &field(tag)?.value else {
+                        return None;
+                    };
+                    let [d, m, s] = r.as_slice() else { return None };
+                    let angle = d.to_f64() + m.to_f64() / 60. + s.to_f64() / 3600.;
+                    let sign = match text(reference)?.as_str() {
+                        "N" | "E" => 1.,
+                        "W" | "S" => -1.,
+                        _ => return None,
+                    };
+                    angle.is_finite().then_some(angle * sign)
+                };
+                m.gps = degrees(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)
+                    .zip(degrees(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef))
+                    .map(|(lat, lon)| [lat, lon]);
                 m.camera = text(exif::Tag::Model);
                 m.captured = text(exif::Tag::DateTimeOriginal);
                 m.orientation = field(exif::Tag::Orientation).and_then(|f| f.value.get_uint(0));

@@ -1,0 +1,513 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const paths = {
+  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  bookmark: "M6 3h12v18l-6-4-6 4z",
+  plus: "M12 5v14M5 12h14",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+  photo: "M3 4h18v16H3z M3 16l6-6 5 5 3-3 4 4 M16 8h.1",
+  video: "M2 5h14v14H2z M16 10l6-4v12l-6-4",
+  sort: "M4 5h11M4 10h8M4 15h5 M18 5v14m-4-4 4 4 4-4",
+  dense: "M3 3h18v18H3z M9 3v18 M15 3v18 M3 9h18 M3 15h18",
+  play: "M6 4v16l13-8z",
+  check: "M4 12l5 5L20 6",
+  left: "M15 5l-7 7 7 7",
+  right: "M9 5l7 7-7 7",
+  close: "M5 5l14 14M5 19 19 5",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  refresh: "M20 5v6h-6 M20 11a8 8 0 1 0-1 6",
+};
+const icon = (name) =>
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="' +
+  paths[name] +
+  '"/></svg>';
+document
+  .querySelectorAll("[data-icon]")
+  .forEach((b) => b.insertAdjacentHTML("afterbegin", icon(b.dataset.icon)));
+const state = {
+  items: [],
+  playable: [],
+  boards: [],
+  filter: "all",
+  saved: false,
+  desc: true,
+  board: "Moja selekcja",
+  limit: 40,
+};
+let visible = [],
+  current,
+  sequence = 0,
+  timer,
+  toastTimer,
+  stopAt = null;
+const player = $("player");
+const unique = (items) => [...new Set(items)];
+const boardPicks = () => state.boards.filter((p) => p.board === state.board);
+const same = (a, b) =>
+  a.asset === b.asset &&
+  a.start_ms === b.start_ms &&
+  a.end_ms === b.end_ms &&
+  a.board === b.board;
+const selected = (p) => state.boards.some((b) => same(p, b));
+const file = (i) => i.path.split("/").pop();
+const label = (i) => file(i).replace(/^DJI_\d+_(\d+)_D\.\w+$/i, "DJI $1");
+const clock = (ms) =>
+  [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+const span = (p) => clock(p.start_ms) + " – " + clock(p.end_ms);
+const date = (i) =>
+  i.captured?.slice(0, 10).split("-").reverse().join(".") || "";
+const options = (id, names, value) =>
+  $(id).replaceChildren(
+    ...names.map((n) => new Option(n, n, false, n === value)),
+  );
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 3000);
+}
+async function api(url, body) {
+  const res = await fetch(
+    "/api/" + url,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Cinebase": "1" },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
+  if (!res.ok) throw Error("Żądanie nie powiodło się");
+  return res.json();
+}
+function updateBoards() {
+  const names = unique([
+    "Moja selekcja",
+    state.board,
+    ...state.boards.map((p) => p.board),
+  ]);
+  for (const id of ["boards", "destination"]) options(id, names, state.board);
+  $("badge").textContent = boardPicks().length;
+  $("download").disabled = !boardPicks().length;
+}
+async function load() {
+  const data = await api("library");
+  if ($("viewer").open) return;
+  const source = $("source").value;
+  Object.assign(state, data);
+  const names = unique(state.items.map((i) => i.collection)).sort();
+  options("source", ["Wszystkie źródła", ...names], source);
+  $("source").options[0].value = "";
+  const prefix = unique(names.map((n) => n.split("-")[0]));
+  state.name =
+    prefix.length === 1
+      ? prefix[0][0].toUpperCase() + prefix[0].slice(1)
+      : "Biblioteka";
+  $("sync").className =
+    "status " +
+    (data.sync?.error || data.sync?.failed
+      ? "error"
+      : data.sync
+        ? "ready"
+        : "");
+  $("report").textContent = !data.sync
+    ? "Folder nieaktywny lub trwa pierwszy skan."
+    : data.sync.error
+      ? "Nie można odczytać folderu."
+      : "Skan co 30 s. W bibliotece: " +
+        data.items.filter((i) => i.revision).length +
+        " zdjęć z Lightrooma. Pominięte przy ostatnim skanie: " +
+        data.sync.failed +
+        ".";
+  updateBoards();
+  await render();
+}
+function entry(item, hit) {
+  const pick = {
+    board: state.board,
+    asset: item.id,
+    start_ms: hit?.start_ms ?? 0,
+    end_ms: hit?.end_ms ?? item.duration,
+  };
+  return { item, pick, moment: hit?.moment_id };
+}
+async function render() {
+  const request = ++sequence;
+  const q = $("query").value.trim();
+  if ($("viewer").open) return;
+  const source = $("source").value;
+  const items = state.items.filter(
+    (i) =>
+      (!source || source === i.collection) &&
+      (state.filter === "all" ||
+        state.filter === i.kind ||
+        (state.filter === "export" && i.revision)),
+  );
+  const byId = new Map(items.map((i) => [i.id, i]));
+  $("all").setAttribute("aria-pressed", !state.saved);
+  $("saved").setAttribute("aria-pressed", state.saved);
+  $("boardbar").hidden = !state.saved;
+  $("kicker").textContent = state.saved
+    ? "Selekcje"
+    : state.name === "Biblioteka"
+      ? "Cinebase Studio"
+      : "Biblioteka";
+  $("title").textContent = state.saved ? state.board : state.name;
+  $("sort").disabled = !!q || state.saved;
+  $("sort").innerHTML =
+    icon("sort") +
+    (q
+      ? "Trafność"
+      : state.saved
+        ? "Kolejność dodania"
+        : state.desc
+          ? "Najnowsze"
+          : "Najstarsze");
+  let list;
+  if (q) {
+    $("info").textContent = "Wyszukiwanie…";
+    visible = [];
+    draw();
+    let hits;
+    const params = new URLSearchParams({ q });
+    if (source) params.set("collection", source);
+    if (state.filter !== "all") params.set("kind", state.filter);
+    try {
+      hits = await api("search?" + params);
+    } catch {
+      if (sequence === request)
+        $("info").textContent =
+          "Nie udało się wyszukać. Spróbuj krótszej frazy.";
+      return;
+    }
+    if (sequence !== request) return;
+    const direct = items.filter((i) =>
+      [file(i), i.tags, ...i.keywords].some((x) =>
+        x.toLowerCase().includes(q.toLowerCase()),
+      ),
+    );
+    const exact = new Set(direct.map((i) => i.id));
+    list = direct
+      .map((i) => entry(i))
+      .concat(
+        hits
+          .filter((h) => byId.has(h.asset_id) && !exact.has(h.asset_id))
+          .map((h) => entry(byId.get(h.asset_id), h)),
+      );
+  } else {
+    list = items
+      .sort(
+        (a, b) =>
+          Number(!!b.revision) - Number(!!a.revision) ||
+          (state.desc ? -1 : 1) *
+            ((a.captured || "").localeCompare(b.captured || "") || a.id - b.id),
+      )
+      .map((i) => entry(i));
+  }
+  if (state.saved) {
+    const ids = new Set(list.map((e) => e.item.id));
+    list = boardPicks()
+      .filter((p) => ids.has(p.asset))
+      .map((p) => entry(byId.get(p.asset), p));
+  }
+  visible = list;
+  const movies = list.filter((e) => e.item.kind === "video").length;
+  $("info").textContent = !list.length
+    ? state.saved
+      ? "Brak pasujących pozycji. Dodaj kadry z biblioteki przyciskiem +."
+      : state.filter === "export"
+        ? "Brak eksportów. Zapisz pierwsze zdjęcie JPEG w folderze Lightrooma."
+        : "Brak materiałów dla tych filtrów."
+    : q
+      ? "Wyniki: " +
+        list.length +
+        " · " +
+        (state.semantic ? "Obraz i tekst" : "Tekst")
+      : "Wideo: " + movies + "   ·   Zdjęcia: " + (list.length - movies);
+  draw();
+}
+function draw() {
+  $("gallery").replaceChildren(...visible.slice(0, state.limit).map(tile));
+  $("more").hidden = visible.length <= state.limit;
+}
+function tile(e, index) {
+  const { item: i, pick: p, moment } = e;
+  const photo = i.kind === "photo";
+  const f = document.createElement("figure");
+  const b = document.createElement("button");
+  b.className = "tile";
+  b.innerHTML =
+    '<span class="frame"><img loading="lazy" alt=""><span class="stamp"></span></span><span class="caption"><b></b><time></time></span>';
+  const pic = b.querySelector("img");
+  pic.src =
+    moment && !photo
+      ? "/moment/" + moment
+      : "/image/" + i.id + "?v=" + (i.revision || "");
+  if (moment && !photo) pic.className = "square";
+  const range = moment || p.start_ms || p.end_ms !== i.duration;
+  b.querySelector(".stamp").innerHTML =
+    icon(photo ? "photo" : "play") +
+    (photo
+      ? i.revision
+        ? "Lightroom"
+        : "JPEG"
+      : range
+        ? span(p)
+        : clock(i.duration));
+  b.querySelector("b").textContent = label(i);
+  b.querySelector("time").textContent = date(i);
+  b.onclick = () => openItem(index);
+  const mark = document.createElement("button");
+  const active = selected(p);
+  mark.className = "mark";
+  mark.setAttribute("aria-pressed", active);
+  mark.setAttribute(
+    "aria-label",
+    (active ? "Usuń z selekcji " : "Dodaj do selekcji ") +
+      state.board +
+      " · " +
+      label(i),
+  );
+  mark.title = mark.getAttribute("aria-label");
+  mark.innerHTML = icon(active ? "check" : "plus");
+  mark.onclick = async () => {
+    mark.disabled = true;
+    await toggle(p);
+    mark.disabled = false;
+  };
+  f.append(b, mark);
+  return f;
+}
+async function toggle(p) {
+  const keep = !selected(p);
+  try {
+    state.boards = await api("pick", [p, keep]);
+    updateBoards();
+    if ($("viewer").open) {
+      updateSave();
+      $("problem").textContent = keep
+        ? "Zapisano w selekcji „" + p.board + "”."
+        : "Usunięto z selekcji.";
+    } else {
+      toast((keep ? "Dodano do: " : "Usunięto z: ") + p.board);
+      if (state.saved) await render();
+      else draw();
+    }
+  } catch {
+    if ($("viewer").open)
+      $("problem").textContent = "Nie można zapisać. Sprawdź zakres.";
+    else toast("Nie udało się zmienić selekcji.");
+  }
+}
+function readPick() {
+  const { item: i } = visible[current];
+  const ms = (id) => Math.round($(id).valueAsNumber * 1000);
+  return {
+    board: state.board,
+    asset: i.id,
+    start_ms: i.kind === "photo" ? 0 : ms("start"),
+    end_ms: i.kind === "photo" ? 1 : ms("end"),
+  };
+}
+function updateSave() {
+  const p = readPick();
+  const valid =
+    p.start_ms >= 0 &&
+    p.start_ms < p.end_ms &&
+    p.end_ms <= visible[current].item.duration;
+  $("save").disabled = $("play").disabled = !valid;
+  $("save").textContent = selected(p) ? "Usuń z selekcji" : "Dodaj do selekcji";
+  $("problem").textContent = valid ? "" : "Wybierz zakres w obrębie nagrania.";
+}
+function openItem(index) {
+  if (!visible[index]) return;
+  ++sequence;
+  current = index;
+  const { item: i, pick: p } = visible[current];
+  const video = i.kind === "video";
+  const ready = video && state.playable.includes(i.id);
+  stopAt = null;
+  player.pause();
+  player.removeAttribute("src");
+  player.hidden = !ready;
+  $("still").hidden = ready;
+  $("still").src = "/image/" + i.id;
+  $("trim").hidden = !video;
+  for (const key of ["play", "setIn", "setOut"]) $(key).hidden = !ready;
+  $("filename").textContent = file(i);
+  $("meta").textContent = [
+    i.collection,
+    i.camera,
+    i.captured?.slice(0, 19).replace("T", " "),
+    i.rating > 0 ? "★".repeat(i.rating) : "",
+    ...i.keywords,
+    video && !ready ? "Proxy niedostępne" : "",
+    i.tags,
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
+  $("prev").disabled = index === 0;
+  $("next").disabled = index === visible.length - 1;
+  $("start").value = p.start_ms / 1000;
+  $("end").value = p.end_ms / 1000;
+  $("start").max = $("end").max = i.duration / 1000;
+  if (ready) {
+    player.poster = $("still").src;
+    player.onloadedmetadata = () => {
+      player.currentTime = p.start_ms / 1000;
+    };
+    player.src = "/video/" + i.id;
+  }
+  updateSave();
+  if (!$("viewer").open) $("viewer").showModal();
+}
+$("play").onclick = () => {
+  const p = readPick();
+  stopAt = p.end_ms / 1000;
+  player.currentTime = p.start_ms / 1000;
+  player
+    .play()
+    .catch(() => ($("problem").textContent = "Nie można odtworzyć proxy."));
+};
+player.ontimeupdate = () => {
+  if (stopAt !== null && player.currentTime >= stopAt) {
+    player.pause();
+    stopAt = null;
+  }
+};
+for (const [id, input] of [
+  ["setIn", "start"],
+  ["setOut", "end"],
+]) {
+  $(id).onclick = () => {
+    $(input).value = Math.min(player.currentTime, Number($(input).max)).toFixed(
+      3,
+    );
+    updateSave();
+  };
+  $(input).oninput = updateSave;
+}
+$("prev").onclick = () => openItem(current - 1);
+$("next").onclick = () => openItem(current + 1);
+$("save").onclick = () => toggle(readPick());
+$("close").onclick = () => $("viewer").close();
+$("viewer").onclose = () => {
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  render();
+};
+function chooseBoard(name) {
+  state.board = name;
+  updateBoards();
+  if ($("viewer").open) updateSave();
+  else render();
+}
+for (const id of ["boards", "destination"])
+  $(id).onchange = (e) => chooseBoard(e.target.value);
+$("addBoard").onclick = $("create").onclick = () => {
+  $("boardName").value = "";
+  $("newBoard").showModal();
+  $("boardName").focus();
+};
+$("cancel").onclick = () => $("newBoard").close();
+$("boardForm").onsubmit = (e) => {
+  e.preventDefault();
+  const name = $("boardName").value.trim();
+  if (!name) return;
+  $("newBoard").close();
+  chooseBoard(name);
+};
+$("download").onclick = () => {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify({ version: 1, items: boardPicks() }, null, 2)], {
+      type: "application/json",
+    }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "cinebase-selection.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
+function changeView(saved) {
+  state.saved = saved;
+  $("source").value = "";
+  $("query").value = "";
+  $("filters").firstElementChild.click();
+}
+$("all").onclick = () => changeView(false);
+$("saved").onclick = () => changeView(true);
+$("filters").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.filter = b.dataset.filter;
+  for (const tab of $("filters").children)
+    tab.setAttribute("aria-pressed", tab === b);
+  state.limit = 40;
+  render();
+};
+$("source").onchange = () => render();
+$("sort").onclick = () => {
+  state.desc = !state.desc;
+  render();
+};
+$("density").onclick = () => $("gallery").classList.toggle("dense");
+$("more").onclick = () => {
+  state.limit += 40;
+  draw();
+};
+$("sync").onclick = () => $("imports").showModal();
+$("dismiss").onclick = () => $("imports").close();
+$("refresh").onclick = () => {
+  $("imports").close();
+  reload();
+};
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  clearTimeout(timer);
+  render();
+};
+$("query").oninput = () => {
+  clearTimeout(timer);
+  ++sequence;
+  visible = [];
+  draw();
+  $("info").textContent = "Wyszukiwanie…";
+  state.limit = 40;
+  timer = setTimeout(render, 240);
+};
+document.onkeydown = (e) => {
+  if (
+    e.target.matches("input,select") ||
+    $("newBoard").open ||
+    $("imports").open
+  )
+    return;
+  if ($("viewer").open) {
+    if (e.target === player) return;
+    if (e.key === "ArrowLeft") openItem(current - 1);
+    if (e.key === "ArrowRight") openItem(current + 1);
+  } else if (e.key === "/") {
+    e.preventDefault();
+    $("query").focus();
+  }
+};
+const reload = () =>
+  load().catch(
+    () =>
+      ($("info").textContent =
+        "Brak połączenia. Odśwież stronę, aby spróbować ponownie."),
+  );
+reload();
+setInterval(() => {
+  if (
+    !document.hidden &&
+    !document.querySelector("dialog[open]") &&
+    !document.activeElement.matches("input,select")
+  )
+    reload();
+}, 45000);

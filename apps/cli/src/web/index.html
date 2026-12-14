@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="pl">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#111214" />
+  <title>Cinebase Studio</title>
+  <link rel="stylesheet" href="/studio.css" />
+  <script src="/studio.js" defer></script>
+  <header>
+    <div class="top">
+      <strong class="brand"
+        ><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M2 7 28 1l1 6-26 6zm1 8h26v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z"
+          />
+          <path
+            fill="#101114"
+            d="M13 18v9l8-4.5zM8 5l4-1-2 7-4 1zm10-2 4-1-2 7-4 1z"
+          /></svg
+        >Cinebase</strong
+      >
+      <nav>
+        <button id="all" aria-pressed="true" data-icon="grid">Biblioteka</button
+        ><button id="saved" data-icon="bookmark">
+          Selekcje <span id="badge">0</span>
+        </button>
+      </nav>
+      <button class="status" id="sync" title="Import z Lightrooma">
+        <i></i><span>Lightroom</span>
+      </button>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <p id="kicker">BIBLIOTEKA</p>
+        <h1 id="title">Materiały</h1>
+      </div>
+      <form id="form" role="search">
+        <span data-icon="search"></span>
+        <input
+          id="query"
+          type="search"
+          aria-label="Szukaj w materiałach"
+          placeholder="Szukaj scen, miejsc, plików…"
+          maxlength="150"
+          autocomplete="off"
+        />
+        <kbd>/</kbd>
+      </form>
+    </div>
+    <div class="toolbar">
+      <div class="filters" id="filters">
+        <button data-filter="all" aria-pressed="true">Wszystko</button>
+        <button data-filter="video" data-icon="video">Wideo</button>
+        <button data-filter="photo" data-icon="photo">Zdjęcia</button>
+        <button data-filter="export">Lightroom</button>
+      </div>
+      <div class="tools">
+        <label id="sourceLabel"
+          ><select id="source" aria-label="Źródło"></select
+        ></label>
+        <button id="sort" title="Zmień kolejność" data-icon="sort">
+          Najnowsze
+        </button>
+        <button
+          id="density"
+          data-icon="dense"
+          title="Zmień wielkość miniatur"
+          aria-label="Zmień wielkość miniatur"
+        ></button>
+      </div>
+    </div>
+    <div id="boardbar" hidden>
+      <select id="boards" aria-label="Aktywna selekcja"></select
+      ><button id="create" data-icon="plus">Nowa</button
+      ><button id="download" data-icon="download">Eksport JSON</button>
+    </div>
+    <div id="info" role="status"></div>
+    <div id="gallery"></div>
+    <button id="more" hidden>Wczytaj więcej</button>
+  </main>
+  <dialog id="viewer">
+    <div class="viewerTop">
+      <strong id="filename"></strong
+      ><button id="prev" data-icon="left" aria-label="Poprzedni"></button
+      ><button id="next" data-icon="right" aria-label="Następny"></button
+      ><button id="close" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="stage">
+      <video id="player" controls playsinline preload="metadata" hidden></video
+      ><img id="still" alt="Podgląd" hidden />
+    </div>
+    <div class="details">
+      <div id="meta"></div>
+      <div id="trim">
+        <label
+          >Od
+          <input
+            type="number"
+            step="0.001"
+            min="0"
+            id="start"
+            aria-label="Początek w sekundach"
+          />
+          s</label
+        >
+        <button id="setIn">Ustaw początek</button>
+        <label
+          >Do
+          <input
+            type="number"
+            step="0.001"
+            min="0"
+            id="end"
+            aria-label="Koniec w sekundach"
+          />
+          s</label
+        >
+        <button id="setOut">Ustaw koniec</button>
+        <button id="play" data-icon="play">Odtwórz fragment</button>
+      </div>
+      <div class="actions">
+        <select id="destination" aria-label="Zapisz w selekcji"></select
+        ><button
+          id="addBoard"
+          data-icon="plus"
+          aria-label="Nowa selekcja"
+        ></button
+        ><button class="accent" id="save"></button>
+      </div>
+      <small id="problem" role="status"></small>
+    </div>
+  </dialog>
+  <dialog id="imports">
+    <div class="viewerTop">
+      <strong>Import z Lightrooma</strong
+      ><button id="dismiss" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="details">
+      <p id="report"></p>
+      <p>
+        Eksportuj gotowe zdjęcia jako JPEG w sRGB. Zachowaj nazwę pliku przy
+        poprawkach. RAW-y są pomijane.
+      </p>
+      <button id="refresh" data-icon="refresh">Odśwież bibliotekę</button>
+    </div>
+  </dialog>
+  <dialog id="newBoard">
+    <form class="details" id="boardForm">
+      <label for="boardName">Nazwa selekcji</label
+      ><input
+        id="boardName"
+        maxlength="45"
+        required
+        placeholder=" np. Rolka z rejsu"
+      />
+      <div class="actions">
+        <button type="button" id="cancel">Anuluj</button
+        ><button class="accent" type="submit">Utwórz</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</html>

@@ -27,6 +27,29 @@ mise run cinebase review trip /path/to/card selects.html 11 4
 
 Open the HTML file locally. Each tile contains an inline JPEG and the relative path. The file is private media. Existing output files are preserved. Check the JSON `unavailable` list for missing or undecodable assets. A review uses the first video frame and the system photo decoder on macOS, with an FFmpeg fallback. RAW support depends on installed decoders. No color transforms, semantic labels or final edits are applied.
 
+## Cinebase Studio
+
+Studio serves a responsive Polish web library from the same Rust binary. It displays indexed photos and videos, with optional local SigLIP search. Keep the database, export directory and browser cache separate. Install FFmpeg with libx264 and AAC support.
+
+```sh
+mise run cinebase scan trip /path/to/card --probe
+mise run cinebase search --collection trip
+# Substitute IDs of indexed media types present on this card.
+mise run cinebase analyze /path/to/card 4 11
+mise run cinebase web-cache trip /path/to/card /private/cache
+mise run cinebase lightroom trip-lightroom /path/to/exports
+mise run cinebase studio --cache /private/cache --exports /path/to/exports --collection trip-lightroom
+```
+
+Open [the local library](http://127.0.0.1:8787). Press `/` to search. Choose a clip to seek, set in and out times in seconds, and save the range to a named selection. The plus on a result saves that moment or the full item when browsing. Selections persist in SQLite across devices. The Selekcje tab exports ordered JSON with stable capture IDs and millisecond ranges. A photo uses the existing 1 ms marker. Set its display duration when composing an edit.
+
+- Use the [vision build](VISION.md) and add the same `--model /private/model` to `analyze`, `lightroom` and `studio` for text-to-image retrieval. Without it, search uses filenames, tags, keywords, labels and transcripts.
+- `web-cache` prepares JPEG posters and seekable H.264 MP4 files for indexed captures. It prefers compatible LRF files. Rerun after indexing more clips. Use a private cache per database and keep it outside the source tree. Only browser derivatives belong there. No grade is applied.
+- The Lightroom directory can be a local export folder or a local mirror of a NAS folder. Configure file transfer separately. Use a dedicated collection for each export root. Studio rescans every 30 s, and the library refreshes while idle. The one-shot command always checks content hashes. The watcher skips unchanged size and modification time between passes. Run the command explicitly if a sync client preserves both.
+- Export JPEG in sRGB. Capture time, camera, orientation, GPS, embedded XMP subject keywords and rating are read when present. GPS stays in local metadata. Studio serves re-encoded images. Indexing skips RAW files. Existing RAW inventory remains available for file lookup. Visual analysis rejects selected RAW variants.
+- Re-export to the same relative path to update a photo. New previews, searchable keywords and embeddings publish together. An invalid JPEG leaves the previous version intact. Removing a JPEG from the source directory keeps the indexed copy. Lightroom matches receive a small ranking boost of 0.005.
+- Studio listens on IPv4 loopback by default. To allow explicit Tailscale devices, add `--tail-ip 100.64.0.1 --peer 100.64.0.2`, replacing the example values with the server and client Tailscale IPv4 addresses. Repeat `--peer` for additional clients. Open the numeric server address on the same port. Use trusted devices and tailnet access rules. All allowed clients can read the library and edit selections. There are no separate user accounts. Do not forward the port or expose it publicly.
+
 ## Catalog behavior
 
 - The default database is `cinebase.sqlite` in the working directory. Set `CINEBASE_DB` or pass `--db /local/path/catalog.sqlite` before the command to reuse a local database. Keep SQLite and its WAL on local storage outside the media tree.

@@ -5,6 +5,7 @@ mod inventory;
 mod metadata;
 mod moments;
 mod queue;
+mod studio;
 pub use captures::Variant;
 pub use inventory::probe_entries;
 pub use inventory::{Entry, inventory, scan};
@@ -12,6 +13,7 @@ pub use metadata::Metadata;
 pub use metadata::probe;
 pub use moments::{Hit, Moment, Query, Ranking};
 pub use queue::{Job, ManifestFile};
+pub use studio::{Export, Pick, StudioItem, is_jpeg, xmp};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, params};
@@ -71,7 +73,7 @@ impl Catalog {
 
     pub fn read_only(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        db.prepare("SELECT * FROM captures LIMIT 0")
+        db.prepare("SELECT * FROM indexed_media LIMIT 0")
             .context("run stats once to upgrade the catalog")?;
         Ok(Self(db))
     }

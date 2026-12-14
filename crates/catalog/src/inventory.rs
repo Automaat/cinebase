@@ -11,6 +11,12 @@ pub struct Entry {
     pub metadata: Option<crate::Metadata>,
 }
 
+impl Entry {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
 pub(crate) fn entry(path: &Path, size: u64) -> Result<Option<Entry>> {
     let path = path.strip_prefix(".").unwrap_or(path);
     ensure!(

@@ -51,6 +51,9 @@ fn identity(name: &str, kind: &str) -> (String, &'static str) {
 
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
+    if !tx.table_exists(None, "exports")? {
+        tx.execute_batch("DROP TRIGGER IF EXISTS invalidate_replaced")?;
+    }
     tx.execute_batch(include_str!("schema.sql"))?;
     let missing = tx
         .prepare(

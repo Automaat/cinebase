@@ -1,6 +1,9 @@
 mod analyze;
+mod cache;
+mod lightroom;
 mod mcp;
 mod review;
+mod studio;
 mod vision;
 
 use anyhow::{Context, Result};
@@ -74,6 +77,21 @@ enum Command {
         #[arg(required=true,num_args=1..=100)]
         moment_ids: Vec<i64>,
     },
+    /// Index only finished Lightroom JPEG exports and refresh changed files
+    Lightroom {
+        collection: String,
+        root: PathBuf,
+        #[arg(long)]
+        model: Option<PathBuf>,
+    },
+    /// Generate private browser proxies and posters for an indexed collection
+    WebCache {
+        collection: String,
+        root: PathBuf,
+        output: PathBuf,
+    },
+    /// Run the private web library and optional Lightroom watcher
+    Studio(studio::Options),
     /// Serve read-only search over MCP stdio
     Mcp {
         #[arg(long)]
@@ -125,6 +143,9 @@ fn main() -> Result<()> {
     let args = Cli::parse();
     if let Command::Mcp { model } = args.command {
         return mcp::serve(&args.db, model.as_deref());
+    }
+    if let Command::Studio(options) = args.command {
+        return studio::serve(args.db, options);
     }
     let mut db = Catalog::open(&args.db).context("open local catalog")?;
     match args.command {
@@ -195,7 +216,23 @@ fn main() -> Result<()> {
         Command::Selects { output, moment_ids } => {
             print_json(review::selects(&db, &output, &moment_ids)?)
         }
-        Command::Mcp { .. } => unreachable!(),
+        Command::WebCache {
+            collection,
+            root,
+            output,
+        } => print_json(cache::build(&db, &collection, &root, &output)?),
+        Command::Lightroom {
+            collection,
+            root,
+            model,
+        } => print_json(lightroom::sync(
+            &mut db,
+            &collection,
+            &root,
+            model.as_deref(),
+            &mut lightroom::Seen::default(),
+        )?),
+        Command::Studio(_) | Command::Mcp { .. } => unreachable!(),
         Command::Import { collection } => {
             print_json(db.import(&collection, &inventory(std::io::stdin().lock())?)?)
         }
