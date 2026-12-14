@@ -282,6 +282,7 @@ impl Director<'_> {
                     title: beat.title,
                     subtitle: beat.subtitle,
                     fade_out: false,
+                    fit: false,
                 });
                 at += beat.frames;
             }

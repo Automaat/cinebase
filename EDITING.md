@@ -157,3 +157,28 @@ Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts
 - Pick a representative quote. The comparison holds it and the opening title on screen for legibility checks. Export uses the reviewed cues and shows the optional heading for the first three seconds. Clear the heading to omit it. A title or subtitle already baked into any opening shot disables the extra heading.
 - Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. **Zapamiętaj styl** saves the two styles without the heading in the current browser and origin. **Przywróć** restores a preset.
 - **Eksportuj nową wersję 9:16** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design while the same font versions remain installed. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+
+## Photography
+
+Use **Fotografie** in Studio or open a photo and select **Stwórz rolkę lub karuzelę**. Start with a Lightroom JPEG exported in sRGB with original capture time, or a camera JPEG with a prepared web cache. RAW files are excluded. Both outputs use the indexed Lightroom derivative or the camera JPEG cache. Large crops can upscale these images. Keep your full-resolution sources for final finishing.
+
+### Photo stories
+
+- Select the video collection. For photos without an explicit time zone Studio suggests an offset from DJI filenames and UTC timestamps where possible, otherwise UTC. Confirm the offset, especially when cameras were set to different time zones. Positive clock correction moves the photo later. A stored EXIF UTC offset takes precedence over the zone selector.
+- Review up to twelve candidates. The matcher combines time distance to the recording interval with visual similarity from the local index. It considers recordings within 30 minutes and the top 50 visual matches. A visual match can come from another day. Inspect the sources and timing before exporting.
+- Choose one to six complete speech excerpts or silent cutaways. Adjust the horizontal framing of each clip. The video budget is 55 seconds. A four-second full photo closes the story. A static photo with `fit: true` preserves the image inside both output shapes. Camera LUTs apply only to video.
+- **Montuj rolkę** renders both HD previews, the plan and editable timelines in a new bundle from the cached proxies. A configured director font adds a captioned vertical copy for spoken edits. Check speech recognition before publication. Previously generated edits remain in **Montaże**.
+
+### Carousels
+
+- Choose a cover. **Dobierz zdjęcia** suggests up to six JPEGs from the collection using rating, visual similarity and time. Known capture times are limited to six hours around the cover, with a 15-second separation. Add other frames manually, including adjacent shots from a burst.
+- Order 2–10 slides. Each supports a full image on warm white or a 4:5 crop with a position slider. Write a caption, then export. Select individual slides or download the ZIP with numbered 1080 × 1350 JPEGs and `caption.txt`. Image metadata and local paths stay out of the archive. Studio retains versions by cover and content in the private cache. The application does not publish to social networks.
+- A re-export keeps the Lightroom asset ID. Studio rejects a stale JPEG revision when starting an export. Reload the library and review the new photo. In-progress jobs read a consistent catalog snapshot.
+
+### Agent access
+
+Use the same private host and write headers as for ideas. Open `/#photo-ID` or `/#album-ID` to review an indexed JPEG in Studio.
+
+- `GET /api/photos/ID?collection=trip&offset=120&correction=0` returns the photo revision, matching clips, suggested slide IDs and existing albums. Both offsets are in minutes.
+- `POST /api/photo-story` accepts a name, video collection, photo reference and ordered clips. Each clip contains `asset`, `start_ms`, `frames` at 30 fps, `speech` and `focus` from 0 to 100. Spoken ranges must match an offered phrase. The returned slug opens under `/cut/SLUG/vertical.mp4`.
+- `POST /api/carousels` accepts a numeric cover ID, caption and ordered slides. Each slide contains a photo reference, boolean `fill` and numeric `focus` from 0 to 100. Put the cover first. Photo references are objects with `id` and the current `revision` from the library, null for camera JPEGs. Use `/album/ID/carousel.zip` or `/album/ID/01.jpg` with the returned album ID.

@@ -1140,3 +1140,239 @@ body:has(dialog[open]) {
     font-size: 12px;
   }
 }
+
+.galleryStatus,
+.photoPair,
+.reorder,
+#photoStrip,
+.albumThumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.galleryStatus,
+.photoPair {
+  justify-content: space-between;
+}
+#photoOpen {
+  color: var(--gold);
+  margin-top: 5px;
+}
+#photography {
+  width: min(1060px, 96vw);
+  background: var(--bg);
+  max-height: 95dvh;
+  overflow-y: auto;
+}
+#photography .viewerTop {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+#photography [aria-pressed="true"] {
+  color: var(--gold);
+  background: #322b20;
+}
+.photoLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+  gap: 30px;
+  padding: 24px;
+}
+.photoLayout aside {
+  align-self: start;
+  position: sticky;
+  top: 76px;
+}
+.photoLayout h2 {
+  margin: 0 0 16px;
+  font-size: 23px;
+  letter-spacing: -0.7px;
+}
+.photoLayout h3 {
+  margin: 24px 0 2px;
+}
+.photoLayout small,
+.photoLayout label {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.photoLayout input,
+.photoLayout select,
+.photoLayout textarea {
+  color: var(--ink);
+  font: inherit;
+  width: 100%;
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 9px;
+  min-width: 0;
+  margin: 6px 0 12px;
+}
+.photoLayout textarea {
+  resize: vertical;
+}
+.photoLayout input[type="range"] {
+  accent-color: var(--gold);
+  height: 22px;
+  padding: 0;
+  margin: 12px 0 4px;
+}
+.photoLayout .photoPair label {
+  width: 49%;
+}
+#photoHero {
+  width: 100%;
+  height: min(32dvh, 310px);
+  display: block;
+  object-fit: contain;
+  background: #090a0d;
+  border-radius: 10px;
+}
+#photoStrip,
+.albumThumbs {
+  overflow-x: auto;
+  padding: 10px 0;
+}
+#photoStrip button {
+  border: 2px solid transparent;
+  padding: 0;
+  overflow: hidden;
+  flex: none;
+}
+#photoStrip button[aria-pressed="true"] {
+  border-color: var(--gold);
+}
+#photoStrip img {
+  width: 62px;
+  height: 53px;
+  object-fit: cover;
+}
+#clockSettings {
+  margin-top: 22px;
+}
+#photoNotice:not(:empty) {
+  position: sticky;
+  top: 56px;
+  background: #28241e;
+  color: var(--gold);
+  border-radius: 9px;
+  padding: 12px;
+  margin-bottom: 16px;
+  z-index: 1;
+}
+.photoLayout article {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+}
+.photoLayout article > img,
+.photoLayout canvas {
+  display: block;
+  width: 100%;
+  border-radius: 7px;
+}
+.photoLayout article p,
+#photoVersions p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.photoLayout .clipFrame {
+  width: 78px;
+  padding: 0;
+  justify-self: center;
+  overflow: hidden;
+}
+#photoSequence,
+#slides {
+  margin-bottom: 14px;
+}
+.photoLayout article button {
+  min-width: 0;
+  font-size: 13px;
+  padding: 0 6px;
+}
+#photoClips button:last-child,
+#storyResult button,
+#photoVersions a {
+  color: var(--gold);
+}
+#photoPlayer {
+  width: 100%;
+  max-height: 40dvh;
+  margin-top: 8px;
+  background: black;
+  scroll-margin-top: 90px;
+}
+#photoVersions > div {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.albumThumbs img {
+  width: 84px;
+  display: block;
+}
+#albumRender {
+  width: 100%;
+}
+@media (max-width: 850px) {
+  .photoLayout {
+    grid-template-columns: 100%;
+    padding: 14px;
+    gap: 18px;
+  }
+  .photoLayout aside {
+    position: static;
+  }
+  #photoHero {
+    height: 22dvh;
+  }
+  #clockSettings {
+    margin-top: 10px;
+  }
+  .photoLayout select,
+  .photoLayout input,
+  .photoLayout textarea {
+    font-size: 16px;
+  }
+  .photoLayout article {
+    gap: 10px;
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+  .photoLayout .photoPair,
+  .reorder {
+    gap: 4px;
+  }
+  .reorder {
+    flex-wrap: wrap;
+  }
+  .photoLayout article button {
+    font-size: 12px;
+    padding: 0 4px;
+  }
+  #photography .viewerTop button {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 390px) {
+  .photoLayout article {
+    grid-template-columns: 67px minmax(0, 1fr);
+  }
+  .photoLayout .clipFrame {
+    width: 62px;
+  }
+  .photoLayout article .photoPair {
+    flex-wrap: wrap;
+  }
+  #photoOpen {
+    padding: 0 4px;
+  }
+}

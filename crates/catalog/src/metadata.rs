@@ -121,7 +121,15 @@ pub fn probe(path: &Path, kind: &str) -> Result<Metadata> {
                     .zip(degrees(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef))
                     .map(|(lat, lon)| [lat, lon]);
                 m.camera = text(exif::Tag::Model);
-                m.captured = text(exif::Tag::DateTimeOriginal);
+                m.captured = text(exif::Tag::DateTimeOriginal).map(|local| {
+                    if let Some(zone) = text(exif::Tag::OffsetTimeOriginal) {
+                        let stamped = format!("{}{zone}", local.replace(' ', "T"));
+                        if timestamp(&stamped, 0).is_some() {
+                            return stamped;
+                        }
+                    }
+                    local
+                });
                 m.orientation = field(exif::Tag::Orientation).and_then(|f| f.value.get_uint(0));
             }
         }
@@ -152,6 +160,30 @@ pub fn probe(path: &Path, kind: &str) -> Result<Metadata> {
         }
     }
     Ok(m)
+}
+
+/// Naive photo EXIF needs a camera offset. Explicit offsets take precedence.
+pub fn timestamp(raw: &str, offset_minutes: i32) -> Option<i64> {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let text = raw.replace(' ', "T");
+    if let Ok(date) = OffsetDateTime::parse(&text, &Rfc3339) {
+        return Some(date.unix_timestamp());
+    }
+    if text.len() != 19 || !(-840..=840).contains(&offset_minutes) {
+        return None;
+    }
+    OffsetDateTime::parse(&format!("{text}Z"), &Rfc3339)
+        .ok()
+        .map(|d| d.unix_timestamp() - i64::from(offset_minutes) * 60)
+}
+
+#[test]
+fn camera_wall_time_and_explicit_offsets_agree() {
+    let utc = timestamp("2025-06-02T00:12:34.000Z", 0).unwrap();
+    assert_eq!(timestamp("2025-06-02 02:12:34", 120), Some(utc));
+    assert_eq!(timestamp("2025-06-01T20:12:34-04:00", 120), Some(utc));
+    assert_eq!(timestamp("2025-06-01 20:12:34", -240), Some(utc));
+    assert_eq!(timestamp("no date", 120), None);
 }
 
 pub(crate) fn compare(a: &Metadata, b: &Metadata) -> &'static str {

@@ -358,6 +358,12 @@ pub(crate) fn check_frames(path: &Path, frames: u32) -> Result<()> {
 }
 
 fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
+    if photo && s.fit {
+        return format!(
+            "scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x141518,setsar=1,zoompan=z=1:d={}:s={w}x{h}:fps=30,scale=out_range=tv,format=yuv420p",
+            s.frames
+        );
+    }
     let mut x = s.focus_x.to_string();
     let mut left = s.focus_x;
     for (i, right) in s.pan.iter().enumerate() {

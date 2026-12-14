@@ -95,6 +95,8 @@ pub struct Shot {
     pub subtitle: String,
     #[serde(default)]
     pub fade_out: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fit: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -162,6 +164,10 @@ impl Plan {
             ensure!(
                 (1.0..=1.8).contains(&s.zoom_to) && (photo || s.zoom_to == 1.),
                 "zoom requires a photo"
+            );
+            ensure!(
+                !s.fit || (photo && s.zoom_to == 1.),
+                "fit requires a static photo"
             );
             ensure!(
                 !photo || s.look == Look::Native,
@@ -294,6 +300,7 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
             title: String::new(),
             subtitle: String::new(),
             fade_out: false,
+            fit: false,
         });
         let silent = !photo
             && db

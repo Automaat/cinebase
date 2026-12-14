@@ -1,4 +1,5 @@
 mod ideas;
+mod photos;
 mod styles;
 use crate::{
     lightroom,
@@ -50,6 +51,7 @@ pub struct Options {
 struct Studio {
     fonts: Vec<crate::typography::Typeface>,
     styling: Mutex<()>,
+    photography: Mutex<()>,
     path: PathBuf,
     jobs: Mutex<ideas::Jobs>,
     db: Mutex<Catalog>,
@@ -396,6 +398,22 @@ fn router(app: App) -> Router {
         .route("/api/styles/{slug}", get(styles::list).post(styles::export))
         .route("/api/styles/{slug}/preview", post(styles::preview))
         .route("/styles/{slug}/{id}", get(styles::movie))
+        .route(
+            "/photography.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/photography.js"),
+                )
+            }),
+        )
+        .route("/api/photos/{id}", get(photos::matches))
+        .route(
+            "/api/carousels",
+            post(photos::carousel).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route("/api/photo-story", post(photos::story))
+        .route("/album/{id}/{file}", get(photos::download))
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
         .route("/api/library", get(library))
@@ -456,6 +474,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .unwrap_or_default();
     let app = Arc::new(Studio {
         fonts,
+        photography: Mutex::default(),
         styling: Mutex::default(),
         path: path.clone(),
         jobs: Mutex::default(),
@@ -565,6 +584,7 @@ mod tests {
         .unwrap();
         let app = router(Arc::new(Studio {
             fonts: vec![],
+            photography: Mutex::default(),
             styling: Mutex::default(),
             path: dir.path().join("studio.sqlite"),
             jobs: Mutex::default(),

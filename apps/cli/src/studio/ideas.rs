@@ -23,12 +23,12 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
-    caption_font: PathBuf,
+pub(super) struct Config {
+    pub caption_font: PathBuf,
     #[serde(default)]
-    caption_face: u32,
+    pub caption_face: u32,
     #[serde(default)]
-    luts: BTreeMap<String, PathBuf>,
+    pub luts: BTreeMap<String, PathBuf>,
 }
 
 #[derive(Default)]
@@ -204,7 +204,7 @@ pub(super) async fn feedback(
     Ok(Json(true))
 }
 
-fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
+pub(super) fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
     Shot {
         asset,
         start_ms,
@@ -218,6 +218,7 @@ fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
         title: String::new(),
         subtitle: String::new(),
         fade_out: false,
+        fit: false,
     }
 }
 
@@ -257,7 +258,7 @@ fn assemble(b: &Inspiration, lines: &[Line], look: &Look) -> Plan {
     }
     if let Some(id) = b.photo {
         let mut still = shot(id, 0, 3 * FPS, Look::Native);
-        still.zoom_to = 1.075;
+        still.fit = true;
         plan.shots.push(still);
     }
     if let Some(last) = plan.shots.last_mut() {

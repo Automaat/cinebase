@@ -80,7 +80,10 @@ async function api(url, body) {
         }
       : {},
   );
-  if (!res.ok) throw Error("Żądanie nie powiodło się");
+  if (!res.ok)
+    throw Object.assign(Error("Żądanie nie powiodło się"), {
+      status: res.status,
+    });
   return res.json();
 }
 function updateBoards() {
@@ -98,6 +101,7 @@ async function load() {
   if ($("viewer").open) return;
   const source = $("source").value;
   Object.assign(state, data);
+  window.dispatchEvent(new Event("cinebase-loaded"));
   const names = unique(state.items.map((i) => i.collection)).sort();
   options("source", ["Wszystkie źródła", ...names], source);
   $("source").options[0].value = "";
@@ -335,6 +339,7 @@ function openItem(index) {
   showInsights(i.id, ready);
   player.hidden = !ready;
   $("still").hidden = ready;
+  $("fromPhoto").hidden = video || !/\.jpe?g$/i.test(i.path);
   $("still").src = "/image/" + i.id;
   $("trim").hidden = !video;
   for (const key of ["play", "setIn", "setOut"]) $(key).hidden = !ready;
@@ -486,6 +491,7 @@ document.onkeydown = (e) => {
     e.target.matches("input,select,textarea") ||
     $("director").open ||
     $("typeLab").open ||
+    $("photography").open ||
     $("newBoard").open ||
     $("imports").open
   )
@@ -612,7 +618,7 @@ function screen(format, keepTime = false) {
     $(id).setAttribute("aria-pressed", String(id === format));
 }
 $("cuts").onclick = () => showCuts();
-async function showCuts(ideaId) {
+async function showCuts(ideaId, selectedSlug) {
   try {
     let cuts = await api("cuts");
     if (ideaId)
@@ -630,6 +636,8 @@ async function showCuts(ideaId) {
       ),
     );
     revisions = cuts;
+    if (selectedSlug && cuts.some((c) => c.slug === selectedSlug))
+      $("revision").value = selectedSlug;
     $("compare").hidden = !ideaId;
     $("revision").hidden = !!ideaId;
     $("compare").replaceChildren();

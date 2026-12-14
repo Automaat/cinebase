@@ -53,7 +53,10 @@ pub(crate) fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> 
         let lower = text.to_lowercase();
         let score = topics.iter().filter(|t| lower.contains(*t)).count();
         let ms = cue.end_ms - start_ms;
-        if score > 0 && (1800..=20000).contains(&ms) && text.split_whitespace().count() >= 4 {
+        if (topics.is_empty() || score > 0)
+            && (1800..=20000).contains(&ms)
+            && text.split_whitespace().count() >= 4
+        {
             lines.push(Line {
                 asset,
                 start_ms,

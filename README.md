@@ -31,6 +31,8 @@ Open the HTML file locally. Each tile contains an inline JPEG and the relative p
 
 [Build a private edit](EDITING.md) with local speech cues, scene suggestions, ordered selections, animated stills, independent audio, vertical and landscape renders and an OpenTimelineIO bundle. Studio can play finished previews and select spoken ranges. [Direct a story](EDITING.md#direct-a-story) from spoken topics, score cutaways, assign local camera LUTs and refine portrait framing.
 
+Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, make a captioned photo reveal or export an ordered 4:5 carousel.
+
 ## Cinebase Studio
 
 Studio serves a responsive Polish web library from the same Rust binary. It displays indexed photos and videos, with optional local SigLIP search. Keep the database, export directory and browser cache separate. Install FFmpeg with libx264 and AAC support.
