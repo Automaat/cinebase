@@ -1,5 +1,6 @@
 mod direction;
 mod ideas;
+mod music;
 mod photos;
 mod styles;
 use crate::{
@@ -322,7 +323,7 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
         }
         let captions = cut_file(cache, &slug, "captioned.mp4").is_some()
             && cut_file(cache, &slug, "speech.srt").is_some();
-        list.push(json!({"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
+        list.push(json!({"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
     list.sort_by(|a, b| {
         b["modified"]
@@ -434,6 +435,16 @@ fn router(app: App) -> Router {
         )
         .route("/api/photo-story", post(photos::story))
         .route("/album/{id}/{file}", get(photos::download))
+        .route(
+            "/music.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/music.js"),
+                )
+            }),
+        )
+        .route("/api/music", get(music::list).post(music::score))
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
         .route("/api/library", get(library))

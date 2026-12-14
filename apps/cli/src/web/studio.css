@@ -1715,3 +1715,24 @@ body:has(dialog[open]) {
   max-width: 100%;
   text-overflow: ellipsis;
 }
+
+#scoreBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#scoreBar select {
+  flex: 1 1 155px;
+  min-width: 0;
+  max-width: 100%;
+}
+#scoreSwitch {
+  color: var(--gold);
+}
+#scoreInfo {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
