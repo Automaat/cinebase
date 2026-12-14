@@ -26,7 +26,8 @@ function refreshMusic(slug) {
   const info = currentMix?.music;
   const toggle = $("scoreSwitch");
   const select = $("scoreTrack");
-  $("scorePanel").hidden = !info && !select.options.length;
+  $("scorePanel").hidden =
+    slug.startsWith("graphics-") || (!info && !select.options.length);
   select.hidden = $("scoreMake").hidden =
     !!cut?.music || !select.options.length;
   toggle.hidden = !info;

@@ -19,9 +19,9 @@ struct Source {
 #[derive(Serialize)]
 pub struct Typeface {
     name: String,
-    key: String,
+    pub(crate) key: String,
     #[serde(skip)]
-    font: FontArc,
+    pub(crate) font: FontArc,
 }
 
 pub fn load(path: &Path) -> Result<Vec<Typeface>> {

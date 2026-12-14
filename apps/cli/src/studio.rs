@@ -1,4 +1,5 @@
 mod direction;
+mod graphics;
 mod ideas;
 mod music;
 mod photos;
@@ -256,7 +257,12 @@ fn cut_file(cache: &std::path::Path, slug: &str, file: &str) -> Option<PathBuf> 
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
         || !matches!(
             file,
-            "vertical.mp4" | "landscape.mp4" | "edit.json" | "captioned.mp4" | "speech.srt"
+            "vertical.mp4"
+                | "landscape.mp4"
+                | "edit.json"
+                | "captioned.mp4"
+                | "speech.srt"
+                | "graphics.json"
         )
     {
         return None;
@@ -444,6 +450,16 @@ fn router(app: App) -> Router {
                 )
             }),
         )
+        .route(
+            "/graphics.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/graphics.js"),
+                )
+            }),
+        )
+        .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
