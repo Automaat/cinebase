@@ -12,3 +12,11 @@ clap = { version = "4", features = ["derive", "env"] }
 serde.workspace = true
 serde_json = "1"
 tempfile.workspace = true
+jpeg-encoder = "0.6"
+rmcp = { version = "3", features = ["transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+ort = { version = "=2.0.0-rc.15", optional = true }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
+
+[features]
+vision = ["dep:ort", "dep:tokenizers"]

@@ -11,6 +11,10 @@ media/
 private/
 *.html
 *.inventory
+*.onnx
+*.safetensors
+*.[lL][rR][fF]
+*.manifest.json
 *.[aA][rR][wW]
 *.[dD][nN][gG]
 *.[jJ][pP][gG]

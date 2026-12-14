@@ -1,0 +1,98 @@
+use cinebase_catalog::{Catalog, Moment, inventory};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+
+#[test]
+fn stdio_search_is_bounded_and_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("offline.db");
+    let mut db = Catalog::open(&path).unwrap();
+    let files =
+        inventory(concat!("10\0first.jpg\0", "10\0second.mp4\0", "20\0large.jpg\0").as_bytes())
+            .unwrap();
+    db.import("trip", &files).unwrap();
+    db.tag(3, &"x".repeat(65536)).unwrap();
+    for id in 1..=2 {
+        db.replace_moments(
+            id,
+            "model",
+            &[Moment {
+                start_ms: 0,
+                end_ms: id,
+                labels: "jasny".into(),
+                transcript: String::new(),
+                embedding: vec![id as f32, 1.],
+                preview: vec![1, 2, 3],
+            }],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cinebase"))
+        .arg("--db")
+        .arg(path)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut request = |id: i32, method: &str, params: Value| {
+        let mut msg = json!({"jsonrpc":"2.0","method":method,"params":params});
+        if id != 0 {
+            msg["id"] = id.into();
+        }
+        writeln!(input, "{msg}").unwrap();
+        if id == 0 {
+            return Value::Null;
+        }
+        let response = lines.next().unwrap().unwrap();
+        assert!(response.len() < 70000);
+        serde_json::from_str::<Value>(&response).unwrap()
+    };
+    let init = request(
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"offline","version":"1"}}),
+    );
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    request(0, "notifications/initialized", json!({}));
+    let list = request(2, "tools/list", json!({}));
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
+    let mut call = |name: &str, arguments: Value| {
+        let result = request(3, "tools/call", json!({"name":name,"arguments":arguments}));
+        if result.get("error").is_some() || result["result"]["isError"] == true {
+            return Value::Null;
+        }
+        if name == "context" {
+            return result["result"]["content"][1].clone();
+        }
+        serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(
+        call("search", json!({"query":"","offset":1,"limit":1}))[0]["id"],
+        2
+    );
+    assert_eq!(
+        call("search_moments", json!({"query":"jasny","limit":1}))[0]["moment_id"],
+        1
+    );
+    assert_eq!(call("context", json!({"moment_id":1}))["data"], "AQID");
+    assert_eq!(call("similar", json!({"moment_id":1}))[0]["asset_id"], 2);
+    for args in [
+        json!({"query":"","limit":11}),
+        json!({"query":"","offset":10001}),
+        json!({"query":"","path":"/"}),
+        json!({"query":"large"}),
+        json!({"query":"","kind":"invalid"}),
+    ] {
+        assert!(call("search", args).is_null());
+    }
+    assert!(call("context", json!({"moment_id":999})).is_null());
+    assert!(call("tag", json!({"id":1,"tags":"bad"})).is_null());
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}

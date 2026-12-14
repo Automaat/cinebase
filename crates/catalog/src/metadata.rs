@@ -1,0 +1,181 @@
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fs::File, io::BufReader, path::Path, process::Command};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Metadata {
+    pub camera: Option<String>,
+    pub captured: Option<String>,
+    pub orientation: Option<u32>,
+    pub rotation: Option<i64>,
+    pub timecode: Option<String>,
+    pub fps: Option<String>,
+    pub possible_vfr: Option<bool>,
+    pub frames: Option<u64>,
+    pub duration_ms: Option<u64>,
+    pub audio: Vec<String>,
+    pub gamma: Option<String>,
+    pub gamut: Option<String>,
+    pub profile_source: Option<String>,
+    pub profile_confidence: Option<String>,
+}
+
+fn string(v: &Value) -> Option<String> {
+    v.as_str().map(String::from)
+}
+
+fn video(data: &Value) -> Result<Metadata> {
+    let streams = data["streams"].as_array().context("missing streams")?;
+    let v = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+        .context("no video stream")?;
+    let audio = streams
+        .iter()
+        .filter(|s| s["codec_type"] == "audio")
+        .map(|s| {
+            format!(
+                "{}/{}/{}",
+                s["sample_rate"].as_str().unwrap_or("?"),
+                s["channels"],
+                s["channel_layout"].as_str().unwrap_or("?")
+            )
+        })
+        .collect();
+    let rotation = v["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|s| s["rotation"].as_i64()))
+        .or_else(|| v["tags"]["rotate"].as_str()?.parse().ok());
+    let fps = string(&v["avg_frame_rate"]).filter(|f| f != "0/0");
+    let possible_vfr = fps
+        .as_ref()
+        .zip(v["r_frame_rate"].as_str())
+        .map(|(avg, base)| avg != base);
+    Ok(Metadata {
+        captured: string(&data["format"]["tags"]["creation_time"])
+            .or_else(|| string(&v["tags"]["creation_time"])),
+        rotation,
+        timecode: string(&v["tags"]["timecode"])
+            .or_else(|| string(&data["format"]["tags"]["timecode"])),
+        frames: v["nb_frames"].as_str().and_then(|s| s.parse().ok()),
+        duration_ms: v["duration"]
+            .as_str()
+            .or_else(|| data["format"]["duration"].as_str())
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|s| s.is_finite() && *s > 0.)
+            .map(|s| (s * 1000.).round() as u64),
+        fps,
+        possible_vfr,
+        audio,
+        ..Default::default()
+    })
+}
+
+pub fn probe(path: &Path, kind: &str) -> Result<Metadata> {
+    let mut m = Metadata::default();
+    match kind {
+        "video" => {
+            let out = Command::new("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file",
+                    "-of",
+                    "json",
+                    "-show_streams",
+                    "-show_format",
+                    "-i",
+                ])
+                .arg(path)
+                .output()?;
+            ensure!(out.status.success(), "ffprobe rejected media");
+            return video(&serde_json::from_slice(&out.stdout)?);
+        }
+        "photo" => {
+            let mut reader = BufReader::new(File::open(path)?);
+            if let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) {
+                let field = |tag| exif.get_field(tag, exif::In::PRIMARY);
+                let text = |tag| {
+                    field(tag).map(|f| f.display_value().to_string().trim_matches('"').to_owned())
+                };
+                m.camera = text(exif::Tag::Model);
+                m.captured = text(exif::Tag::DateTimeOriginal);
+                m.orientation = field(exif::Tag::Orientation).and_then(|f| f.value.get_uint(0));
+            }
+        }
+        _ => {
+            ensure!(
+                path.metadata()?.len() <= 4 * 1024 * 1024,
+                "oversized sidecar"
+            );
+            let xml = std::fs::read_to_string(path)?;
+            let doc = roxmltree::Document::parse(&xml)?;
+            for node in doc.descendants().filter(|n| n.is_element()) {
+                let value = node.attribute("value").map(String::from);
+                match node.tag_name().name() {
+                    "Device" => m.camera = node.attribute("modelName").map(String::from),
+                    "CreationDate" => m.captured = value,
+                    "Item" => match node.attribute("name") {
+                        Some("CaptureGammaEquation") => {
+                            m.gamma = value;
+                            m.profile_source = Some("camera_xml".into());
+                            m.profile_confidence = Some("declared".into());
+                        }
+                        Some("CaptureColorPrimaries") => m.gamut = value,
+                        _ => (),
+                    },
+                    _ => (),
+                }
+            }
+        }
+    }
+    Ok(m)
+}
+
+pub(crate) fn compare(a: &Metadata, b: &Metadata) -> &'static str {
+    let parse = |s: &str| {
+        time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()
+    };
+    let dates = a
+        .captured
+        .as_deref()
+        .and_then(parse)
+        .zip(b.captured.as_deref().and_then(parse));
+    if a.frames.zip(b.frames).is_some_and(|(x, y)| x != y)
+        || a.duration_ms
+            .zip(b.duration_ms)
+            .is_some_and(|(x, y)| x.abs_diff(y) > 1)
+        || a.fps
+            .as_ref()
+            .zip(b.fps.as_ref())
+            .is_some_and(|(x, y)| x != y)
+        || dates.is_some_and(|(x, y)| (x - y).abs() > time::Duration::SECOND)
+        || a.audio != b.audio
+    {
+        return "mismatch";
+    }
+    if dates.is_none()
+        || a.frames.zip(b.frames).is_none()
+        || a.duration_ms.zip(b.duration_ms).is_none()
+        || a.fps.as_ref().zip(b.fps.as_ref()).is_none()
+        || a.possible_vfr == Some(true)
+        || b.possible_vfr == Some(true)
+    {
+        "unverified"
+    } else {
+        "verified"
+    }
+}
+
+#[test]
+fn probe_preserves_rate_and_rotation() {
+    let v=video(&serde_json::json!({"streams":[{"codec_type":"video","avg_frame_rate":"24000/1001",
+        "r_frame_rate":"30000/1001","side_data_list":[{"rotation":-90}],"tags":{"timecode":"01:00:00:00"}}]})).unwrap();
+    assert_eq!(v.possible_vfr, Some(true));
+    assert_eq!(v.rotation, Some(-90));
+    assert_eq!(v.timecode.as_deref(), Some("01:00:00:00"));
+    assert!(v.gamma.is_none());
+}

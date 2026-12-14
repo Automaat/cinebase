@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/Automaat/cinebase/actions/workflows/ci.yml/badge.svg)](https://github.com/Automaat/cinebase/actions/workflows/ci.yml)
 
-Search a photo and video archive while the source drive is offline. Select stills and video frames together, then reconnect the drive to generate a private contact sheet. The Rust CLI prints JSON, so a local agent can use it directly.
+Search a photo and video archive while the source drive is offline. Select stills and video frames together, then reconnect the drive to generate a private contact sheet. The Rust CLI prints JSON. A read-only MCP server lets agents search cached previews and time ranges over stdio.
 
 ## Try it
 
-Install [mise](https://mise.jdx.dev/), then run these commands from the repository. Review the project configuration before trusting it. Install FFmpeg separately for contact sheets. The catalog works without a decoder.
+Install [mise](https://mise.jdx.dev/), then run these commands from the repository. Review the project configuration before trusting it. Install FFmpeg and ffprobe separately for contact sheets, probing, verified imports and indexing. The catalog works without a decoder.
 
 ```sh
 mise trust
@@ -31,8 +31,8 @@ Open the HTML file locally. Each tile contains an inline JPEG and the relative p
 
 - The default database is `cinebase.sqlite` in the working directory. Set `CINEBASE_DB` or pass `--db /local/path/catalog.sqlite` before the command to reuse a local database. Keep SQLite and its WAL on local storage outside the media tree.
 - Use a unique collection name per source root. Paths are relative to that root. Repeat imports update sizes and preserve IDs and manual tags. Imports are additive. Renames create new records and removing an original leaves its entry searchable.
-- Identity uses collection and relative path. Review checks file size. Replacing a file in place can invalidate its tags. This catalog does not verify backups or detect identical content.
-- The scanner classifies by extension, including ARW, DNG, JPEG, HEIF, MP4 and MOV. It ignores hidden entries, empty files, Sony THMBNL folders, metadata sidecars and nested symlinks. Scan completed transfers only.
+- File identity uses collection and relative path. Scan and review check size. Reusing the same path for unrelated media can leave stale tags or analysis. Use a new card directory for each transfer.
+- The scanner classifies by extension, including ARW, DNG, JPEG, HEIF, MP4 and MOV. It ignores hidden entries, empty files, Sony THMBNL folders and nested symlinks. Scan completed transfers only.
 - Search uses SQLite FTS5 word prefixes across collection, path and tags. Every query term must match. Tag replaces all tags for an ID. The limit defaults to 20 and is capped at 200.
 
 ## Inventory a remote drive
@@ -46,10 +46,60 @@ ssh archive 'find /media/trip -type f -printf "%s\0%P\0"' | mise run cinebase im
 
 Check the pipeline exit status. A malformed record rejects the batch. A dropped connection on a record boundary can leave a partial collection. Re-run the import after reconnecting.
 
+## Captures and verified uploads
+
+Back up existing catalogs with SQLite's backup command before upgrading. The first writable command groups existing files and retains the earliest media ID and manual tags. Stats count logical captures and bytes of selected variants.
+
+```sh
+mise run cinebase scan trip /path/to/card --probe
+mise run cinebase variants 4
+mise run cinebase prefer 4 DCIM/frame.jpg
+mise run cinebase prefer 4
+```
+
+- A collection, parent directory and stem identify a capture within each media family. RAW and JPEG share a capture. A separate edit like `frame-edit.jpg` stays searchable. Use `prefer` to select an edited JPEG by its exact variant path, or omit the path to restore automatic selection. Standalone JPEGs are photos.
+- A Pocket LRF is usable before the MP4 arrives. Both orders retain the first ID. Mismatches and ambiguous stems stay separate. Verification compares frame count, rational rate, duration within 1 ms, audio streams and camera clocks within one second. Missing evidence and suspected variable frame rate leave the pair unverified. Rate comparison is a VFR heuristic.
+- Probing reads EXIF, rotation, timecode, frame timing and Sony XML including the M01 suffix. XML and XMP are linked as sidecars. Only a declared camera gamma receives profile confidence. Unknown Log profiles remain unset. No grading is applied.
+
+For interrupted transfers, let the phone or sync client copy files into a stable directory. Create a trusted JSON manifest from the source card before transfer. Use an array of objects with `path` (relative to that directory), `bytes` and `sha256` (64 hex characters). Use a separate batch for proxies when originals will arrive later.
+
+```sh
+mise run cinebase enqueue trip /path/to/card batch.manifest.json
+mise run cinebase work 1
+mise run cinebase job 1
+```
+
+The worker checks size, SHA-256, metadata and changes during verification before publishing the entire batch in one transaction. Retry the same job after a restart or incomplete copy. It rechecks all files. Ready jobs are idempotent. Staged files stay in place. The queue handles publication, while the transfer client handles network retries. Avoid scanning a staging directory directly.
+
+## Offline agent search
+
+```sh
+mise run cinebase analyze /path/to/card 4 11
+mise run cinebase analyze /path/to/card 11 --proxy
+mise run cinebase moments "jasny" --limit 5
+mise run cinebase selects moments.html 1 3
+mise run cinebase mcp
+```
+
+Use capture IDs for `analyze` and moment IDs from `moments` for `selects`. A still has one virtual 1 ms span. Videos use 3 s windows, sampled at the start. Cached 224 × 224 JPEGs are for retrieval only. Indexing replaces the capture's prior analysis atomically. Use `--transcript cues.json` on one capture to supply timed speech, e.g. `[{"start_ms":0,"end_ms":900,"text":"W porcie"}]`. Supply the cues again on reanalysis. Cinebase does not run speech recognition.
+
+The default build searches labels, tags and transcripts and compares spatial RGB averages. [Local vision setup and measurements](VISION.md) covers Polish visual search with SigLIP 2.
+
+Point a trusted local MCP client at the built binary with arguments `--db /local/catalog.sqlite mcp`. Add `--model /local/model` for semantic search. Start the server after upgrading the catalog. Only the local database and optional text model are needed during search.
+
+| Tool | Inputs |
+| --- | --- |
+| `search` | `query` (empty for browse), optional `collection`, `kind` |
+| `search_moments` | `query`, optional `collection`, `approximate` |
+| `context` | `moment_id` for the JPEG and adjacent spans |
+| `similar` | `moment_id` for visual neighbors |
+
+List tools accept `limit` from 1 to 10 and `offset` from 0 to 10000. Tool results are capped at 64 KiB. No writes, raw SQL, filesystem reads by path or network listener are exposed. A connected client can receive private filenames, speech and images. Keep the database, client logs and exported sheets private.
+
 ## Development
 
 - `crates/catalog` owns inventory parsing, local scans, SQLite and search.
-- `apps/cli` owns command parsing, JSON and review output.
+- `apps/cli` owns command parsing, JSON, analysis, review output and MCP.
 - `mise run ci` checks formatting, workflows, Clippy and tests. `mise run build` builds the release CLI.
 - Use synthetic fixtures for tests and issues. Keep private media, absolute source paths, catalog databases and review exports out of commits.
 - [Milestones](https://github.com/Automaat/cinebase/milestones) track catalog review, agent search and travel editing.

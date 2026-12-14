@@ -1,4 +1,7 @@
+mod analyze;
+mod mcp;
 mod review;
+mod vision;
 
 use anyhow::{Context, Result};
 use cinebase_catalog::{Catalog, inventory, scan};
@@ -19,7 +22,63 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Add files from a local or mounted directory
-    Scan { collection: String, root: PathBuf },
+    Scan {
+        collection: String,
+        root: PathBuf,
+        #[arg(long)]
+        probe: bool,
+    },
+    /// Inspect all variants and sidecars of a capture
+    Variants { id: i64 },
+    /// Use a specific variant, e.g. an edited JPEG. Omit the path to reset
+    Prefer { id: i64, path: Option<String> },
+    /// Queue a staged directory and JSON array of path, bytes and SHA-256 records
+    Enqueue {
+        collection: String,
+        root: PathBuf,
+        manifest: PathBuf,
+    },
+    /// Verify or retry a queued transfer and publish it atomically
+    Work { id: i64 },
+    /// Show persistent transfer state
+    Job { id: i64 },
+    /// Generate offline previews and searchable moments for one capture
+    Analyze {
+        root: PathBuf,
+        #[arg(required=true,num_args=1..)]
+        ids: Vec<i64>,
+        #[arg(long)]
+        proxy: bool,
+        #[arg(long)]
+        transcript: Option<PathBuf>,
+        #[arg(long)]
+        model: Option<PathBuf>,
+    },
+    /// Search indexed moments by transcript, labels, tags and optional visual semantics
+    Moments {
+        query: String,
+        #[arg(long)]
+        model: Option<PathBuf>,
+        #[arg(long)]
+        approximate: bool,
+        #[arg(long)]
+        collection: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Review cached photo and video moments without mounting the source drive
+    Selects {
+        output: PathBuf,
+        #[arg(required=true,num_args=1..=100)]
+        moment_ids: Vec<i64>,
+    },
+    /// Serve read-only search over MCP stdio
+    Mcp {
+        #[arg(long)]
+        model: Option<PathBuf>,
+    },
     /// Add an offline GNU find inventory from stdin (size NUL relative_path NUL)
     Import { collection: String },
     /// Count photos, videos and total bytes
@@ -64,9 +123,79 @@ fn print_json(value: impl Serialize) -> Result<()> {
 
 fn main() -> Result<()> {
     let args = Cli::parse();
+    if let Command::Mcp { model } = args.command {
+        return mcp::serve(&args.db, model.as_deref());
+    }
     let mut db = Catalog::open(&args.db).context("open local catalog")?;
     match args.command {
-        Command::Scan { collection, root } => print_json(db.import(&collection, &scan(&root)?)?),
+        Command::Scan {
+            collection,
+            root,
+            probe,
+        } => {
+            let mut entries = scan(&root)?;
+            if probe {
+                cinebase_catalog::probe_entries(&root, &mut entries)?;
+            }
+            print_json(db.import(&collection, &entries)?)
+        }
+        Command::Prefer { id, path } => {
+            db.prefer(id, path.as_deref())?;
+            print_json(db.get(id)?)
+        }
+        Command::Variants { id } => print_json(db.variants(id)?),
+        Command::Enqueue {
+            collection,
+            root,
+            manifest,
+        } => {
+            let files: Vec<cinebase_catalog::ManifestFile> =
+                serde_json::from_slice(&std::fs::read(manifest)?)?;
+            print_json(db.enqueue(&collection, &root, &files)?)
+        }
+        Command::Job { id } => print_json(db.job(id)?),
+        Command::Work { id } => print_json(db.work(id)?),
+        Command::Analyze {
+            root,
+            ids,
+            proxy,
+            transcript,
+            model,
+        } => print_json(analyze::index(
+            &mut db,
+            &root,
+            &ids,
+            proxy,
+            transcript.as_deref(),
+            model.as_deref(),
+        )?),
+        Command::Moments {
+            query,
+            model,
+            approximate,
+            collection,
+            limit,
+            offset,
+        } => {
+            let mut encoder = vision::Encoder::new(model.as_deref(), false)?;
+            let vector = encoder.text(&query)?;
+            print_json(db.moments(&cinebase_catalog::Query {
+                text: &query,
+                collection: collection.as_deref(),
+                embedding: vector.as_deref().map(|v| (vision::MODEL, v)),
+                ranking: if approximate {
+                    cinebase_catalog::Ranking::Approximate
+                } else {
+                    cinebase_catalog::Ranking::Exact
+                },
+                limit,
+                offset,
+            })?)
+        }
+        Command::Selects { output, moment_ids } => {
+            print_json(review::selects(&db, &output, &moment_ids)?)
+        }
+        Command::Mcp { .. } => unreachable!(),
         Command::Import { collection } => {
             print_json(db.import(&collection, &inventory(std::io::stdin().lock())?)?)
         }
