@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>Cinebase · Selects</title>
+<style>
+:root { color-scheme:dark; background:#141515; color:#f4f2e9; font:16px system-ui }
+body { margin: 4vw auto; width:92vw; max-width:1440px }
+header,b { color:#b9da98; text-transform:uppercase; font:600 12px monospace; letter-spacing:.1em }
+h1 { margin:.4em 0 1em; font-weight:500; overflow-wrap:anywhere }
+main { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:22px }
+figure { margin:0; background:#202221; border-radius:8px; overflow:hidden }
+img,div { display:grid; place-items:center; width:100%; aspect-ratio:4/3; object-fit:contain; background:#0b0c0c }
+figcaption { padding:18px; overflow-wrap:anywhere }
+b { display:block; margin-bottom:8px }
+p { color:#bbc0bc; margin:.5em 0 0 }
+</style>
+<header>Cinebase / Selects</header>
