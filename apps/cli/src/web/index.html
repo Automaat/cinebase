@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/studio.css" />
   <script src="/studio.js" defer></script>
   <script src="/typography.js" defer></script>
+  <script src="/photography.js" defer></script>
   <header>
     <div class="top">
       <strong class="brand"
@@ -83,7 +84,10 @@
       ><button id="create" data-icon="plus">Nowa</button
       ><button id="download" data-icon="download">Eksport JSON</button>
     </div>
-    <div id="info" role="status"></div>
+    <div class="galleryStatus">
+      <div id="info" role="status"></div>
+      <button id="photoOpen" data-icon="photo">Fotografie</button>
+    </div>
     <div id="gallery"></div>
     <button id="more" hidden>Wczytaj więcej</button>
   </main>
@@ -100,6 +104,9 @@
     </div>
     <div class="details">
       <div id="meta"></div>
+      <button id="fromPhoto" class="accent" hidden>
+        Stwórz rolkę lub karuzelę
+      </button>
       <div id="trim">
         <label
           >Od
@@ -141,6 +148,96 @@
         <summary id="scene"></summary>
         <div id="cues"></div>
       </details>
+    </div>
+  </dialog>
+  <dialog id="photography" aria-label="Fotografie">
+    <div class="viewerTop">
+      <strong>Fotografie</strong>
+      <button id="photoReel" aria-pressed="true">Rolka</button>
+      <button id="photoAlbum" aria-pressed="false">Karuzela</button>
+      <button id="photoClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="photoLayout">
+      <aside>
+        <label id="photoRole" for="photoChoice">Zdjęcie finałowe</label>
+        <select id="photoChoice"></select>
+        <img id="photoHero" alt="Wybrane zdjęcie" hidden />
+        <div id="photoStrip"></div>
+        <small id="photoMeta"></small>
+        <div id="clockSettings">
+          <label>Nagrania<select id="photoVideos"></select></label>
+          <div class="photoPair">
+            <label>Strefa zdjęcia<select id="photoOffset"></select></label>
+            <label
+              >Korekta w min<input
+                type="number"
+                step="1"
+                min="-1440"
+                max="1440"
+                value="0"
+                id="photoAdjust"
+            /></label>
+          </div>
+          <small id="photoTiming"></small>
+        </div>
+        <p id="photoEmpty" hidden>
+          Wyeksportuj zdjęcie z Lightrooma jako JPEG w sRGB. Zachowaj datę
+          wykonania w EXIF.
+        </p>
+      </aside>
+      <section>
+        <p id="photoNotice" role="status"></p>
+        <div id="photoStory">
+          <h2>Zanim powstało to zdjęcie</h2>
+          <label
+            >Nazwa montażu<input
+              id="photoTitle"
+              maxlength="86"
+              value="Zanim powstało to zdjęcie"
+          /></label>
+          <div id="photoSequence"></div>
+          <div class="photoPair">
+            <small id="storyLength"></small
+            ><button class="accent" id="photoRender">Montuj rolkę</button>
+          </div>
+          <div id="storyResult" hidden></div>
+          <h3>Pasujące nagrania</h3>
+          <small
+            >Wybierz wypowiedź lub niemą przebitkę. Sprawdź podgląd przed
+            dodaniem.</small
+          >
+          <video
+            id="photoPlayer"
+            controls
+            playsinline
+            preload="metadata"
+            hidden
+          ></video>
+          <div id="photoClips"></div>
+        </div>
+        <div id="albumPanel" hidden>
+          <h2>Karuzela 4:5</h2>
+          <div class="photoPair">
+            <small>2–10 zdjęć · 1080 × 1350</small
+            ><button id="autoAlbum">Dobierz zdjęcia</button>
+          </div>
+          <div id="slides"></div>
+          <div class="photoPair">
+            <select id="slideChoice" aria-label="Dodatkowe zdjęcie"></select
+            ><button id="slideAdd">Dodaj</button>
+          </div>
+          <label
+            >Opis do publikacji<textarea
+              id="albumCaption"
+              maxlength="1800"
+              rows="3"
+              placeholder="Co wydarzyło się poza kadrem?"
+            ></textarea>
+          </label>
+          <button id="albumRender" class="accent">Eksportuj karuzelę</button>
+          <div id="photoVersions"></div>
+        </div>
+      </section>
     </div>
   </dialog>
   <dialog id="director" aria-label="Pomysły">

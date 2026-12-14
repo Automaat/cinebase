@@ -134,6 +134,17 @@ impl Catalog {
     }
 
     pub fn similar(&self, id: i64, limit: usize, offset: usize) -> Result<Vec<Hit>> {
+        self.similar_media(id, limit, offset, None, None)
+    }
+
+    pub fn similar_media(
+        &self,
+        id: i64,
+        limit: usize,
+        offset: usize,
+        collection: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<Vec<Hit>> {
         let (model, blob): (String, Vec<u8>) = self.0.query_row(
             "SELECT model,embedding FROM moments WHERE id=?",
             [id],
@@ -142,14 +153,14 @@ impl Catalog {
         self.rank(
             &Query {
                 text: "",
-                collection: None,
+                collection,
                 embedding: Some((&model, &floats(&blob))),
                 ranking: Ranking::Exact,
                 limit,
                 offset,
             },
             Some(id),
-            None,
+            kind,
         )
     }
 

@@ -1,0 +1,444 @@
+use super::{
+    App, Web, failed,
+    ideas::{Config, shot},
+};
+use crate::{
+    captions::Captions,
+    edit::{FPS, Look, Plan, Sound},
+    propose::phrases,
+    render::Render,
+};
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json,
+    extract::{Path, Query, Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use cinebase_catalog::{Catalog, StudioItem, is_jpeg, timestamp};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path as FsPath, PathBuf},
+};
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+mod album;
+
+#[derive(Deserialize)]
+pub(super) struct Search {
+    collection: String,
+    #[serde(default)]
+    offset: i32,
+    #[serde(default)]
+    correction: i32,
+}
+
+fn is_photo(item: &StudioItem) -> bool {
+    item.kind == "photo" && is_jpeg(&item.path)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Photo {
+    id: i64,
+    revision: Option<String>,
+}
+
+impl Photo {
+    fn verify<'a>(&self, items: &'a [StudioItem]) -> Web<&'a StudioItem> {
+        let item = items
+            .iter()
+            .find(|i| i.id == self.id && is_photo(i))
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        if item.revision != self.revision {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok(item)
+    }
+}
+
+fn captured(item: &StudioItem, offset: i32) -> Option<i64> {
+    timestamp(item.captured.as_deref()?, offset)
+}
+
+fn recommend(
+    db: &Catalog,
+    app: &App,
+    photo: &StudioItem,
+    items: &[StudioItem],
+    params: &Search,
+) -> Result<Value> {
+    let time = captured(photo, params.offset).map(|t| t + 60 * i64::from(params.correction));
+    let visual = db.similar_media(photo.moment, 50, 0, Some(&params.collection), Some("video"))?;
+    let mut best = HashMap::new();
+    for hit in visual {
+        best.entry(hit.asset_id).or_insert(hit);
+    }
+    let mut clips = vec![];
+    for item in items
+        .iter()
+        .filter(|i| i.collection == params.collection && i.kind == "video" && i.duration >= 1000)
+    {
+        let diff = captured(item, 0).zip(time).map(|(clip, t)| clip - t);
+        let gap = diff.map(|s| {
+            if s >= 0 {
+                s
+            } else {
+                (s + item.duration / 1000).min(0)
+            }
+        });
+        let hit = best.get(&item.id);
+        if !gap.is_some_and(|g| g.abs() <= 1800) && hit.is_none() {
+            continue;
+        }
+        if app.cache(item.id, "mp4").is_none() {
+            continue;
+        }
+        let proximity = gap.map_or(0., |s| 1. / (1. + s.unsigned_abs() as f32 / 180.));
+        let score = proximity + hit.map_or(0., |h| h.score.max(0.));
+        let center = hit.map_or_else(
+            || diff.map_or(0, |s| -s * 1000),
+            |h| (h.start_ms + h.end_ms) / 2,
+        );
+        clips.push((score, item, gap, hit, center));
+    }
+    clips.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    let mut candidates = vec![];
+    for (_, item, gap, hit, center) in clips.into_iter().take(12) {
+        let frames = (item.duration * FPS as i64 / 1000).min(90);
+        let start = (center - 1500).clamp(0, (item.duration - 3000).max(0));
+        let speech = db.speech(item.id)?;
+        let mut lines = phrases(item.id, &speech, &[]);
+        lines.retain(|l| l.frames <= 12 * FPS);
+        lines.sort_by_key(|l| l.start_ms.abs_diff(center));
+        lines.truncate(6);
+        candidates.push(json!({"asset":item.id,"gap":gap,"visual":hit.is_some(),"moment":hit.map(|h|h.moment_id),"start_ms":start,"frames":frames,"lines":lines}));
+    }
+    let related = db.similar_media(photo.moment, 50, 0, Some(&photo.collection), Some("photo"))?;
+    let similarity = related
+        .iter()
+        .map(|h| (h.asset_id, h.score))
+        .collect::<HashMap<_, _>>();
+    let mut stills = items
+        .iter()
+        .filter(|i| is_photo(i) && i.id != photo.id && i.collection == photo.collection)
+        .collect::<Vec<_>>();
+    stills.sort_by_cached_key(|i| {
+        let distance = captured(i, params.offset)
+            .zip(captured(photo, params.offset))
+            .map_or(u64::MAX, |(a, b)| a.abs_diff(b));
+        (
+            std::cmp::Reverse(i.rating.unwrap_or(0)),
+            distance / 86400,
+            std::cmp::Reverse((similarity.get(&i.id).copied().unwrap_or_default() * 1000.) as i32),
+            distance,
+            i.id,
+        )
+    });
+    let mut suggested = vec![photo];
+    for item in stills {
+        // Keep automatic suggestions within one outing when both clocks are known.
+        if captured(item, params.offset)
+            .zip(captured(photo, params.offset))
+            .is_some_and(|(a, b)| a.abs_diff(b) > 6 * 3600)
+        {
+            continue;
+        }
+        if suggested.iter().any(|other| {
+            other.revision.is_some() && other.revision == item.revision
+                || captured(item, params.offset)
+                    .zip(captured(other, params.offset))
+                    .is_some_and(|(a, b)| a.abs_diff(b) < 15)
+        }) {
+            continue;
+        }
+        suggested.push(item);
+        if suggested.len() == 6 {
+            break;
+        }
+    }
+    let ids = suggested.iter().map(|s| s.id).collect::<Vec<_>>();
+    let albums = album::existing(app, photo.id)?;
+    Ok(
+        json!({"clips":candidates,"suggested":ids,"albums":albums,"has_time":time.is_some(),"revision":photo.revision}),
+    )
+}
+
+pub(super) async fn matches(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Query(p): Query<Search>,
+) -> Web<Json<Value>> {
+    if !(-840..=840).contains(&p.offset)
+        || !(-1440..=1440).contains(&p.correction)
+        || p.collection.len() > 256
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    tokio::task::spawn_blocking(move || {
+        let db = Catalog::read_view(&app.path).map_err(failed)?;
+        let items = db.studio_items().map_err(failed)?;
+        let photo = items
+            .iter()
+            .find(|i| i.id == id && is_photo(i))
+            .ok_or(StatusCode::NOT_FOUND)?;
+        recommend(&db, &app, photo, &items, &p)
+            .map(Json)
+            .map_err(failed)
+    })
+    .await
+    .map_err(failed)?
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Clip {
+    asset: i64,
+    start_ms: i64,
+    frames: u32,
+    speech: bool,
+    focus: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Story {
+    photo: Photo,
+    name: String,
+    collection: String,
+    clips: Vec<Clip>,
+}
+
+fn story_plan(db: &Catalog, items: &[StudioItem], s: &Story, look: Look) -> Result<Plan> {
+    ensure!(
+        (1..=6).contains(&s.clips.len()) && s.name.len() <= 160,
+        "invalid brief"
+    );
+    let mut plan = Plan {
+        version: 1,
+        name: s.name.clone(),
+        shots: vec![],
+        audio: vec![],
+    };
+    let mut at = 0;
+    for c in &s.clips {
+        let item = items
+            .iter()
+            .find(|i| i.id == c.asset && i.kind == "video" && i.collection == s.collection)
+            .context("unknown video")?;
+        ensure!(
+            c.start_ms >= 0 && c.start_ms < item.duration && (1..=12 * FPS).contains(&c.frames),
+            "invalid clip"
+        );
+        if c.speech {
+            ensure!(
+                phrases(c.asset, &db.speech(c.asset)?, &[])
+                    .iter()
+                    .any(|l| l.start_ms == c.start_ms && l.frames == c.frames),
+                "stale quote"
+            );
+            plan.audio.push(Sound {
+                asset: c.asset,
+                start_ms: c.start_ms,
+                frames: c.frames,
+                at_frame: at,
+                gain_db: 0.,
+                speech: true,
+            });
+        }
+        ensure!(c.focus <= 100, "invalid crop");
+        let mut segment = shot(c.asset, c.start_ms, c.frames, look.clone());
+        segment.focus_x = c.focus as f32 / 100.;
+        plan.shots.push(segment);
+        at += c.frames;
+    }
+    ensure!(at <= 55 * FPS, "story too long");
+    let mut finale = shot(s.photo.id, 0, 4 * FPS, Look::Native);
+    finale.fit = true;
+    finale.fade_out = true;
+    plan.shots.push(finale);
+    plan.validate(db)?;
+    Ok(plan)
+}
+
+fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<Value>> {
+    let cache = app
+        .options
+        .cache
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let config = cache.join("director.json");
+    let cfg: Option<Config> = if config.is_file() {
+        Some(serde_json::from_slice(&fs::read(config).map_err(failed)?).map_err(failed)?)
+    } else {
+        None
+    };
+    let lut = cfg.as_ref().and_then(|c| c.luts.get(&s.collection));
+    let look = lut
+        .map(|p| Look::from_lut(p))
+        .transpose()
+        .map_err(failed)?
+        .unwrap_or_default();
+    let plan = story_plan(db, items, s, look).map_err(|_| StatusCode::BAD_REQUEST)?;
+    for clip in &s.clips {
+        app.cache(clip.asset, "mp4").ok_or(StatusCode::CONFLICT)?;
+    }
+    let root = cache.join("edits");
+    fs::create_dir_all(&root).map_err(failed)?;
+    if !directory(&root) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let stage = tempfile::tempdir_in(&root).map_err(failed)?;
+    let slug = format!(
+        "photo-{}-{}",
+        s.photo.id,
+        stage
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches('.')
+    );
+    let path = stage.path().join("plan.json");
+    let output = stage.path().join("bundle");
+    fs::write(&path, serde_json::to_vec(&plan).map_err(failed)?).map_err(failed)?;
+    Render {
+        plan: path,
+        cache: cache.clone(),
+        output: output.clone(),
+        masters: None,
+        font: None,
+        face: 0,
+        music: None,
+        luts: lut.and_then(|p| p.parent().map(|p| p.to_owned())),
+        hd: true,
+    }
+    .render(db)
+    .map_err(failed)?;
+    if !plan.audio.is_empty()
+        && let Some(config) = cfg
+    {
+        Captions {
+            folder: output.clone(),
+            font: Some(config.caption_font),
+            face: config.caption_face,
+            cues: None,
+        }
+        .run(db)
+        .map_err(failed)?;
+    }
+    fs::write(
+        output.join("story.json"),
+        serde_json::to_vec_pretty(s).map_err(failed)?,
+    )
+    .map_err(failed)?;
+    fs::rename(output, root.join(&slug)).map_err(failed)?;
+    Ok(Json(json!({"slug":slug})))
+}
+
+pub(super) async fn story(State(app): State<App>, Json(data): Json<Story>) -> Web<Json<Value>> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = app
+            .photography
+            .try_lock()
+            .map_err(|_| StatusCode::CONFLICT)?;
+        let db = Catalog::read_view(&app.path).map_err(failed)?;
+        let items = db.studio_items().map_err(failed)?;
+        data.photo.verify(&items)?;
+        render(&app, &db, &data, &items)
+    })
+    .await
+    .map_err(failed)?
+}
+
+fn directory(path: &FsPath) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+pub(super) use album::{carousel, download};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cinebase_catalog::{Cue, Moment, inventory};
+
+    #[test]
+    fn complete_speech_then_uncropped_still() {
+        let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+        db.import(
+            "trip",
+            &inventory(concat!("100\0a.mp4\0", "100\0b.jpg\0").as_bytes()).unwrap(),
+        )
+        .unwrap();
+        for (id, end_ms) in [(1, 8000), (2, 1)] {
+            db.replace_moments(
+                id,
+                "model",
+                &[Moment {
+                    start_ms: 0,
+                    end_ms,
+                    transcript: String::new(),
+                    labels: String::new(),
+                    preview: vec![0],
+                    embedding: vec![1.],
+                }],
+            )
+            .unwrap();
+        }
+        db.set_speech(
+            1,
+            &[Cue {
+                start_ms: 1000,
+                end_ms: 5000,
+                text: "Czas na moją kolejną wyprawę.".into(),
+            }],
+        )
+        .unwrap();
+        let items = db.studio_items().unwrap();
+        let mut story = Story {
+            name: "Droga".into(),
+            photo: Photo {
+                id: 2,
+                revision: None,
+            },
+            collection: "trip".into(),
+            clips: vec![Clip {
+                asset: 1,
+                start_ms: 1000,
+                frames: 120,
+                speech: true,
+                focus: 32,
+            }],
+        };
+        assert!(story.photo.verify(&items).is_ok());
+        let plan = story_plan(&db, &items, &story, Look::LogPreview).unwrap();
+        assert_eq!(plan.validate(&db).unwrap(), 240);
+        assert!(plan.shots[1].fit);
+        assert_eq!(plan.shots[1].look, Look::Native);
+        assert_eq!(plan.shots[0].focus_x, 0.32);
+        assert_eq!(plan.audio[0].frames, 120);
+        story.clips[0].start_ms += 1;
+        assert!(story_plan(&db, &items, &story, Look::Native).is_err());
+        story.clips[0].speech = false;
+        assert!(
+            story_plan(&db, &items, &story, Look::Native)
+                .unwrap()
+                .audio
+                .is_empty()
+        );
+        story.clips[0].focus = 101;
+        assert!(story_plan(&db, &items, &story, Look::Native).is_err());
+        story.photo.revision = Some("old".into());
+        assert_eq!(story.photo.verify(&items).err(), Some(StatusCode::CONFLICT));
+        story.photo.id = 1;
+        assert_eq!(
+            story.photo.verify(&items).err(),
+            Some(StatusCode::BAD_REQUEST)
+        );
+    }
+}

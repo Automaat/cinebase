@@ -14,7 +14,7 @@ pub use captures::Variant;
 pub use inventory::probe_entries;
 pub use inventory::{Entry, inventory, scan};
 pub use metadata::Metadata;
-pub use metadata::probe;
+pub use metadata::{probe, timestamp};
 pub use moments::{Hit, Moment, Query, Ranking};
 pub use queue::{Job, ManifestFile};
 pub use studio::{Export, Pick, StudioItem, is_jpeg, xmp};
@@ -80,6 +80,13 @@ impl Catalog {
         db.prepare("SELECT * FROM indexed_media, scenes, speech LIMIT 0")
             .context("run stats once to upgrade the catalog")?;
         Ok(Self(db))
+    }
+
+    /// Pin the WAL snapshot for a multi-step export until the handle is dropped.
+    pub fn read_view(path: &Path) -> Result<Self> {
+        let db = Self::read_only(path)?;
+        db.0.execute_batch("BEGIN DEFERRED")?;
+        Ok(db)
     }
 
     /// Copy a consistent snapshot, including committed WAL pages, to a new file.
