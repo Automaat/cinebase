@@ -213,3 +213,29 @@ Use the same trusted host and JSON write headers as Studio ideas. Treat transcri
 
 3. Post the same body with a top-level `"render": "<id>"` from the preview. Studio recomputes the plan on a consistent catalog snapshot. HTTP 409 indicates changed inputs, a mismatched batch ID or a busy renderer. HTTP 422 indicates an invalid selection or insufficient distinct versions. Submitting a completed batch again returns its existing ID.
 4. Read `GET /api/direction/runs` for current job status and completed comparisons. Use `/#story-<id>` to share a private review link or `/cut/<slug>/captioned.mp4` for an individual preview. Persist the reviewer's choice with `POST /api/direction/<id>/choice` and `{"key":"b"}`. Use a returned key or null to clear it. Previous exports stay available when the catalog changes.
+
+## Local story agent
+
+Use **Reżyseria → Historia z kilku nagrań** to edit across takes. Choose a main quote, uncheck unwanted lines and inserts, and describe the story in Polish. Optionally select the exact final spoken line under **Ostatnia wypowiedź**. Choose **Montuj i popraw z AI**. The browser can close while Studio works. Open **Wersje** to compare the original and the revision, inspect quote sources and select a favorite.
+
+The agent is optional. Prepare the [direction workflow](#automatic-direction), including the trusted caption font and local speech transcripts. In a private cache writable only by the Studio operator, provision these two local dependencies separately.
+
+| Cache location | Verified setup | SHA-256 |
+| --- | --- | --- |
+| `agent/runtime/llama-completion` and sibling libraries | [llama.cpp b13267](https://github.com/ggml-org/llama.cpp/releases/tag/b13267), extracted macOS arm64 archive | `8823f4d9c70b8e69e51c86d361a7050bfa9a2b04d5ea2565f43e1757c8833a47` (archive) |
+| `agent/model.gguf` | [Qwen3-8B-Q4_K_M.gguf](https://huggingface.co/Qwen/Qwen3-8B-GGUF/tree/7c41481f57cb95916b40956ab2f0b139b296d974) | `d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785` |
+
+Verify downloads before installation. The runtime executes with the Studio account's permissions. Keep it separate from upload and export folders. Inference uses a local process in offline mode with fixed arguments, a JSON schema, private temporary files, a token limit and a two-minute timeout per inference. The model and runtime stay outside Git. Existing single-recording edits work without either file.
+
+### How it edits
+
+- Rust gathers up to 28 candidate quotes from eligible stories within 90 minutes of the selected line, in the same video collection. The pool excludes omitted lines and likely repeated takes, with a six-line cap per recording. A missing clock, an untranscribed recording or a shared phrase can exclude useful footage.
+- The model receives text, durations, recording IDs and optional insert labels. Rust resolves the returned IDs against the same SQLite snapshot, enforces the main quote, any pinned ending, at least two recordings and up to 45 seconds of speech. Checked cutaways are optional. A selected JPEG is shown in full for three seconds. The portrait slider applies to the main recording. Other clips use a center crop.
+- Studio renders the draft, samples its clean portrait at 4 Hz for clipping, brightness and loss of detail, then supplies the actual sequence and measurements to the revision pass. It allows up to three decisions per pass and rejects duplicate timelines. If the second pass exhausts the allowed choices, Rust tries a shorter selection or alternate inserts and marks the result as a rule-based variant. A job fails if there is no distinct valid edit. Both versions use source audio and existing captions. The comparison text comes from the actual quote IDs. A shorter cut can still lose context. Check names, captions, framing and meaning before approving.
+- The language model does not watch or listen to the rendered movie. Visual checks are heuristic. No external API or publishing step is involved.
+
+### Agent API
+
+Use the [direction API](#direction-api) write headers and preview request. Discovery reports `agent` when the runtime, model and director config are present. The preview includes eligible `endings` with opaque IDs. Send the same `brief` and `revision` to `POST /api/direction/agent` with a top-level `goal` (up to 700 UTF-8 bytes) and optional `ending` ID. This starts the job. The endpoint does not accept paths, commands, model settings or arbitrary time ranges.
+
+`GET /api/direction/runs` reports the active stage and completed comparisons. The same choice endpoint and private review links work for agent cuts. An unchanged request reuses the saved pair. HTTP 409 indicates stale inputs or a busy renderer. HTTP 422 includes cases with no eligible second recording. A failed job leaves existing comparisons intact.

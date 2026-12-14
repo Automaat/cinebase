@@ -1,4 +1,6 @@
+mod agent;
 mod planner;
+pub(super) use agent::narrative;
 
 use super::{App, Web, cut_file, failed, ideas::Config};
 use crate::edit::Look;
@@ -57,7 +59,10 @@ pub(super) async fn discover(
             results.push(json!({"pitch":pitch,"revision":digest(&pitch)?}));
         }
         let enabled = cache(&app)?.join("director.json").is_file();
-        Ok(Json(json!({"stories":results,"enabled":enabled})))
+        let agent = enabled && agent::installed(cache(&app)?);
+        Ok(Json(
+            json!({"stories":results,"enabled":enabled,"agent":agent}),
+        ))
     })
     .await
     .map_err(failed)?
@@ -83,11 +88,12 @@ struct Batch {
 fn assemble(app: &App, request: Request) -> Web<Batch> {
     let brief = request.brief;
     let db = Catalog::read_view(&app.path).map_err(failed)?;
-    let pitch = stories(app, &db, &brief.scope)?
-        .into_iter()
+    let pitches = stories(app, &db, &brief.scope)?;
+    let pitch = pitches
+        .iter()
         .find(|p| p.asset == brief.asset)
         .ok_or(StatusCode::CONFLICT)?;
-    if digest(&pitch)? != request.revision {
+    if digest(pitch)? != request.revision {
         return Err(StatusCode::CONFLICT);
     }
     let config =
@@ -100,7 +106,7 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         .transpose()
         .map_err(failed)?
         .unwrap_or_default();
-    let versions = variants(&pitch, &brief, &look).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let versions = variants(pitch, &brief, &look).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     for v in &versions {
         v.plan.validate(&db).map_err(failed)?;
     }
@@ -135,7 +141,10 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
             "slug":slug(&id,v.key), "quotes":v.quotes, "shots":shots
         }));
     }
-    let review = json!({"id":id,"title":title,"brief":brief,"cuts":cuts});
+    let mut review = json!({"id":id,"title":title,"brief":brief,"cuts":cuts});
+    if request.render.is_none() && agent::installed(cache(app)?) {
+        review["endings"] = agent::endings(&db, &pitches, pitch, &brief)?;
+    }
     Ok(Batch {
         db,
         cfg,
@@ -251,6 +260,14 @@ pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -
     if id != batch.id {
         return Err(StatusCode::CONFLICT);
     }
+    schedule(app, id, move |cache| batch.run(cache))
+}
+
+fn schedule(
+    app: App,
+    id: String,
+    run: impl FnOnce(&FsPath) -> Result<()> + Send + 'static,
+) -> Web<Json<Value>> {
     let cache = cache(&app)?.to_owned();
     {
         let mut jobs = app.jobs.lock().map_err(failed)?;
@@ -265,8 +282,9 @@ pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -
     }
     let response = json!({"id":id,"status":"rendering"});
     tokio::spawn(async move {
-        let result = tokio::task::spawn_blocking(move || batch.run(&cache)).await;
+        let result = tokio::task::spawn_blocking(move || run(&cache)).await;
         if let Ok(mut jobs) = app.jobs.lock() {
+            jobs.stage = None;
             jobs.directing = None;
             if !matches!(result, Ok(Ok(()))) {
                 eprintln!("Story {id}: {result:?}");
@@ -281,12 +299,13 @@ pub(super) async fn runs(State(app): State<App>) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         let cache = cache(&app)?;
         // Read status first so a just-finished batch cannot disappear between refreshes.
-        let (running, failed_id, busy) = {
+        let (running, failed_id, busy, stage) = {
             let jobs = app.jobs.lock().map_err(failed)?;
             (
                 jobs.directing.clone(),
                 jobs.last_failure.clone(),
                 jobs.running.is_some() || jobs.directing.is_some(),
+                jobs.stage,
             )
         };
         let mut reviews = vec![];
@@ -305,7 +324,7 @@ pub(super) async fn runs(State(app): State<App>) -> Web<Json<Value>> {
         }
         reviews.sort_by_key(|r| std::cmp::Reverse(r["created"].as_u64()));
         Ok(Json(json!({
-            "runs":reviews, "running":running, "failed":failed_id, "busy":busy
+            "runs":reviews, "running":running, "failed":failed_id, "busy":busy, "stage":stage
         })))
     })
     .await

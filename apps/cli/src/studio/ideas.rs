@@ -73,6 +73,7 @@ impl Config {
 pub(super) struct Jobs {
     pub running: Option<i64>,
     pub directing: Option<String>,
+    pub stage: Option<&'static str>,
     pub last_failure: Option<String>,
     pub failed: HashSet<i64>,
 }

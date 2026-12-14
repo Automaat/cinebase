@@ -197,7 +197,29 @@
         <div id="storyQuotes"></div>
         <h3 id="storyVisuals">Przebitki i zdjęcie</h3>
         <div id="storyImages"></div>
-        <h3>Proponowane wersje</h3>
+        <div id="agentPanel" hidden>
+          <small>LOKALNY MODEL · QWEN3</small>
+          <h3>Historia z kilku nagrań</h3>
+          <p>
+            Agent zachowa główny cytat i dobierze wypowiedzi z tej samej
+            kolekcji w promieniu 90 minut. Sprawdzi pierwszy montaż i przygotuje
+            drugą wersję.
+          </p>
+          <label for="agentGoal">Co ma zapamiętać widz?</label>
+          <textarea
+            id="agentGoal"
+            maxlength="220"
+            rows="3"
+            placeholder="Np. pokaż, jak zmienił się mój rytm dnia. Zakończ anegdotą."
+          ></textarea>
+          <label for="agentEnd">Ostatnia wypowiedź</label>
+          <select id="agentEnd"></select>
+          <button type="button" class="accent" id="agentStart">
+            Montuj i popraw z AI
+          </button>
+          <p id="agentProblem" role="status"></p>
+        </div>
+        <h3>Wersje z jednego nagrania</h3>
         <div id="storyPlan"></div>
         <button class="accent" id="storyMake" disabled>Montuj wersje</button>
       </section>

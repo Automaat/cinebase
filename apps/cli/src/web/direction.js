@@ -50,6 +50,8 @@
       : loading || history.busy
         ? "Trwa montaż…"
         : "Montuj wersje";
+    $("agentStart").disabled =
+      loading || !!history.busy || !$("agentGoal").value.trim();
     make.disabled = !previewId || (!ready && (loading || history.busy));
   }
   function versions(r, ready) {
@@ -84,6 +86,30 @@
             count(v.shots.length, "ujęcie", "ujęcia", "ujęć"),
         ),
       );
+      if (r.agent) {
+        const notes = element("details", "");
+        notes.append(element("summary", "Źródła i kontrola obrazu"));
+        for (const q of v.quotes) {
+          const start = clock(q.start_ms);
+          const end = clock(q.start_ms + (q.frames * 1000) / 30);
+          notes.append(
+            element("small", "#" + q.asset + " · " + start + " – " + end),
+            element("p", q.text),
+          );
+        }
+        const warnings = v.checks.warnings;
+        notes.append(element("small", "Próbki obrazu · " + v.checks.samples));
+        notes.append(
+          element(
+            "p",
+            warnings.length
+              ? "Sprawdź ekspozycję lub ostrość w ujęciach " +
+                  warnings.map((w) => w.shot).join(", ")
+              : "Brak ostrzeżeń o jasności lub utracie detali.",
+          ),
+        );
+        card.append(element("p", v.note), notes);
+      }
       if (ready) {
         const play = action("Podgląd", () => showCuts(null, v.slug, r));
         play.className = "accent";
@@ -140,6 +166,9 @@
             new Date(r.created * 1000).toLocaleString("pl-PL"),
         ),
         element("h2", r.title),
+        ...(r.agent && r.goal !== r.title
+          ? [element("p", r.goal.slice(r.title.length).trim())]
+          : []),
         versions(r, true),
         href,
       );
@@ -148,7 +177,8 @@
     if (
       linked &&
       !runs.some((r) => r.id === linked) &&
-      linked !== history.running
+      linked !== history.running &&
+      linked !== history.failed
     )
       root.prepend(element("p", "Nie znaleziono tego montażu."));
   }
@@ -161,9 +191,15 @@
       history = data;
       library();
       controls();
+      const phase = {
+        writing: "Agent układa historię",
+        rendering_draft: "Powstaje pierwszy montaż",
+        revising: "Agent analizuje szkic i poprawia montaż",
+        rendering_revision: "Powstaje druga wersja",
+      }[data.stage];
       status(
         data.busy
-          ? "Trwa montaż na Macu. Możesz zamknąć okno."
+          ? (phase || "Trwa montaż na Macu") + ". Możesz zamknąć okno."
           : data.failed
             ? "Ostatni montaż się nie udał. Sprawdź materiały i spróbuj ponownie."
             : "",
@@ -223,12 +259,9 @@
   }
   const hook = () =>
     Number($("storyQuotes").querySelector("input:checked[type=radio]").value);
-  async function plan() {
-    const n = ++planId;
-    previewId = null;
-    controls();
+  function selection() {
     const p = selected.pitch;
-    const body = {
+    return {
       revision: selected.revision,
       brief: {
         scope,
@@ -246,6 +279,14 @@
         ].map((c) => Number(c.value)),
       },
     };
+  }
+  async function plan() {
+    const n = ++planId;
+    previewId = null;
+    controls();
+    const body = selection();
+    $("agentEnd").disabled = true;
+    const p = selected.pitch;
     $("storyHeadline").textContent = heading(p, body.brief.hook);
     $("storyPlan").replaceChildren();
     if (!enabled) {
@@ -255,11 +296,28 @@
     try {
       const data = await api("direction", body);
       if (n !== planId) return;
+      const end = $("agentEnd");
+      end.disabled = false;
+      const prior = end.value;
+      end.replaceChildren(
+        new Option("Wybiera agent", ""),
+        ...(data.endings || []).map(
+          (q) =>
+            new Option(
+              "#" + q.asset + " · " + q.text,
+              q.id,
+              false,
+              q.id === prior,
+            ),
+        ),
+      );
       $("storyPlan").append(versions(data, false));
       request = body;
       previewId = data.id;
       controls();
     } catch (e) {
+      if (n === planId)
+        $("agentEnd").replaceChildren(new Option("Wybiera agent", ""));
       if (n === planId)
         $("storyPlan").textContent =
           e.status === 422
@@ -271,6 +329,9 @@
   }
   function choose(story) {
     selected = story;
+    $("agentGoal").value = "";
+    $("agentEnd").replaceChildren();
+    $("agentProblem").textContent = "";
     list();
     const p = story.pitch,
       src = item(p.asset);
@@ -365,6 +426,7 @@
       if (id !== scanId) return;
       stories = data.stories;
       enabled = data.enabled;
+      $("agentPanel").hidden = !data.agent;
       if (stories.length) choose(stories[0]);
       else list();
     } catch {
@@ -419,6 +481,36 @@
       refresh();
     }
   }
+  $("agentGoal").oninput = controls;
+  $("agentStart").onclick = async () => {
+    if ($("agentStart").disabled) return;
+    const goal = $("agentGoal").value.trim();
+    $("agentProblem").textContent = "";
+    loading = true;
+    controls();
+    try {
+      const data = await api("direction/agent", {
+        ...selection(),
+        goal,
+        ending: $("agentEnd").value || null,
+      });
+      if (panel.open) {
+        history.busy = data.status !== "ready";
+        history.running = history.busy ? data.id : null;
+        showLibrary(data.id);
+      }
+    } catch (e) {
+      $("agentProblem").textContent =
+        e.status === 422
+          ? "Brakuje drugiego nagrania z wypowiedzią i czasem rejestracji. Wybierz inny cytat."
+          : e.status === 409
+            ? "Trwa montaż lub zmieniły się materiały. Otwórz ponownie Reżyserię."
+            : "Nie udało się uruchomić lokalnego modelu.";
+    } finally {
+      loading = false;
+      controls();
+    }
+  };
   make.onclick = async () => {
     if (!previewId || make.disabled) return;
     const id = previewId;

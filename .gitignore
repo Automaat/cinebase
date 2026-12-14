@@ -12,6 +12,7 @@ private/
 *.html
 !/apps/cli/src/web/index.html
 *.inventory
+*.gguf
 *.onnx
 *.safetensors
 *.[lL][rR][fF]
