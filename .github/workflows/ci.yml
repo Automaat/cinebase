@@ -50,6 +50,12 @@ jobs:
           mise run cinebase review demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/sheet.html" 2 1 | jq -e '.previews == 2'
           mise run cinebase web-cache demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/proxies" | jq -e '.prepared == 2'
           test -s "$RUNNER_TEMP/proxies/2.mp4"
+          mise run cinebase draft demo "$RUNNER_TEMP/plan.json" --query czerwony --query niebieski | jq -e '(.shots | length) == 2 and .audio == []'
+          mise run cinebase render "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/proxies" "$RUNNER_TEMP/cut" | jq -e '.frames == 120'
+          for format in vertical landscape; do
+            test -s "$RUNNER_TEMP/cut/$format.otio"
+            ffprobe -v error -show_streams -of json "$RUNNER_TEMP/cut/$format.mp4" | jq -e '.streams[0].nb_frames == "120" and .streams[1].codec_name == "aac"'
+          done
           cp "$RUNNER_TEMP/card/a.jpg" "$RUNNER_TEMP/card/skip.ARW"
           mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.indexed == 1 and .failed == 0'
           mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.unchanged == 1'

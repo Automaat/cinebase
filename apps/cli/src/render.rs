@@ -1,0 +1,359 @@
+use crate::{
+    edit::{FPS, Look, Plan, Shot},
+    timeline, titles,
+};
+use ab_glyph::FontArc;
+use anyhow::{Context, Result, ensure};
+use cinebase_catalog::{Catalog, probe};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(clap::Args)]
+pub struct Render {
+    pub plan: PathBuf,
+    /// Prepared ID.mp4 proxies and ID.jpg stills
+    pub cache: PathBuf,
+    /// New directory for previews and the editable bundle
+    pub output: PathBuf,
+    /// Use validated local ID.mp4 originals instead of proxies
+    #[arg(long)]
+    masters: Option<PathBuf>,
+    #[arg(long)]
+    font: Option<PathBuf>,
+    /// Optional local audio bed at mix level
+    #[arg(long)]
+    music: Option<PathBuf>,
+    #[arg(long)]
+    hd: bool,
+}
+
+fn ffmpeg() -> Command {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-nostdin", "-v", "error", "-xerror"]);
+    cmd
+}
+
+fn input(cmd: &mut Command, path: &Path, start: i64) {
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-ss",
+        &format!("{:.3}", start as f64 / 1000.),
+        "-i",
+    ])
+    .arg(path);
+}
+
+fn run(cmd: &mut Command) -> Result<()> {
+    let output = cmd.output()?;
+    ensure!(
+        output.status.success(),
+        "ffmpeg failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+impl Render {
+    fn source(&self, id: i64) -> PathBuf {
+        self.masters
+            .as_ref()
+            .unwrap_or(&self.cache)
+            .join(format!("{id}.mp4"))
+    }
+
+    fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
+        let mut checked = std::collections::HashSet::new();
+        for id in plan
+            .shots
+            .iter()
+            .map(|s| s.asset)
+            .chain(plan.audio.iter().map(|s| s.asset))
+        {
+            if !checked.insert(id) {
+                continue;
+            }
+            let item = db.get(id)?;
+            if item.kind == "photo" {
+                continue;
+            }
+            let path = self.source(id);
+            if self.masters.is_some() {
+                ensure!(
+                    path.metadata()?.len() == item.bytes as u64,
+                    "original size mismatch for {id}"
+                );
+            }
+            let meta = probe(&path, "video")?;
+            let duration = meta.duration_ms.context("no video duration")?;
+            ensure!(
+                duration.abs_diff(db.indexed_duration(id)? as u64) <= 70,
+                "source timing mismatch for {id}"
+            );
+            if plan.audio.iter().any(|a| a.asset == id) {
+                ensure!(
+                    !meta.audio.is_empty(),
+                    "no audio for {id}, remove its audio event"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
+        let mut cmd = ffmpeg();
+        let mut filters = Vec::new();
+        let mut pads = String::new();
+        for (i, s) in plan.audio.iter().enumerate() {
+            input(&mut cmd, &self.source(s.asset), s.start_ms);
+            let d = s.frames as f64 / FPS as f64;
+            let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
+            let speech = if s.speech {
+                "highpass=f=90,loudnorm=I=-16:LRA=8:TP=-2,"
+            } else {
+                ""
+            };
+            let delay = s.at_frame * 1600;
+            filters.push(format!("[{i}:a:0]atrim=duration={d},asetpts=PTS-STARTPTS,{speech}aresample=48000,aformat=channel_layouts=stereo,volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
+            pads.push_str(&format!("[a{i}]"));
+        }
+        let seconds = total as f64 / FPS as f64;
+        if let Some(path) = &self.music {
+            input(&mut cmd, path, 0);
+            let start = (seconds - 1.2).max(0.);
+            filters.push(format!("[{}:a:0]atrim=duration={seconds},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={start}:d={}[bed]",plan.audio.len(),seconds-start));
+            pads.push_str("[bed]");
+        }
+        let n = filters.len();
+        if n == 0 {
+            filters.push("anullsrc=r=48000:cl=stereo[mix]".into());
+        } else {
+            filters.push(format!("{pads}amix=inputs={n}:normalize=0:duration=longest,alimiter=limit=0.94:level=false:latency=true,apad[mix]"));
+        }
+        filters.push(format!("[mix]atrim=end_sample={}[out]", total * 1600));
+        cmd.args([
+            "-filter_complex",
+            &filters.join(";"),
+            "-map",
+            "[out]",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(dir.join("mix.wav"));
+        run(&mut cmd)
+    }
+
+    fn segment(
+        &self,
+        db: &Catalog,
+        s: &Shot,
+        out: &Path,
+        dimensions: (u32, u32),
+        font: Option<&FontArc>,
+    ) -> Result<()> {
+        let (w, h) = dimensions;
+        let photo = db.get(s.asset)?.kind == "photo";
+        let mut cmd = ffmpeg();
+        let scratch = tempfile::tempdir()?;
+        if photo {
+            let jpg = self.cache.join(format!("{}.jpg", s.asset));
+            let path = if jpg.is_file() {
+                jpg
+            } else {
+                let still = scratch.path().join("photo.jpg");
+                fs::write(&still, db.studio_image(s.asset)?.context("missing photo")?)?;
+                still
+            };
+            cmd.args(["-protocol_whitelist", "file", "-i"]).arg(path);
+        } else {
+            input(&mut cmd, &self.source(s.asset), s.start_ms);
+        }
+        let mut chain = video_filter(s, w, h, photo);
+        let duration = s.frames as f64 / FPS as f64;
+        if !s.title.is_empty() || !s.subtitle.is_empty() {
+            let png = scratch.path().join("text.png");
+            titles::overlay(font.context("--font required for titles")?, s, w, h).save(&png)?;
+            cmd.args(["-loop", "1", "-framerate", "30", "-i"]).arg(png);
+            let fade = 0.32_f64.min(duration / 3.);
+            chain.push_str(&format!("[base];[1:v]format=rgba,fade=t=in:alpha=1:d={fade},fade=t=out:alpha=1:st={}:d={fade}[text];[base][text]overlay=shortest=1",duration-fade));
+        }
+        if s.fade_out {
+            let ramp = 0.65_f64.min(duration);
+            chain.push_str(&format!(",fade=t=out:st={}:d={ramp}", duration - ramp));
+        }
+        cmd.args([
+            "-filter_complex",
+            &format!("[0:V:0]{chain},format=yuv420p[out]"),
+            "-map",
+            "[out]",
+            "-an",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-write_tmcd",
+            "0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "17",
+            "-r",
+            "30",
+            "-frames:v",
+            &s.frames.to_string(),
+            "-video_track_timescale",
+            "30000",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+        ])
+        .arg(out);
+        run(&mut cmd)?;
+        check_frames(out, s.frames)
+    }
+
+    fn sequence(
+        &self,
+        db: &Catalog,
+        plan: &Plan,
+        dir: &Path,
+        name: &str,
+        total: u32,
+        font: Option<&FontArc>,
+    ) -> Result<()> {
+        let (a, b) = if self.hd { (1920, 1080) } else { (1280, 720) };
+        let dimensions = if name == "vertical" { (b, a) } else { (a, b) };
+        let shots = dir.join(name);
+        fs::create_dir(&shots)?;
+        let mut list = String::new();
+        for (i, s) in plan.shots.iter().enumerate() {
+            let file = format!("{i:03}.mp4");
+            self.segment(db, s, &shots.join(&file), dimensions, font)
+                .with_context(|| format!("render {name} shot {i}, capture {}", s.asset))?;
+            list.push_str(&format!("file '{file}'\n"));
+        }
+        fs::write(shots.join("clips.txt"), list)?;
+        let mut cmd = ffmpeg();
+        let dest = dir.join(format!("{name}.mp4"));
+        cmd.args(["-f", "concat", "-safe", "1", "-i"])
+            .arg(shots.join("clips.txt"))
+            .arg("-i")
+            .arg(dir.join("mix.wav"))
+            .args([
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&dest);
+        run(&mut cmd)?;
+        check_frames(&dest, total)?;
+        fs::write(
+            dir.join(format!("{name}.otio")),
+            serde_json::to_vec_pretty(&timeline::timeline(plan, name, total))?,
+        )?;
+        Ok(())
+    }
+
+    pub fn render(self, db: &Catalog) -> Result<serde_json::Value> {
+        let plan: Plan = serde_json::from_slice(&fs::read(&self.plan)?)?;
+        let total = plan.validate(db)?;
+        ensure!(
+            !self.output.try_exists()?,
+            "output exists, choose another revision"
+        );
+        self.validate_sources(db, &plan)?;
+        let font = self
+            .font
+            .as_ref()
+            .map(|p| -> Result<_> { Ok(FontArc::try_from_vec(fs::read(p)?)?) })
+            .transpose()?;
+        let parent = self
+            .output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(parent)?;
+        let tmp = tempfile::tempdir_in(parent)?;
+        self.mix(&plan, tmp.path(), total)?;
+        for name in ["vertical", "landscape"] {
+            self.sequence(db, &plan, tmp.path(), name, total, font.as_ref())?;
+        }
+        fs::write(
+            tmp.path().join("edit.json"),
+            serde_json::to_vec_pretty(&plan)?,
+        )?;
+        ensure!(!self.output.try_exists()?, "output exists");
+        fs::rename(tmp.path(), &self.output)?;
+        Ok(
+            serde_json::json!({"frames":total,"fps":FPS,"shots":plan.shots.len(),"output":self.output}),
+        )
+    }
+}
+
+fn check_frames(path: &Path, frames: u32) -> Result<()> {
+    let m = probe(path, "video")?;
+    ensure!(
+        m.frames == Some(frames.into())
+            && m.duration_ms
+                .is_some_and(|d| d.abs_diff(u64::from(frames) * 1000 / u64::from(FPS)) <= 3),
+        "unexpected frame count or duration for {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
+    let mut x = s.focus_x.to_string();
+    let mut left = s.focus_x;
+    for (i, right) in s.pan.iter().enumerate() {
+        x.push_str(&format!(
+            "+({})*clip(n*{}/{}-{i},0,1)",
+            right - left,
+            s.pan.len(),
+            (s.frames - 1).max(1)
+        ));
+        left = *right;
+    }
+    let y = s.focus_y;
+    let scale = if photo { 2 } else { 1 };
+    let (a, b) = (w * scale, h * scale);
+    let mut chain = format!(
+        "scale={a}:{b}:force_original_aspect_ratio=increase:flags=lanczos,crop={a}:{b}:'clip(iw*({x})-ow/2,0,iw-ow)':'clip(ih*{y}-oh/2,0,ih-oh)',setsar=1"
+    );
+    if photo {
+        chain.push_str(&format!(",zoompan=z='1+{}*on/{}':x='(iw-iw/zoom)*{x}':y='(ih-ih/zoom)*{y}':d={}:s={w}x{h}:fps=30",s.zoom_to-1.,(s.frames-1).max(1),s.frames));
+    } else {
+        chain.insert_str(
+            0,
+            "setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=0.10,",
+        );
+    }
+    if s.look == Look::LogPreview {
+        chain.push_str(",eq=contrast=1.48:brightness=0.024:saturation=1.45:gamma=1.09");
+    }
+    if s.exposure != 0. {
+        chain.push_str(&format!(",exposure=exposure={}", s.exposure));
+    }
+    chain
+}

@@ -27,6 +27,10 @@ mise run cinebase review trip /path/to/card selects.html 11 4
 
 Open the HTML file locally. Each tile contains an inline JPEG and the relative path. The file is private media. Existing output files are preserved. Check the JSON `unavailable` list for missing or undecodable assets. A review uses the first video frame and the system photo decoder on macOS, with an FFmpeg fallback. RAW support depends on installed decoders. No color transforms, semantic labels or final edits are applied.
 
+## First cuts
+
+[Build a private edit](EDITING.md) with local speech cues, scene suggestions, ordered selections, animated stills, independent audio, vertical and landscape renders and an OpenTimelineIO bundle. Studio can play finished previews and select spoken ranges.
+
 ## Cinebase Studio
 
 Studio serves a responsive Polish web library from the same Rust binary. It displays indexed photos and videos, with optional local SigLIP search. Keep the database, export directory and browser cache separate. Install FFmpeg with libx264 and AAC support.
@@ -114,6 +118,7 @@ Point a trusted local MCP client at the built binary with arguments `--db /local
 | --- | --- |
 | `search` | `query` (empty for browse), optional `collection`, `kind` |
 | `search_moments` | `query`, optional `collection`, `approximate` |
+| `insights` | `asset_id` for timed speech and scene suggestions, paginated independently with the same bounds |
 | `context` | `moment_id` for the JPEG and adjacent spans |
 | `similar` | `moment_id` for visual neighbors |
 

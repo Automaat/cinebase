@@ -28,6 +28,7 @@
         ><button id="saved" data-icon="bookmark">
           Selekcje <span id="badge">0</span>
         </button>
+        <button id="cuts" data-icon="play">Montaże</button>
       </nav>
       <button class="status" id="sync" title="Import z Lightrooma">
         <i></i><span>Lightroom</span>
@@ -134,6 +135,27 @@
         ><button class="accent" id="save"></button>
       </div>
       <small id="problem" role="status"></small>
+      <details id="insights" hidden>
+        <summary id="scene"></summary>
+        <div id="cues"></div>
+      </details>
+    </div>
+  </dialog>
+  <dialog id="screening" aria-label="Montaże">
+    <div class="viewerTop">
+      <strong>Montaże</strong
+      ><button id="dismissCut" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="stage">
+      <video id="preview" controls playsinline preload="metadata"></video>
+    </div>
+    <div class="details">
+      <select id="revision" aria-label="Wersja montażu"></select>
+      <div id="formats">
+        <button id="vertical">9:16</button><button id="landscape">16:9</button>
+        <a id="saveCut" download>Pobierz MP4</a
+        ><a id="savePlan" download>Plan JSON</a>
+      </div>
     </div>
   </dialog>
   <dialog id="imports">

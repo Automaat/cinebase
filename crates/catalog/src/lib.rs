@@ -1,6 +1,8 @@
 //! Searchable, file-level catalog. Probing and analysis are opt-in.
 
 mod captures;
+mod insights;
+pub use insights::{Cue, Scene};
 mod inventory;
 mod metadata;
 mod moments;
@@ -73,7 +75,7 @@ impl Catalog {
 
     pub fn read_only(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        db.prepare("SELECT * FROM indexed_media LIMIT 0")
+        db.prepare("SELECT * FROM indexed_media, scenes, speech LIMIT 0")
             .context("run stats once to upgrade the catalog")?;
         Ok(Self(db))
     }

@@ -226,6 +226,97 @@ async fn video(State(app): State<App>, Path(id): Path<i64>, req: Request) -> Web
         .into_response())
 }
 
+async fn insights(State(app): State<App>, Path(id): Path<i64>) -> Web<Json<Value>> {
+    let db = app.db.lock().map_err(failed)?;
+    if db.studio_image(id).map_err(failed)?.is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(Json(
+        json!({"speech":db.speech(id).map_err(failed)?,"scenes":db.scenes(id).map_err(failed)?}),
+    ))
+}
+
+fn cut_file(cache: &std::path::Path, slug: &str, file: &str) -> Option<PathBuf> {
+    if slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        || !matches!(file, "vertical.mp4" | "landscape.mp4" | "edit.json")
+    {
+        return None;
+    }
+    let root = cache.join("edits");
+    let folder = root.join(slug);
+    if !root.symlink_metadata().ok()?.is_dir() || !folder.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let path = folder.join(file);
+    path.symlink_metadata().ok()?.is_file().then_some(path)
+}
+
+fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
+    let mut list = Vec::new();
+    let Ok(dirs) = std::fs::read_dir(cache.join("edits")) else {
+        return list;
+    };
+    for entry in dirs.flatten() {
+        let Ok(slug) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(file) = cut_file(cache, &slug, "edit.json") else {
+            continue;
+        };
+        if !["vertical.mp4", "landscape.mp4"]
+            .iter()
+            .all(|f| cut_file(cache, &slug, f).is_some())
+        {
+            continue;
+        }
+        let Some(plan) = std::fs::read(file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<crate::edit::Plan>(&b).ok())
+        else {
+            continue;
+        };
+        let frames = plan.shots.iter().map(|s| u64::from(s.frames)).sum::<u64>();
+        list.push(json!({"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames}));
+    }
+    list.sort_by(|a, b| b["slug"].as_str().cmp(&a["slug"].as_str()));
+    list
+}
+
+async fn cuts(State(app): State<App>) -> Web<Json<Vec<Value>>> {
+    tokio::task::spawn_blocking(move || {
+        Json(
+            app.options
+                .cache
+                .as_deref()
+                .map(list_cuts)
+                .unwrap_or_default(),
+        )
+    })
+    .await
+    .map_err(failed)
+}
+
+async fn cut(
+    State(app): State<App>,
+    Path((slug, file)): Path<(String, String)>,
+    req: Request,
+) -> Web<Response> {
+    let path = app
+        .options
+        .cache
+        .as_deref()
+        .and_then(|c| cut_file(c, &slug, &file))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .map_err(failed)?
+        .into_response())
+}
+
 fn router(app: App) -> Router {
     Router::new()
         .route("/", get(|| async { Html(include_str!("web/index.html")) }))
@@ -247,6 +338,9 @@ fn router(app: App) -> Router {
                 )
             }),
         )
+        .route("/api/insights/{id}", get(insights))
+        .route("/api/cuts", get(cuts))
+        .route("/cut/{slug}/{file}", get(cut))
         .route("/api/library", get(library))
         .route("/api/search", get(search))
         .route("/api/pick", post(pick))
@@ -340,6 +434,32 @@ mod tests {
             .uri(route)
             .extension(ConnectInfo(ip.parse::<SocketAddr>().unwrap()))
             .header(header::HOST, host)
+    }
+
+    #[test]
+    fn only_public_preview_files_are_servable() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("edits/v1");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["vertical.mp4", "mix.wav", "vertical.otio"] {
+            std::fs::write(folder.join(name), b"test").unwrap();
+        }
+        assert!(cut_file(dir.path(), "v1", "vertical.mp4").is_some());
+        assert!(list_cuts(dir.path()).is_empty());
+        for (slug, file) in [
+            ("../v1", "vertical.mp4"),
+            ("v1", "mix.wav"),
+            ("v1", "vertical.otio"),
+            ("v1", "../edit.json"),
+        ] {
+            assert!(cut_file(dir.path(), slug, file).is_none());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(folder.join("mix.wav"), folder.join("landscape.mp4"))
+                .unwrap();
+            assert!(cut_file(dir.path(), "v1", "landscape.mp4").is_none());
+        }
     }
 
     #[tokio::test]

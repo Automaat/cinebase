@@ -1,9 +1,14 @@
 mod analyze;
 mod cache;
+mod edit;
+mod enrich;
 mod lightroom;
 mod mcp;
+mod render;
 mod review;
 mod studio;
+mod timeline;
+mod titles;
 mod vision;
 
 use anyhow::{Context, Result};
@@ -31,6 +36,16 @@ enum Command {
         #[arg(long)]
         probe: bool,
     },
+    /// Transcribe indexed videos locally, skipping existing speech
+    Transcribe(enrich::Transcribe),
+    /// Assign travel scene suggestions and relative thumbnail quality
+    Classify { model: PathBuf },
+    /// Assemble a versioned plan from a board or ordered queries
+    Draft(edit::Draft),
+    /// Render two previews and editable timelines offline
+    Render(render::Render),
+    /// Inspect timed speech and scene suggestions
+    Insights { id: i64 },
     /// Inspect all variants and sidecars of a capture
     Variants { id: i64 },
     /// Use a specific variant, e.g. an edited JPEG. Omit the path to reset
@@ -159,6 +174,13 @@ fn main() -> Result<()> {
                 cinebase_catalog::probe_entries(&root, &mut entries)?;
             }
             print_json(db.import(&collection, &entries)?)
+        }
+        Command::Transcribe(o) => print_json(enrich::transcribe(&mut db, o)?),
+        Command::Classify { model } => print_json(enrich::classify(&mut db, &model)?),
+        Command::Draft(o) => print_json(edit::draft(&db, o)?),
+        Command::Render(o) => print_json(o.render(&db)?),
+        Command::Insights { id } => {
+            print_json(serde_json::json!({"speech":db.speech(id)?,"scenes":db.scenes(id)?}))
         }
         Command::Prefer { id, path } => {
             db.prefer(id, path.as_deref())?;
