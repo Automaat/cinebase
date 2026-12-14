@@ -137,3 +137,23 @@ cinebase captions /private/cache/edits/v02 --cues /private/review.json --font /p
 - The first command projects timed speech onto the edited audio track, including speech over cutaways. Review the JSON before the second command. Each card has inclusive `start`, exclusive `end` (30 fps) and `text`. Word times inside Whisper segments are estimates. Check cuts through words, simultaneous voices, spelling and names. With no timed speech, supply a manually authored array via `--cues`.
 - The second command writes a new `captions` directory with a burned-in vertical MP4, UTF-8 SRT and the reviewed JSON. The original bundle is preserved. To change an existing caption pass, copy the clean vertical MP4 and edit plan to a new revision first. Studio offers both portrait copies and SRT for captioned cuts.
 - Title and dialogue fonts are independent. Both `render` and `captions` accept `--font` and a zero-based `--face` index for local font collections. Choose a font with the needed language coverage. Keep fonts, cue files, cut bundles and configuration outside the public repository.
+
+## Compare portrait typography in Studio
+
+Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts licensed for your output, with Polish glyphs and local paths. For a collection, `face` is the zero-based face index. Separate entries can select different weights from the same file.
+
+```json
+[
+  { "name": "Sans Bold", "path": "/private/fonts/sans-bold.ttf" },
+  { "name": "Sans Medium", "path": "/private/fonts/sans-medium.ttf" },
+  { "name": "Serif", "path": "/private/fonts/serif.ttc", "face": 0 },
+  { "name": "Condensed", "path": "/private/fonts/condensed.ttf" },
+  { "name": "Sans Heavy", "path": "/private/fonts/sans-heavy.ttf" }
+]
+```
+
+- The order above sets the initial roles for **Reportaż**, **Dziennik** and **Plakat**. Missing slots use the first entry. The selector lists every configured face. Invalid configuration disables typography and logs the error. Studio loads the fonts on startup and exposes only labels and version keys to the browser.
+- In **Montaże**, select a portrait cut with existing captions, then **Typografia**. Compare three treatments on one frame. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
+- Pick a representative quote. The comparison holds it and the opening title on screen for legibility checks. Export uses the reviewed cues and shows the optional heading for the first three seconds. Clear the heading to omit it. A title or subtitle already baked into any opening shot disables the extra heading.
+- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. **Zapamiętaj styl** saves the two styles without the heading in the current browser and origin. **Przywróć** restores a preset.
+- **Eksportuj nową wersję 9:16** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design while the same font versions remain installed. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.

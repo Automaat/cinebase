@@ -14,6 +14,7 @@ mod studio;
 mod study;
 mod timeline;
 mod titles;
+mod typography;
 mod vision;
 
 use anyhow::{Context, Result};

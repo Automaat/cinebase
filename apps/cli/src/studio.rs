@@ -1,4 +1,5 @@
 mod ideas;
+mod styles;
 use crate::{
     lightroom,
     vision::{Encoder, MODEL},
@@ -47,6 +48,8 @@ pub struct Options {
 }
 
 struct Studio {
+    fonts: Vec<crate::typography::Typeface>,
+    styling: Mutex<()>,
     path: PathBuf,
     jobs: Mutex<ideas::Jobs>,
     db: Mutex<Catalog>,
@@ -133,7 +136,7 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
         let boards = db.picks().map_err(failed)?;
         Ok(Json(json!({
             "items":items, "playable":playable, "boards":boards,
-            "sync":report, "semantic":app.options.model.is_some()
+            "sync":report, "semantic":app.options.model.is_some(),"typography":!app.fonts.is_empty()
         })))
     })
     .await
@@ -381,6 +384,18 @@ fn router(app: App) -> Router {
         .route("/api/ideas", get(ideas::list).post(ideas::add))
         .route("/api/ideas/{id}/feedback", post(ideas::feedback))
         .route("/api/ideas/{id}/generate", post(ideas::generate_ideas))
+        .route(
+            "/typography.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/typography.js"),
+                )
+            }),
+        )
+        .route("/api/styles/{slug}", get(styles::list).post(styles::export))
+        .route("/api/styles/{slug}/preview", post(styles::preview))
+        .route("/styles/{slug}/{id}", get(styles::movie))
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
         .route("/api/library", get(library))
@@ -426,7 +441,22 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             && options.peer.iter().copied().all(allowed),
         "expected a fixed port and Tailscale IPv4 addresses"
     );
+    let fonts = options
+        .cache
+        .as_ref()
+        .map(|p| p.join("typefaces.json"))
+        .filter(|p| p.is_file())
+        .and_then(|p| match crate::typography::load(&p) {
+            Ok(fonts) => Some(fonts),
+            Err(err) => {
+                eprintln!("Studio typography disabled: {err}");
+                None
+            }
+        })
+        .unwrap_or_default();
     let app = Arc::new(Studio {
+        fonts,
+        styling: Mutex::default(),
         path: path.clone(),
         jobs: Mutex::default(),
         db: Mutex::new(Catalog::open(&path)?),
@@ -534,6 +564,8 @@ mod tests {
         )
         .unwrap();
         let app = router(Arc::new(Studio {
+            fonts: vec![],
+            styling: Mutex::default(),
             path: dir.path().join("studio.sqlite"),
             jobs: Mutex::default(),
             db: Mutex::new(db),

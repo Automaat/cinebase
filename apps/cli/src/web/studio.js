@@ -485,6 +485,7 @@ document.onkeydown = (e) => {
   if (
     e.target.matches("input,select,textarea") ||
     $("director").open ||
+    $("typeLab").open ||
     $("newBoard").open ||
     $("imports").open
   )
@@ -585,6 +586,7 @@ function openRevision() {
   const cut = revisions.find((c) => c.slug === $("revision").value);
   chapters(cut);
   $("captioned").hidden = $("saveSrt").hidden = !cut.captions;
+  $("typeOpen").hidden = !cut.captions || !state.typography;
   $("saveSrt").href = "/cut/" + cut.slug + "/speech.srt";
   screen(
     cut.frames >= 1800 ? "landscape" : cut.captions ? "captioned" : "vertical",

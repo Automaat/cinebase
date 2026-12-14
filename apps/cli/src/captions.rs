@@ -31,9 +31,9 @@ pub struct Captions {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Card {
-    start: u32,
-    end: u32,
-    text: String,
+    pub start: u32,
+    pub end: u32,
+    pub text: String,
 }
 
 fn lines(text: &str) -> Vec<&str> {
@@ -141,6 +141,55 @@ fn strip(font: &FontArc, text: &str) -> RgbaImage {
 }
 
 fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+    let mut srt = String::new();
+    for (i, c) in cards.iter().enumerate() {
+        srt.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            stamp(c.start),
+            stamp(c.end),
+            lines(&c.text).join("\n")
+        ));
+    }
+    fs::write(dir.join("speech.srt"), srt)?;
+    fs::write(dir.join("cues.json"), serde_json::to_vec_pretty(cards)?)?;
+    composite(dir, vertical, cards, frames, Layout::Strip, |_, text| {
+        Ok(text.map_or_else(|| RgbaImage::new(864, 192), |t| strip(font, t)))
+    })
+}
+
+pub(crate) fn validate(cards: &[Card], frames: u32) -> Result<()> {
+    let mut last = 0;
+    for c in cards {
+        ensure!(
+            last <= c.start
+                && c.start < c.end
+                && c.end <= frames
+                && !c.text.trim().is_empty()
+                && c.text.len() <= 512
+                && !c.text.contains(char::is_control),
+            "invalid caption at frame {}",
+            c.start
+        );
+        last = c.end;
+    }
+
+    Ok(())
+}
+
+pub(crate) enum Layout {
+    Strip,
+    Portrait { title_end: u32 },
+}
+
+pub(crate) fn composite(
+    dir: &Path,
+    vertical: &Path,
+    cards: &[Card],
+    frames: u32,
+    layout: Layout,
+    paint: impl Fn(u32, Option<&str>) -> Result<RgbaImage>,
+) -> Result<()> {
     check_frames(vertical, frames)?;
     let size = Command::new("ffprobe")
         .args([
@@ -161,37 +210,38 @@ fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32
         "expected a Cinebase vertical render"
     );
     let images = tempfile::tempdir_in(dir)?;
-    RgbaImage::new(864, 192).save(images.path().join("blank.png"))?;
     let mut list = String::new();
-    let mut add = |file: &str, duration: u32| {
-        if duration > 0 {
-            list.push_str(&format!(
-                "file '{file}.png'\noption framerate 30\nduration {:.8}\n",
-                duration as f64 / FPS as f64
-            ));
-        }
-    };
-    let mut at = 0;
-    let mut srt = String::new();
-    for (i, c) in cards.iter().enumerate() {
-        add("blank", c.start - at);
-        strip(font, &c.text).save(images.path().join(format!("{i}.png")))?;
-        add(&i.to_string(), c.end - c.start);
-        at = c.end;
-        srt.push_str(&format!(
-            "{}\n{} --> {}\n{}\n\n",
-            i + 1,
-            stamp(c.start),
-            stamp(c.end),
-            lines(&c.text).join("\n")
+    let mut events = vec![0, frames];
+    for c in cards {
+        events.extend([c.start, c.end]);
+    }
+    if let Layout::Portrait { title_end } = layout
+        && title_end < frames
+    {
+        events.push(title_end);
+    }
+    events.sort_unstable();
+    events.dedup();
+    for pair in events.windows(2) {
+        let start = pair[0];
+        let cue = cards
+            .get(cards.partition_point(|c| c.end <= start))
+            .filter(|c| c.start <= start);
+        let img = paint(start, cue.map(|c| c.text.as_str()))?;
+        img.save(images.path().join(format!("{start}.png")))?;
+        list.push_str(&format!(
+            "file '{start}.png'\noption framerate 30\nduration {:.8}\n",
+            (pair[1] - start) as f64 / FPS as f64
         ));
     }
-    add("blank", frames - at);
     let input = images.path().join("overlay.txt");
     fs::write(&input, list)?;
-    fs::write(dir.join("speech.srt"), srt)?;
-    fs::write(dir.join("cues.json"), serde_json::to_vec_pretty(cards)?)?;
+
     let dest = dir.join("vertical.mp4");
+    let (out_width, y) = match layout {
+        Layout::Portrait { .. } => (width, "0"),
+        Layout::Strip => (width * 4 / 5, "H*0.70-h/2"),
+    };
     let mut cmd = ffmpeg();
     cmd.arg("-i")
         .arg(vertical)
@@ -207,10 +257,7 @@ fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32
         .arg(input)
         .args([
             "-filter_complex",
-            &format!(
-                "[1:v]scale={}:-2,format=rgba[cc];[0:v][cc]overlay=x=(W-w)/2:y=H*0.70-h/2,trim=end_frame={frames}[out]",
-                width * 4 / 5
-            ),
+            &format!("[1:v]scale={out_width}:-2,format=rgba[cc];[0:v][cc]overlay=x=(W-w)/2:y={y},trim=end_frame={frames}[out]"),
             "-map",
             "[out]",
             "-map",
@@ -241,20 +288,7 @@ impl Captions {
             timeline(db, &plan)?
         };
         ensure!(!cards.is_empty(), "no speech cues for this edit");
-        let mut last = 0;
-        for c in &cards {
-            ensure!(
-                last <= c.start
-                    && c.start < c.end
-                    && c.end <= frames
-                    && !c.text.trim().is_empty()
-                    && c.text.len() <= 512
-                    && !c.text.contains(char::is_control),
-                "invalid caption at frame {}",
-                c.start
-            );
-            last = c.end;
-        }
+        validate(&cards, frames)?;
         if let Some(path) = &self.font {
             let dest = self.folder.join("captions");
             ensure!(
