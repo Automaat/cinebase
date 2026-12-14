@@ -74,6 +74,35 @@ pub(crate) fn run(cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
+fn chapters(plan: &Plan) -> Option<String> {
+    let mut at = 0;
+    let mut markers = vec![];
+    for s in &plan.shots {
+        if !s.title.trim().is_empty() {
+            markers.push((at, s.title.trim()))
+        }
+        at += s.frames;
+    }
+    if markers.len() < 2 || at < 60 * FPS {
+        return None;
+    }
+    let mut meta = String::from(";FFMETADATA1\n");
+    for (i, (start, name)) in markers.iter().enumerate() {
+        let end = markers.get(i + 1).map_or(at, |m| m.0);
+        let mut title = String::new();
+        for c in name.chars() {
+            if matches!(c, '\\' | '=' | ';' | '#') {
+                title.push('\\')
+            }
+            title.push(if c.is_control() { ' ' } else { c });
+        }
+        meta.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/{FPS}\nSTART={start}\nEND={end}\ntitle={title}\n"
+        ));
+    }
+    Some(meta)
+}
+
 impl Render {
     fn source(&self, id: i64) -> PathBuf {
         self.masters
@@ -284,22 +313,29 @@ impl Render {
         cmd.args(["-f", "concat", "-safe", "1", "-i"])
             .arg(shots.join("clips.txt"))
             .arg("-i")
-            .arg(dir.join("mix.wav"))
-            .args([
-                "-map",
-                "0:v",
-                "-map",
-                "1:a",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-movflags",
-                "+faststart",
-            ])
-            .arg(&dest);
+            .arg(dir.join("mix.wav"));
+        if let Some(meta) = chapters(plan) {
+            let path = dir.join("chapters.ffmeta");
+            fs::write(&path, meta)?;
+            cmd.args(["-f", "ffmetadata", "-i"])
+                .arg(path)
+                .args(["-map_chapters", "2"]);
+        }
+        cmd.args([
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&dest);
         run(&mut cmd)?;
         check_frames(&dest, total)?;
         fs::write(
@@ -403,6 +439,21 @@ fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chapter_bounds_and_metadata_escaping() {
+        let plan: Plan =
+            serde_json::from_value(serde_json::json!({"version":1,"name":"Travel","shots":[
+                {"asset":1,"start_ms":0,"frames":60,"title":"Coast = north; #1"},
+                {"asset":2,"start_ms":0,"frames":840},
+                {"asset":3,"start_ms":0,"frames":900,"title":"Second\n[CHAPTER]"}
+            ]}))
+            .unwrap();
+        let text = chapters(&plan).unwrap();
+        assert_eq!(text.matches("\n[CHAPTER]\n").count(), 2);
+        assert!(text.contains("START=0\nEND=900\ntitle=Coast \\= north\\; \\#1"));
+        assert!(text.contains("START=900\nEND=1800\ntitle=Second [CHAPTER]"));
+    }
 
     #[test]
     fn verify_transform_before_rendering() {

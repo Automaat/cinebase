@@ -1,5 +1,6 @@
 mod agent;
 mod planner;
+pub(super) mod vlog;
 pub(super) use agent::narrative;
 
 use super::{App, Web, cut_file, failed, ideas::Config};
@@ -275,7 +276,7 @@ pub(super) fn schedule(
     let cache = cache(&app)?.to_owned();
     {
         let mut jobs = app.jobs.lock().map_err(failed)?;
-        if ((id.starts_with("music-") || id.starts_with("graphics-"))
+        if ((id.starts_with("music-") || id.starts_with("graphics-") || id.starts_with("vlog-"))
             && ["edit.json", "vertical.mp4", "landscape.mp4"]
                 .iter()
                 .all(|file| cut_file(&cache, &id, file).is_some()))

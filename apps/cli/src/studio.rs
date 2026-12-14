@@ -263,6 +263,7 @@ fn cut_file(cache: &std::path::Path, slug: &str, file: &str) -> Option<PathBuf> 
                 | "captioned.mp4"
                 | "speech.srt"
                 | "graphics.json"
+                | "vlog.json"
         )
     {
         return None;
@@ -461,6 +462,19 @@ fn router(app: App) -> Router {
         )
         .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
+        .route(
+            "/api/vlog",
+            post(direction::vlog::create).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
+            "/vlog.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/vlog.js"),
+                )
+            }),
+        )
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
         .route("/api/library", get(library))
