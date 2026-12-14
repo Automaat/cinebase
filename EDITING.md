@@ -270,3 +270,25 @@ Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use
 - Normalize the backing track toward −23 LUFS, loop shorter tracks, fade the end and lower the bed by about 11 dB during speech events. The ramp begins 180 ms before speech and recovers over 450 ms. Use a loopable track to avoid an audible seam.
 - The mix uses local proxies and the configured caption font. Custom typography previews are separate. Retain the original track and `music.json` with the bundle. The downloadable shot plan alone does not include the music.
 - `GET /api/music` lists track names. Use the usual Studio write headers to send `{"source":"example-cut","track":"Dawn.wav"}` to `POST /api/music`. The response contains a stable edit ID. Follow `GET /api/direction/runs` for busy and failure status. Find the new slug and its music metadata in `GET /api/cuts`. Open the private link `/#cut-SLUG` to compare. Choose the original source for another track.
+
+## Travel graphics
+
+Open **Montaże**, select a finished edit, then **Dodaj animację**. Choose a film title or a named map, enter a heading and optional kicker, and choose a local typeface. The animation covers up to four seconds from the start. Use a short establishing shot there. **Bez grafiki** returns to the source. **Zmień animację** renders a fresh version from that source. Add music before graphics.
+
+- Set up the Studio typeface list and director settings first. Titles work without any map files. The first font labels the map and kicker. The selected display font draws the title.
+- For maps, store the [Natural Earth 1:10m land polygons](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) in `CACHE/atlas/land.geojson`. The [GeoJSON file](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson) used for testing had SHA-256 `1ac90796408bc6ad6911d69448485d3c4dbf2190370080368a09976e1c9f7416`. See the [public domain terms](https://www.naturalearthdata.com/about/terms-of-use/). Studio reads local polygons and never requests tiles.
+- Put a JSON array in `CACHE/atlas/routes.json`. Use a unique name and 2–512 ordered points in **longitude, latitude** order. Include turns between endpoints. The regional projection uses the midpoint latitude, supports latitudes up to 85° north or south and excludes crossings of the antimeridian. The animation illustrates a route and does not infer a GPS track from photos.
+
+```json
+[
+  {
+    "name": "Coast",
+    "origin": "Harbour",
+    "destination": "Island",
+    "points": [[12.4, 56.0], [12.51, 56.04], [12.61, 56.02]]
+  }
+]
+```
+
+- `GET /api/graphics` lists fonts and named routes without point data. Send `source` (cut slug), `font` (key), `title`, `kicker` and `route` (name or null) to `POST /api/graphics` with the Studio write headers. Use the same job status and cut links as for music.
+- The result is a preview with a copy of the source audio. Captions are drawn from existing cue text and timings using director settings. The map and its labels are visible in the movie. Keep the source bundle, atlas and fonts for future edits. Download `graphics.json` for the reusable settings. The original shot plan does not contain baked graphics.

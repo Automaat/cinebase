@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/studio.css" />
   <script src="/studio.js" defer></script>
   <script src="/music.js" defer></script>
+  <script src="/graphics.js" defer></script>
   <script src="/typography.js" defer></script>
   <script src="/photography.js" defer></script>
   <script src="/direction.js" defer></script>
@@ -385,6 +386,11 @@
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
+      <div id="artTools" hidden>
+        <button id="artOpen">Animacja</button>
+        <button id="artOriginal" hidden>Bez grafiki</button>
+        <a id="artPlan" download hidden>Projekt animacji</a>
+      </div>
       <div id="scorePanel" hidden>
         <div id="scoreBar">
           <button id="scoreSwitch" hidden></button>
@@ -401,6 +407,41 @@
         ><a id="savePlan" download>Plan JSON</a>
       </div>
     </div>
+  </dialog>
+  <dialog id="artLab" aria-label="Grafika podróżnicza">
+    <form id="artForm">
+      <div class="viewerTop">
+        <strong>Otwarcie filmu</strong>
+        <button
+          type="button"
+          id="artClose"
+          data-icon="close"
+          aria-label="Zamknij"
+        ></button>
+      </div>
+      <p>
+        Animacja zajmie pierwsze 4 sekundy. Dźwięk i długość filmu pozostaną bez
+        zmian.
+      </p>
+      <label>Szablon<select id="artRoute"></select></label>
+      <small id="artLegend"></small>
+      <label
+        >Nadtytuł<input
+          id="artKicker"
+          maxlength="42"
+          placeholder="Dzień pierwszy"
+      /></label>
+      <label
+        >Tytuł<input
+          id="artTitle"
+          required
+          maxlength="40"
+          placeholder="Po sztormie"
+      /></label>
+      <label>Krój tytułu<select id="artFont"></select></label>
+      <button id="artMake" class="accent">Utwórz wersję</button>
+      <p role="status" id="artStatus"></p>
+    </form>
   </dialog>
   <dialog id="typeLab" aria-label="Typografia">
     <div class="viewerTop">

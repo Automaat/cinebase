@@ -239,7 +239,10 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
     let cache = direction::cache(&app)?.to_owned();
     let (id, plan, track, cfg, cues) = tokio::task::spawn_blocking(move || -> Web<_> {
         let file = cut_file(&cache, &data.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
-        if data.source.starts_with("music-") || !tracks(&cache).contains(&data.track) {
+        if data.source.starts_with("music-")
+            || data.source.starts_with("graphics-")
+            || !tracks(&cache).contains(&data.track)
+        {
             return Err(StatusCode::BAD_REQUEST);
         }
         let track = cache.join("music").join(&data.track);

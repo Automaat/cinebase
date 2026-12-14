@@ -1736,3 +1736,49 @@ body:has(dialog[open]) {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+
+#artTools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#artPlan {
+  color: var(--gold);
+}
+#artLab {
+  width: min(440px, 94vw);
+  overflow: auto;
+}
+#artForm {
+  padding: 22px;
+  display: grid;
+  gap: 16px;
+}
+#artForm .viewerTop {
+  padding: 0;
+}
+#artForm label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+#artForm input,
+#artForm select {
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+}
+#artForm p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.55;
+  margin: 0;
+}
+#artLegend {
+  color: var(--gold);
+}

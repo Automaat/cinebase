@@ -621,6 +621,7 @@ function openRevision() {
 function screen(format, keepTime = false) {
   const root = "/cut/" + $("revision").value + "/";
   refreshMusic($("revision").value);
+  refreshGraphics($("revision").value);
   const position = keepTime ? preview.currentTime : 0;
   const resume = keepTime && !preview.paused;
   preview.onloadedmetadata = () => {
