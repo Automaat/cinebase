@@ -16,7 +16,7 @@ jpeg-encoder = "0.6"
 rmcp = { version = "3", features = ["transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 axum = "0.8"
-tower-http = { version = "0.6", features = ["fs"] }
+tower-http = { version = "0.7", features = ["fs"] }
 tower = { version = "0.5", features = ["util"] }
 sha2 = "0.10"
 ort = { version = "=2.0.0-rc.15", optional = true }
