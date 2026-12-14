@@ -55,6 +55,51 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
 - Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The **Montaże** dialog plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
 
+## Direct a story
+
+Use the same catalog and proxy cache throughout. Keep all artifacts private. The study contains source paths and the proposal prints verbatim transcript excerpts. Run the study once and reuse it across cuts. Refresh it after reindexing or replacing media.
+
+```sh
+cinebase study /private/cache /private/study.json
+cinebase propose Voyage /private/brief.json --collection trip --topic tide --topic sail --seconds 45 --visual "sailboat under way" --lut /private/luts/camera.cube
+cinebase direct /private/brief.json /private/study.json /private/plan.json --model /private/model
+cinebase render /private/plan.json /private/cache /private/cache/edits/v02 --luts /private/luts --hd
+```
+
+- `study` decodes cached videos at four samples per second. It records luminance, extreme pixels, edge detail, changes between samples and a difference hash. Motion includes subject movement. Extreme darkness, brightness, flat frames or rapid changes can exclude a useful cutaway. Review the shots.
+- `propose` matches case-insensitive substrings in speech, using punctuation and pauses as boundaries. It favors lines matching more topics, keeps one per capture, removes exact repetitions and orders the result by capture ID. The duration is a ceiling. This is a deterministic rough cut. Check the quotes and revise the brief for story, context and pronunciation. With no visual prompt, every shot stays on the speaker.
+- `direct` reserves narration sources, ranks candidate windows by search relevance and image statistics, penalizes visually similar shots and prevents reuse of a cutaway capture. The default search uses indexed text. Use a vision build with `--model` for SigLIP. An empty candidate set fails with chapter and shot numbers. Shorten the requested duration, expand the pool or change the search.
+- A chapter starts its voice at frame zero of that chapter. Its duration is the sum of its shot lengths. A `sync` shot follows that voice source at the current chapter offset. A cutaway specifies an asset pool, a query, or both. An optional collection limits the shot. Use `focus_x`, `title` and `subtitle` for framing and captions. Render titles with `--font`. A chapter without a voice can hold a montage over music.
+
+Example brief with a speaking clip, two alternate cutaways and a finished still
+
+```json
+{
+  "version": 1,
+  "name": "Voyage",
+  "chapters": [
+    {
+      "voice": {"asset": 2, "start_ms": 500, "frames": 180},
+      "shots": [
+        {"sync": true, "frames": 75},
+        {"assets": [3, 4], "frames": 105}
+      ]
+    },
+    {"shots": [{"assets": [1], "frames": 90}]}
+  ]
+}
+```
+
+### Color and framing
+
+Assign a LUT only to a collection with a verified common input profile. The optional `--lut` on a proposal stores its file stem and SHA-256. For mixed sources, set the brief's top-level `looks` map by collection. Each value may be `"native"` or an object of the form `{"lut":{"name":"camera","sha256":"<64 lowercase hex characters>"}}`. Use ASCII letters, numbers, underscores or hyphens in LUT names. Render verifies the digest before applying the local file `camera.cube` with tetrahedral interpolation. LUTs are supplied separately. Unknown collections and finished photos retain their native look.
+
+The director applies a small exposure adjustment after the LUT based on proxy brightness. It is limited to −0.2 through +0.28. Review the output against the originals. A proxy may have a different transfer function. Camera model and container color tags alone cannot establish a Log profile.
+
+To apply subject tracking from a local detector, run `cinebase reframe /private/plan.json /private/tracks.json /private/framed.json` before rendering. Supply one array per shot, with at most 33 evenly spaced horizontal center positions including both endpoints. Use normalized numbers in the range 0–1, `null` for missing samples and `[]` for stills or shots to leave untouched. For the three shots above the track input can be `[[0.4,null,0.5],[],[]]`. The command interpolates gaps and smooths motion. It preserves the existing framing if fewer than two points or less than half the samples are present. Position detection is external.
+
+Studio lists the most recently rendered cuts first. It opens cuts of at least one minute in landscape with clickable chapters from title cards. Shorter edits open in portrait.
+
 ## Timeline handoff
 
 Preserve the entire output folder. Each OTIO file links to individual rendered shots by relative path and one stereo `mix.wav`. Reorder or trim these shots in an editor. Their crop, text, motion and look are baked in. For new source handles or separate sound changes, edit the plan and render another revision.

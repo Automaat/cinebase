@@ -5,6 +5,7 @@ use crate::{
 use ab_glyph::FontArc;
 use anyhow::{Context, Result, ensure};
 use cinebase_catalog::{Catalog, probe};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -26,8 +27,21 @@ pub struct Render {
     /// Optional local audio bed at mix level
     #[arg(long)]
     music: Option<PathBuf>,
+    /// Trusted directory containing the plan's named .cube files
+    #[arg(long)]
+    luts: Option<PathBuf>,
     #[arg(long)]
     hd: bool,
+}
+
+fn verified_lut(root: &Path, name: &str, hash: &str) -> Result<Vec<u8>> {
+    let path = root.join(format!("{name}.cube"));
+    let data = fs::read(&path).with_context(|| format!("read LUT {name}"))?;
+    ensure!(
+        format!("{:x}", Sha256::digest(&data)) == hash,
+        "LUT checksum mismatch for {name}"
+    );
+    Ok(data)
 }
 
 fn ffmpeg() -> Command {
@@ -173,7 +187,20 @@ impl Render {
             };
             cmd.args(["-protocol_whitelist", "file", "-i"]).arg(path);
         } else {
-            input(&mut cmd, &self.source(s.asset), s.start_ms);
+            input(
+                &mut cmd,
+                &std::path::absolute(self.source(s.asset))?,
+                s.start_ms,
+            );
+            if let Look::Lut { name, sha256 } = &s.look {
+                let lut = verified_lut(
+                    self.luts.as_deref().context("--luts required by plan")?,
+                    name,
+                    sha256,
+                )?;
+                fs::write(scratch.path().join("transform.cube"), lut)?;
+                cmd.current_dir(scratch.path());
+            }
         }
         let mut chain = video_filter(s, w, h, photo);
         let duration = s.frames as f64 / FPS as f64;
@@ -212,6 +239,10 @@ impl Render {
             &s.frames.to_string(),
             "-video_track_timescale",
             "30000",
+            "-color_range",
+            "tv",
+            "-chroma_sample_location",
+            "left",
             "-colorspace",
             "bt709",
             "-color_primaries",
@@ -219,7 +250,7 @@ impl Render {
             "-color_trc",
             "bt709",
         ])
-        .arg(out);
+        .arg(std::path::absolute(out)?);
         run(&mut cmd)?;
         check_frames(out, s.frames)
     }
@@ -342,7 +373,7 @@ fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
         "scale={a}:{b}:force_original_aspect_ratio=increase:flags=lanczos,crop={a}:{b}:'clip(iw*({x})-ow/2,0,iw-ow)':'clip(ih*{y}-oh/2,0,ih-oh)',setsar=1"
     );
     if photo {
-        chain.push_str(&format!(",zoompan=z='1+{}*on/{}':x='(iw-iw/zoom)*{x}':y='(ih-ih/zoom)*{y}':d={}:s={w}x{h}:fps=30",s.zoom_to-1.,(s.frames-1).max(1),s.frames));
+        chain.push_str(&format!(",zoompan=z='1+{}*on/{}':x='(iw-iw/zoom)*{x}':y='(ih-ih/zoom)*{y}':d={}:s={w}x{h}:fps=30,scale=out_range=tv,format=yuv420p",s.zoom_to-1.,(s.frames-1).max(1),s.frames));
     } else {
         chain.insert_str(
             0,
@@ -352,8 +383,29 @@ fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
     if s.look == Look::LogPreview {
         chain.push_str(",eq=contrast=1.48:brightness=0.024:saturation=1.45:gamma=1.09");
     }
+    if matches!(s.look, Look::Lut { .. }) {
+        chain.push_str(",format=gbrp16le,lut3d=file=transform.cube:interp=tetrahedral");
+    }
     if s.exposure != 0. {
         chain.push_str(&format!(",exposure=exposure={}", s.exposure));
     }
     chain
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_transform_before_rendering() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("display.cube");
+        fs::write(&path, "LUT_3D_SIZE 2\n").unwrap();
+        let Look::Lut { name, sha256 } = Look::from_lut(&path).unwrap() else {
+            panic!("missing LUT")
+        };
+        assert_eq!(name, "display");
+        assert!(verified_lut(dir.path(), &name, &sha256).is_ok());
+        fs::write(&path, "changed").unwrap();
+        assert!(verified_lut(dir.path(), &name, &sha256).is_err());
+    }
 }
