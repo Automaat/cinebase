@@ -24,15 +24,16 @@ pub struct Propose {
     seconds: u32,
 }
 
-struct Line {
-    asset: i64,
-    start_ms: i64,
-    frames: u32,
-    text: String,
+#[derive(serde::Serialize)]
+pub(crate) struct Line {
+    pub asset: i64,
+    pub start_ms: i64,
+    pub frames: u32,
+    pub text: String,
     score: usize,
 }
 
-fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> {
+pub(crate) fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut first = 0;
     for (i, cue) in cues.iter().enumerate() {
@@ -65,20 +66,9 @@ fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> {
     lines
 }
 
-pub fn propose(db: &Catalog, o: Propose) -> Result<Value> {
-    let topics: Vec<_> = o.topic.iter().map(|s| s.trim().to_lowercase()).collect();
-    ensure!(
-        topics.iter().all(|t| !t.is_empty()) && !o.name.trim().is_empty(),
-        "empty topic or name"
-    );
-    let mut lines = Vec::new();
-    for item in db.studio_items()? {
-        if item.kind == "video" && item.collection == o.collection {
-            lines.extend(phrases(item.id, &db.speech(item.id)?, &topics));
-        }
-    }
+pub(crate) fn select(mut lines: Vec<Line>, seconds: u32) -> (Vec<Line>, u32) {
     lines.sort_by_key(|l| (std::cmp::Reverse(l.score), l.asset, l.start_ms));
-    let mut remaining = o.seconds * FPS;
+    let mut remaining = seconds * FPS;
     let mut assets = HashSet::new();
     let mut texts = HashSet::new();
     let mut selected = Vec::new();
@@ -96,11 +86,27 @@ pub fn propose(db: &Catalog, o: Propose) -> Result<Value> {
             break;
         }
     }
+    selected.sort_by_key(|l| l.asset);
+    (selected, remaining)
+}
+
+pub fn propose(db: &Catalog, o: Propose) -> Result<Value> {
+    let topics: Vec<_> = o.topic.iter().map(|s| s.trim().to_lowercase()).collect();
+    ensure!(
+        topics.iter().all(|t| !t.is_empty()) && !o.name.trim().is_empty(),
+        "empty topic or name"
+    );
+    let mut lines = Vec::new();
+    for item in db.studio_items()? {
+        if item.kind == "video" && item.collection == o.collection {
+            lines.extend(phrases(item.id, &db.speech(item.id)?, &topics));
+        }
+    }
+    let (selected, remaining) = select(lines, o.seconds);
     ensure!(
         !selected.is_empty(),
         "no complete matching phrases within the budget"
     );
-    selected.sort_by_key(|l| l.asset);
     let mut visuals = o.visual.iter().cycle();
     let mut chapters = Vec::new();
     let mut quotes = Vec::new();

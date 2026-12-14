@@ -2,7 +2,12 @@ use crate::edit::Shot;
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
 use image::{Rgba, RgbaImage};
 
-fn draw(
+pub fn load(path: &std::path::Path, face: u32) -> anyhow::Result<FontArc> {
+    let font = ab_glyph::FontVec::try_from_vec_and_index(std::fs::read(path)?, face)?;
+    Ok(FontArc::new(font))
+}
+
+pub(crate) fn draw(
     img: &mut RgbaImage,
     font: &FontArc,
     text: &str,

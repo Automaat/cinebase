@@ -1,6 +1,8 @@
 //! Searchable, file-level catalog. Probing and analysis are opt-in.
 
 mod captures;
+mod ideas;
+pub use ideas::{Idea, Inspiration};
 mod insights;
 pub use insights::{Cue, Scene};
 mod inventory;

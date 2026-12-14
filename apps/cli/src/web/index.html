@@ -28,6 +28,7 @@
         ><button id="saved" data-icon="bookmark">
           Selekcje <span id="badge">0</span>
         </button>
+        <button id="ideas">Pomysły</button>
         <button id="cuts" data-icon="play">Montaże</button>
       </nav>
       <button class="status" id="sync" title="Import z Lightrooma">
@@ -141,6 +142,58 @@
       </details>
     </div>
   </dialog>
+  <dialog id="director" aria-label="Pomysły">
+    <div class="viewerTop">
+      <strong>Pomysły na rolki</strong>
+      <button id="jumpIdeas">Propozycje ↓</button>
+      <button id="dismissIdeas" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div class="workspace">
+      <aside>
+        <form id="ideaForm">
+          <h2>Nowy pomysł</h2>
+          <label>Materiały<select id="ideaSource" required></select></label>
+          <label
+            >Tytuł lub pytanie<input
+              id="ideaTitle"
+              maxlength="94"
+              placeholder="Co było najtrudniejsze?"
+              required
+          /></label>
+          <label
+            >Słowa z wypowiedzi<input
+              id="ideaTopic"
+              maxlength="100"
+              placeholder="śnieg, szlak, buty"
+              required
+          /></label>
+          <label
+            >Czego szukać w obrazie<input
+              id="ideaVisual"
+              maxlength="100"
+              placeholder="hiking boots in snow"
+              required
+          /></label>
+          <label
+            >Inspiracja · opcjonalnie<input
+              type="url"
+              pattern="https://.*"
+              id="ideaUrl"
+              maxlength="950"
+              placeholder="https://…"
+          /></label>
+          <label>Finał<select id="ideaPhoto"></select></label>
+          <button type="submit" class="accent">Zapisz pomysł</button>
+        </form>
+        <h2>Z Twoich nagrań</h2>
+        <div id="prompts"></div>
+      </aside>
+      <section>
+        <p id="ideaNotice" role="status"></p>
+        <div id="stories"></div>
+      </section>
+    </div>
+  </dialog>
   <dialog id="screening" aria-label="Montaże">
     <div class="viewerTop">
       <strong>Montaże</strong
@@ -150,10 +203,18 @@
       <video id="preview" controls playsinline preload="metadata"></video>
     </div>
     <div class="details">
+      <div
+        id="compare"
+        role="group"
+        aria-label="Porównaj otwarcia"
+        hidden
+      ></div>
       <select id="revision" aria-label="Wersja montażu"></select>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
       <div id="formats">
         <button id="vertical">9:16</button><button id="landscape">16:9</button>
+        <button id="captioned" hidden>9:16 · Napisy</button>
+        <a id="saveSrt" download hidden>Napisy SRT</a>
         <a id="saveCut" download>Pobierz MP4</a
         ><a id="savePlan" download>Plan JSON</a>
       </div>

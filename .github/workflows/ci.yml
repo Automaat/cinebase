@@ -35,7 +35,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
           mkdir "$RUNNER_TEMP/card"
           ffmpeg -v error -f lavfi -i color=red:s=320x240 -frames:v 1 -threads 1 "$RUNNER_TEMP/card/a.jpg"
           ffmpeg -v error -f lavfi -i color=blue:s=320x240:r=30000/1001:d=1 -metadata creation_time=2025-01-01T00:00:00Z -c:v mpeg4 "$RUNNER_TEMP/card/b.mp4"
@@ -59,6 +59,10 @@ jobs:
             test -s "$RUNNER_TEMP/cut/$format.otio"
             ffprobe -v error -show_streams -of json "$RUNNER_TEMP/cut/$format.mp4" | jq -e '.streams[0].nb_frames == "120" and .streams[1].codec_name == "aac"'
           done
+          printf '%s\n' '[{"start":10,"end":120,"text":"Światło na śniegu"}]' | tee "$RUNNER_TEMP/cues.json"
+          mise run cinebase captions "$RUNNER_TEMP/cut" --cues "$RUNNER_TEMP/cues.json" --font /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          grep -q 'Światło na śniegu' "$RUNNER_TEMP/cut/captions/speech.srt"
+          ffprobe -v error -show_streams -of json "$RUNNER_TEMP/cut/captions/vertical.mp4" | jq -e '.streams[0].nb_frames == "120" and .streams[1].codec_name == "aac"'
           cp "$RUNNER_TEMP/card/a.jpg" "$RUNNER_TEMP/card/skip.ARW"
           mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.indexed == 1 and .failed == 0'
           mise run cinebase lightroom edits "$RUNNER_TEMP/card" | jq -e '.unchanged == 1'

@@ -1,5 +1,6 @@
 mod analyze;
 mod cache;
+mod captions;
 mod direct;
 mod edit;
 mod enrich;
@@ -56,6 +57,8 @@ enum Command {
     Reframe(framing::Reframe),
     /// Render two previews and editable timelines offline
     Render(render::Render),
+    /// Print edited speech cues, or burn them into a new vertical copy with --font
+    Captions(captions::Captions),
     /// Inspect timed speech and scene suggestions
     Insights { id: i64 },
     /// Inspect all variants and sidecars of a capture
@@ -194,6 +197,7 @@ fn main() -> Result<()> {
         Command::Direct(o) => print_json(direct::direct(&db, o)?),
         Command::Study(o) => print_json(study::study(&db, o)?),
         Command::Draft(o) => print_json(edit::draft(&db, o)?),
+        Command::Captions(o) => print_json(o.run(&db)?),
         Command::Render(o) => print_json(o.render(&db)?),
         Command::Insights { id } => {
             print_json(serde_json::json!({"speech":db.speech(id)?,"scenes":db.scenes(id)?}))

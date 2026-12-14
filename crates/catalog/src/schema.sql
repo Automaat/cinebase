@@ -44,6 +44,10 @@ WHEN old.bytes != new.bytes BEGIN
     DELETE FROM moments WHERE asset=(SELECT owner FROM links WHERE id=new.id)
         AND NOT EXISTS(SELECT 1 FROM exports WHERE asset=new.id);
 END;
+CREATE TABLE IF NOT EXISTS ideas(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER NOT NULL DEFAULT (unixepoch()),
+    brief TEXT NOT NULL, feedback TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS speech(
     asset INTEGER PRIMARY KEY, cues TEXT NOT NULL
 );
