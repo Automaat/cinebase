@@ -9,6 +9,7 @@
   <title>Cinebase Studio</title>
   <link rel="stylesheet" href="/studio.css" />
   <script src="/studio.js" defer></script>
+  <script src="/music.js" defer></script>
   <script src="/typography.js" defer></script>
   <script src="/photography.js" defer></script>
   <script src="/direction.js" defer></script>
@@ -384,6 +385,14 @@
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
+      <div id="scorePanel" hidden>
+        <div id="scoreBar">
+          <button id="scoreSwitch" hidden></button>
+          <select id="scoreTrack" aria-label="Utwór"></select>
+          <button id="scoreMake">Dodaj muzykę</button>
+        </div>
+        <small id="scoreInfo" role="status"></small>
+      </div>
       <div id="formats">
         <button id="vertical">9:16</button><button id="landscape">16:9</button>
         <button id="captioned" hidden>9:16 · Napisy</button>

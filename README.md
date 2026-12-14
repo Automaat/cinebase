@@ -35,7 +35,7 @@ Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, m
 
 Open [Reżyseria](EDITING.md#automatic-direction) to discover stories in local transcripts, compare complete cuts and save a preferred version from another device. The [direction API](EDITING.md#direction-api) supports the same workflow for agents.
 
-The optional [local story agent](EDITING.md#local-story-agent) builds a narrative across recordings, checks the rendered draft and prepares a second cut for review. Add [visual analysis](EDITING.md#visual-analysis) to find actions in video, compare retakes, follow faces in portrait edits and inspect sample frames with a local vision model.
+The optional [local story agent](EDITING.md#local-story-agent) builds a narrative across recordings, checks the rendered draft and prepares a second cut for review. Add [visual analysis](EDITING.md#visual-analysis) to find actions in video, compare retakes, follow faces in portrait edits and inspect sample frames with a local vision model. [Score an edit](EDITING.md#music-in-studio) to align cutaways to beats and duck a local track under speech.
 
 ## Cinebase Studio
 

@@ -620,6 +620,7 @@ function openRevision() {
 }
 function screen(format, keepTime = false) {
   const root = "/cut/" + $("revision").value + "/";
+  refreshMusic($("revision").value);
   const position = keepTime ? preview.currentTime : 0;
   const resume = keepTime && !preview.paused;
   preview.onloadedmetadata = () => {
@@ -641,6 +642,7 @@ $("cuts").onclick = () => showCuts();
 async function showCuts(ideaId, selectedSlug, story) {
   try {
     let cuts = await api("cuts");
+    prepareMusic(cuts);
     if (ideaId)
       cuts = cuts
         .filter((c) => c.slug.startsWith("idea-" + ideaId + "-"))
@@ -649,6 +651,8 @@ async function showCuts(ideaId, selectedSlug, story) {
       cuts = story.cuts
         .map((v) => cuts.find((c) => c.slug === v.slug))
         .filter(Boolean);
+    if (selectedSlug && !cuts.some((c) => c.slug === selectedSlug))
+      return toast("Nie znaleziono montażu.");
     if (!cuts.length) return toast("Nie ma jeszcze gotowych montaży.");
     $("revision").replaceChildren(
       ...cuts.map(

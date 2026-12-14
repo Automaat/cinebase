@@ -20,14 +20,14 @@ use std::{
     path::{Path as FsPath, PathBuf},
 };
 
-fn digest(data: &impl serde::Serialize) -> Web<String> {
+pub(super) fn digest(data: &impl serde::Serialize) -> Web<String> {
     Ok(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(data).map_err(failed)?)
     ))
 }
 
-fn cache(app: &App) -> Web<&FsPath> {
+pub(super) fn cache(app: &App) -> Web<&FsPath> {
     app.options
         .cache
         .as_deref()
@@ -267,7 +267,7 @@ pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -
     schedule(app, id, move |cache| batch.run(cache))
 }
 
-fn schedule(
+pub(super) fn schedule(
     app: App,
     id: String,
     run: impl FnOnce(&FsPath) -> Result<()> + Send + 'static,
@@ -275,7 +275,12 @@ fn schedule(
     let cache = cache(&app)?.to_owned();
     {
         let mut jobs = app.jobs.lock().map_err(failed)?;
-        if read_review(&cache, &id).is_some() {
+        if (id.starts_with("music-")
+            && ["edit.json", "vertical.mp4", "landscape.mp4"]
+                .iter()
+                .all(|file| cut_file(&cache, &id, file).is_some()))
+            || read_review(&cache, &id).is_some()
+        {
             return Ok(Json(json!({"id":id,"status":"ready"})));
         }
         if jobs.running.is_some() || jobs.directing.is_some() {
