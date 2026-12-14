@@ -13,7 +13,7 @@ Każdy beat to cały cytat. Pole quote jest numerem id cytatu, a recording to nu
 Pisz naturalnie po polsku. Nadaj historii prosty krótki tytuł. W polu note napisz jedno konkretne zdanie o montażu."#;
 
 const DRAFT: &str = "Przygotuj szkic. Wybierz 3–4 powiązane wypowiedzi, jeśli są dostępne. Zacznij od konkretu. Zbuduj kontekst i zakończ puentą zgodną z celem. Żadnej dygresji po puencie. W note uzasadnij dobór wypowiedzi.";
-const REVISE: &str = "Jesteś drugim montażystą. Oceniasz pierwszy montaż podany w review, razem z jego czasem i ostrzeżeniami obrazu. Zwróć nową krótszą wersję, usuwając najsłabszą lub niepowiązaną wypowiedź. Zachowaj sens, główny cytat i puentę. Gdy w szkicu są tylko dwa cytaty, zmień przebitkę lub wybór cytatów. W note wskaż konkretną słabość szkicu i wyjaśnij zmianę. Nie twierdź, że widzisz obraz lub słyszysz dźwięk.";
+const REVISE: &str = "Jesteś drugim montażystą. Oceniasz pierwszy montaż podany w review, razem z jego czasem i ostrzeżeniami obrazu. Uwzględnij opis obrazu z measurements.visual przy wyborze przebitek. Zwróć nową krótszą wersję, usuwając najsłabszą lub niepowiązaną wypowiedź. Zachowaj sens, główny cytat i puentę. Gdy w szkicu są tylko dwa cytaty, zmień przebitkę lub wybór cytatów. W note wskaż konkretną słabość szkicu i wyjaśnij zmianę. Nie twierdź, że widzisz obraz lub słyszysz dźwięk.";
 
 fn schema(quotes: usize, inserts: usize, limit: usize) -> Value {
     json!({

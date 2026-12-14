@@ -29,6 +29,8 @@ impl Scope {
 
 #[derive(Serialize)]
 pub(super) struct Pitch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred: Option<i64>,
     pub asset: i64,
     pub hook: i64,
     pub lines: Vec<Line>,
@@ -131,6 +133,7 @@ pub(super) fn scan(
     db: &Catalog,
     scope: &Scope,
     study: &crate::study::Report,
+    visuals: &crate::visuals::Index,
     playable: impl Fn(i64) -> bool,
 ) -> Result<Vec<Pitch>> {
     let items = db.studio_items()?;
@@ -168,6 +171,12 @@ pub(super) fn scan(
                     {
                         let start = scene.start_ms.min(item.duration - 3000);
                         scene.quality += crate::direct::insert_quality(&cap.samples, start)? * 0.35;
+                    }
+                    if let Some(view) = visuals.get(&item.id) {
+                        if view.quality < 2 {
+                            return None;
+                        }
+                        scene.quality += f32::from(view.score) / 300.;
                     }
                     Some(scene)
                 })
@@ -215,6 +224,7 @@ pub(super) fn scan(
         stories.push((
             score,
             Pitch {
+                preferred: visuals.get(&item.id).and_then(|v| v.preferred),
                 asset: item.id,
                 hook: hook.start_ms,
                 lines,
@@ -223,7 +233,15 @@ pub(super) fn scan(
             },
         ));
     }
-    stories.sort_by_key(|(score, p)| (std::cmp::Reverse(*score), p.asset));
+    stories.sort_by_key(|(score, p)| {
+        let v = visuals.get(&p.asset);
+        (
+            v.is_some_and(|x| x.preferred.is_some()),
+            std::cmp::Reverse(*score),
+            std::cmp::Reverse(v.map(|x| x.score)),
+            p.asset,
+        )
+    });
     Ok(stories.into_iter().map(|(_, p)| p).collect())
 }
 
@@ -234,6 +252,8 @@ pub(super) struct Brief {
     pub asset: i64,
     pub hook: i64,
     pub focus: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_frame: bool,
     pub cutaways: Vec<i64>,
     pub photo: bool,
     #[serde(default)]
@@ -384,6 +404,7 @@ mod tests {
 
     fn example() -> (Pitch, Brief) {
         let pitch = Pitch {
+            preferred: None,
             asset: 1,
             hook: 6500,
             lines: lines(&[
@@ -409,6 +430,7 @@ mod tests {
             asset: 1,
             hook: 6500,
             focus: 36,
+            auto_frame: false,
             photo: true,
             cutaways: vec![2],
             omit: vec![],

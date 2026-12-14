@@ -4,7 +4,7 @@ use ort::{session::Session, value::Tensor};
 use std::path::Path;
 
 #[cfg(feature = "vision")]
-fn environment() -> Result<&'static ort::environment::Environment> {
+pub(crate) fn environment() -> Result<&'static ort::environment::Environment> {
     static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
         std::sync::OnceLock::new();
     ENV.get_or_init(|| ort::init().build().map_err(|e| e.to_string()))

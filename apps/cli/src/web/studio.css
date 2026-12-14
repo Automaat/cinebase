@@ -1508,6 +1508,22 @@ body:has(dialog[open]) {
   background: #050505;
   border-radius: 10px;
 }
+#storyScene {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 14px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+#storyScene p {
+  margin: 6px 0;
+}
+#storyTracking {
+  font-size: 13px;
+  line-height: 1.6;
+}
+#storyTracking input {
+  vertical-align: middle;
+}
 .storyFocus {
   margin-top: 10px;
 }

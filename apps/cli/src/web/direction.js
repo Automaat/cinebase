@@ -98,6 +98,18 @@
           );
         }
         const warnings = v.checks.warnings;
+        if (v.checks.tracked)
+          notes.append(
+            element("p", "Ujęcia ze śledzeniem twarzy · " + v.checks.tracked),
+          );
+        if (v.checks.visual?.note)
+          notes.append(
+            element(
+              "small",
+              "Recenzja AI · " + v.checks.visual.samples + " klatek",
+            ),
+            element("p", v.checks.visual.note),
+          );
         notes.append(element("small", "Próbki obrazu · " + v.checks.samples));
         notes.append(
           element(
@@ -219,7 +231,9 @@
     const q = $("storyFilter").value.trim().toLowerCase();
     const matches = stories.filter(
       ({ pitch: p }) =>
-        !q || p.lines.some((l) => l.text.toLowerCase().includes(q)),
+        !q ||
+        visualText(p.asset).toLowerCase().includes(q) ||
+        p.lines.some((l) => l.text.toLowerCase().includes(q)),
     );
     $("storyCount").textContent =
       matches.length + " z " + stories.length + " · według dopasowania";
@@ -268,6 +282,7 @@
         asset: p.asset,
         hook: hook(),
         focus: Number($("storyFocus").value),
+        auto_frame: $("storyAuto").checked,
         cutaways: [
           ...$("storyImages").querySelectorAll("input:checked[data-clip]"),
         ].map((c) => Number(c.value)),
@@ -337,6 +352,32 @@
       src = item(p.asset);
     $("storyDetail").hidden = false;
     $("storyMeta").textContent = date(src) + " · " + label(src);
+    const scene = $("storyScene"),
+      view = state.visuals?.[p.asset];
+    scene.hidden = !view;
+    scene.replaceChildren();
+    if (view) {
+      scene.append(
+        element(
+          "small",
+          "Obraz AI · " +
+            view.score +
+            "/100 · " +
+            view.framing +
+            " · " +
+            view.motion,
+        ),
+        element("p", view.description),
+      );
+      const better = stories.find((s) => s.pitch.asset === view.preferred);
+      if (better)
+        scene.append(
+          action("Zobacz lepszy dubel #" + view.preferred, () =>
+            choose(better),
+          ),
+        );
+    }
+    $("storyAuto").checked = !$("storyTracking").hidden;
     video.poster = "/image/" + p.asset;
     video.src = "/video/" + p.asset;
     video.currentTime = p.hook / 1000;
@@ -397,6 +438,7 @@
             " min",
         ),
       );
+      card.title = visualText(c.asset);
       images.append(card);
     }
     $("storyVisuals").hidden = !images.children.length;
@@ -426,6 +468,7 @@
       if (id !== scanId) return;
       stories = data.stories;
       enabled = data.enabled;
+      $("storyTracking").hidden = !data.tracking;
       $("agentPanel").hidden = !data.agent;
       if (stories.length) choose(stories[0]);
       else list();
@@ -544,7 +587,9 @@
     video.style.objectPosition = 100 * pos + "% center";
   }
   video.onloadedmetadata = crop;
+  $("storyAuto").onchange = plan;
   $("storyFocus").oninput = (e) => {
+    $("storyAuto").checked = false;
     ++planId;
     crop();
     $("storyPosition").textContent = e.target.value + "%";

@@ -42,7 +42,7 @@ fn stories(app: &App, db: &Catalog, scope: &Scope) -> Web<Vec<Pitch>> {
     if !scope.valid() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    scan(db, scope, &app.study, |asset| {
+    scan(db, scope, &app.study, &app.visuals, |asset| {
         app.cache(asset, "mp4").is_some()
     })
     .map_err(failed)
@@ -61,7 +61,7 @@ pub(super) async fn discover(
         let enabled = cache(&app)?.join("director.json").is_file();
         let agent = enabled && agent::installed(cache(&app)?);
         Ok(Json(
-            json!({"stories":results,"enabled":enabled,"agent":agent}),
+            json!({"stories":results,"enabled":enabled,"agent":agent,"tracking":!app.tracks.is_empty()}),
         ))
     })
     .await
@@ -106,8 +106,12 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         .transpose()
         .map_err(failed)?
         .unwrap_or_default();
-    let versions = variants(pitch, &brief, &look).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-    for v in &versions {
+    let mut versions =
+        variants(pitch, &brief, &look).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    for v in &mut versions {
+        if brief.auto_frame {
+            crate::visuals::tracking::apply(&mut v.plan, &app.tracks, None);
+        }
         v.plan.validate(&db).map_err(failed)?;
     }
     let id = digest(&(

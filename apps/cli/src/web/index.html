@@ -184,6 +184,7 @@
       <section id="storyDetail" hidden>
         <small id="storyMeta"></small>
         <h2 id="storyHeadline"></h2>
+        <div id="storyScene" hidden></div>
         <video playsinline controls preload="metadata" id="storyPlayer"></video>
         <label class="storyFocus"
           >Kadr w pionie<input
@@ -192,6 +193,10 @@
             max="100"
             type="range" /><output id="storyPosition"></output
         ></label>
+        <label id="storyTracking" hidden
+          ><input type="checkbox" id="storyAuto" /> Śledź twarz przy
+          renderowaniu. Suwak wyłącza śledzenie.</label
+        >
         <h3>Wypowiedzi</h3>
         <p>Wybierz główny cytat. Pomiń zdania, których nie chcesz w montażu.</p>
         <div id="storyQuotes"></div>
