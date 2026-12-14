@@ -1,0 +1,24 @@
+[tools]
+rust = "1.100.1"
+actionlint = "1.7.12"
+
+[tasks.fmt]
+run = "cargo fmt --all -- --check"
+
+[tasks.lint]
+run = [
+  "actionlint",
+  "cargo clippy --locked --workspace --all-targets -- -D warnings",
+]
+
+[tasks.test]
+run = "cargo test --locked --workspace"
+
+[tasks.ci]
+run = ["mise run fmt", "mise run lint", "mise run test"]
+
+[tasks.build]
+run = "cargo build --locked --release --workspace"
+
+[tasks.cinebase]
+run = "cargo run --quiet --locked -p cinebase --"

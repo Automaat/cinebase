@@ -1,0 +1,38 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - run: rustup component add clippy rustfmt
+      - run: mise run ci
+      - name: Exercise mixed-media review on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          mkdir "$RUNNER_TEMP/card"
+          ffmpeg -v error -f lavfi -i color=red:s=320x240 -frames:v 1 -threads 1 "$RUNNER_TEMP/card/a.jpg"
+          ffmpeg -v error -f lavfi -i color=blue:s=320x240:d=1 -c:v mpeg4 "$RUNNER_TEMP/card/b.mp4"
+          mise run cinebase scan demo "$RUNNER_TEMP/card"
+          mise run cinebase review demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/sheet.html" 2 1 | jq -e '.previews == 2'
