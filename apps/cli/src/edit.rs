@@ -70,7 +70,7 @@ fn unity() -> f32 {
     1.
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Shot {
     pub asset: i64,

@@ -483,7 +483,8 @@ $("query").oninput = () => {
 };
 document.onkeydown = (e) => {
   if (
-    e.target.matches("input,select") ||
+    e.target.matches("input,select,textarea") ||
+    $("director").open ||
     $("newBoard").open ||
     $("imports").open
   )
@@ -583,7 +584,11 @@ preview.ontimeupdate = () => {
 function openRevision() {
   const cut = revisions.find((c) => c.slug === $("revision").value);
   chapters(cut);
-  screen(cut.frames >= 1800 ? "landscape" : "vertical");
+  $("captioned").hidden = $("saveSrt").hidden = !cut.captions;
+  $("saveSrt").href = "/cut/" + cut.slug + "/speech.srt";
+  screen(
+    cut.frames >= 1800 ? "landscape" : cut.captions ? "captioned" : "vertical",
+  );
 }
 function screen(format, keepTime = false) {
   const root = "/cut/" + $("revision").value + "/";
@@ -596,12 +601,22 @@ function screen(format, keepTime = false) {
   preview.src = root + format + ".mp4";
   $("saveCut").href = preview.src;
   $("savePlan").href = root + "edit.json";
-  for (const id of ["vertical", "landscape"])
+  for (const btn of $("compare").querySelectorAll("[data-slug]"))
+    btn.setAttribute(
+      "aria-pressed",
+      String(btn.dataset.slug === $("revision").value),
+    );
+  for (const id of ["vertical", "landscape", "captioned"])
     $(id).setAttribute("aria-pressed", String(id === format));
 }
-$("cuts").onclick = async () => {
+$("cuts").onclick = () => showCuts();
+async function showCuts(ideaId) {
   try {
-    const cuts = await api("cuts");
+    let cuts = await api("cuts");
+    if (ideaId)
+      cuts = cuts
+        .filter((c) => c.slug.startsWith("idea-" + ideaId + "-"))
+        .sort((a, b) => a.slug.localeCompare(b.slug));
     if (!cuts.length) return toast("Nie ma jeszcze gotowych montaży.");
     $("revision").replaceChildren(
       ...cuts.map(
@@ -613,18 +628,270 @@ $("cuts").onclick = async () => {
       ),
     );
     revisions = cuts;
+    $("compare").hidden = !ideaId;
+    $("revision").hidden = !!ideaId;
+    $("compare").replaceChildren();
+    if (ideaId) {
+      for (const cut of cuts) {
+        const button = action(cut.slug.slice(-1).toUpperCase(), () => {
+          const format = $("formats").querySelector(
+            'button[aria-pressed="true"]',
+          ).id;
+          $("revision").value = cut.slug;
+          $("saveSrt").href = "/cut/" + cut.slug + "/speech.srt";
+          screen(format, true);
+        });
+        button.dataset.slug = cut.slug;
+        $("compare").append(button);
+      }
+      $("compare").append(
+        action("Od początku", () => {
+          preview.onloadedmetadata = null;
+          preview.currentTime = 0;
+          preview.play().catch(() => {});
+        }),
+      );
+    }
     openRevision();
     $("screening").showModal();
   } catch {
     toast("Nie udało się pobrać montaży.");
   }
-};
+}
 $("revision").onchange = openRevision;
-for (const id of ["vertical", "landscape"])
+for (const id of ["vertical", "landscape", "captioned"])
   $(id).onclick = () => screen(id, true);
 $("dismissCut").onclick = () => $("screening").close();
 $("screening").onclose = () => {
   preview.pause();
   preview.removeAttribute("src");
   preview.load();
+};
+
+let ideaTimer,
+  ideaRequest = 0;
+const noteDrafts = new Map();
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+function action(text, run) {
+  const button = element("button", text);
+  button.onclick = run;
+  return button;
+}
+function fillIdea(b) {
+  $("ideaSource").value = b.collection;
+  $("ideaTitle").value = b.title;
+  $("ideaTopic").value = b.topic;
+  $("ideaVisual").value = b.visual;
+  $("ideaPhoto").value = b.photo || (b.photo_required ? "wait" : "");
+  $("ideaUrl").value = b.source || "";
+  $("ideaTitle").focus();
+  $("ideaForm").scrollIntoView({ block: "start" });
+}
+function ideaCard({ idea, lines, status }, data) {
+  const b = idea.brief,
+    id = idea.id;
+  const labels = {
+    draft: "Do montażu",
+    speech: "Brak pasujących wypowiedzi",
+    photo: "Czeka na JPEG",
+    rendering: "Trwa montaż…",
+    ready: "3 wersje",
+    failed: "Błąd montażu · sprawdź przebitki i log Studio",
+  };
+  const card = document.createElement("article");
+  const tag = element(
+    "small",
+    labels[status] +
+      " · " +
+      new Date(idea.created * 1000).toLocaleDateString("pl-PL"),
+  );
+  card.append(
+    tag,
+    element("h2", b.title),
+    element("p", b.collection + " · " + b.topic + " / " + b.visual),
+  );
+  if (b.source) card.append(element("p", "Inspiracja · " + b.source));
+  const controls = element("div", "");
+  controls.className = "storyActions";
+  if (status === "ready") {
+    const compare = action("Porównaj A / B / C", () => showCuts(id));
+    compare.className = "accent";
+    controls.append(compare);
+  } else if (status === "draft" || status === "failed") {
+    const start = action("Generuj 3 wersje", async () => {
+      start.disabled = true;
+      try {
+        await api("ideas/" + id + "/generate", {});
+        await loadIdeas();
+      } catch {
+        start.disabled = false;
+        $("ideaNotice").textContent =
+          "Nie można rozpocząć montażu. Odśwież pomysły.";
+      }
+    });
+    start.className = "accent";
+    start.disabled = !!data.running || !data.enabled;
+    controls.append(start);
+  }
+  controls.append(action("Użyj jako wzoru", () => fillIdea(b)));
+  if (lines.length) {
+    const details = element("details", "");
+    const seconds =
+      lines.reduce((n, l) => n + l.frames, 0) / 30 + (b.photo ? 3 : 0);
+    details.append(
+      element(
+        "summary",
+        "Wypowiedzi · " + lines.length + " / " + clock(seconds * 1000),
+      ),
+    );
+    for (const line of lines) {
+      const btn = action("", () => {
+        const item = state.items.find((i) => i.id === line.asset);
+        if (!item) return;
+        visible = [
+          entry(item, {
+            start_ms: line.start_ms,
+            end_ms: line.start_ms + Math.round((line.frames * 1000) / 30),
+          }),
+        ];
+        openItem(0);
+      });
+      const img = new Image();
+      img.src = "/image/" + line.asset;
+      img.alt = "";
+      btn.append(
+        img,
+        element("span", clock(line.start_ms) + " · " + line.text),
+      );
+      details.append(btn);
+    }
+    card.append(details);
+  }
+  if (b.photo) {
+    const img = new Image();
+    img.src = "/image/" + b.photo;
+    img.alt = "Zdjęcie finałowe";
+    card.append(img);
+  }
+  card.append(controls);
+  const form = element("form", "");
+  const note = element("input", "");
+  note.placeholder = "Uwagi, np. wybieram B";
+  note.setAttribute("aria-label", "Uwagi do " + b.title);
+  note.maxLength = 900;
+  note.value = noteDrafts.get(id) ?? idea.feedback;
+  const save = element("button", "Zapisz uwagi");
+  note.oninput = () => {
+    noteDrafts.set(id, note.value);
+    save.textContent = "Zapisz uwagi";
+  };
+  form.append(note, save);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    try {
+      await api("ideas/" + id + "/feedback", note.value);
+      noteDrafts.delete(id);
+      save.textContent = "Zapisano";
+    } catch {
+      save.textContent = "Spróbuj ponownie";
+    }
+    save.disabled = false;
+  };
+  card.append(form);
+  return card;
+}
+async function loadIdeas() {
+  const req = ++ideaRequest;
+  clearTimeout(ideaTimer);
+  try {
+    const data = await api("ideas");
+    if (req !== ideaRequest || !$("director").open) return;
+    const poll = () => {
+      ideaTimer = setTimeout(loadIdeas, 3500);
+    };
+    if (
+      $("stories").contains(document.activeElement) &&
+      document.activeElement.matches("input")
+    )
+      return poll();
+    $("ideaNotice").textContent = !data.enabled
+      ? "Montaż wymaga konfiguracji director.json."
+      : data.running
+        ? "Mac montuje trzy wersje. Możesz zamknąć okno."
+        : "A zaczyna się od wypowiedzi. B i C pokazują inne ujęcia pod tym samym głosem.";
+    $("stories").replaceChildren(
+      ...data.cards.map((card) => ideaCard(card, data)),
+    );
+    if (!data.cards.length)
+      $("stories").append(
+        element("p", "Wybierz propozycję z nagrań albo dodaj własny temat."),
+      );
+    $("prompts").replaceChildren(
+      ...data.suggestions.map((b) => {
+        const btn = action("", () => fillIdea(b));
+        btn.append(
+          element("strong", b.title),
+          element("span", b.collection + " · " + b.count + " wyp."),
+          element("span", b.quote),
+        );
+        return btn;
+      }),
+    );
+    if (!data.suggestions.length)
+      $("prompts").textContent =
+        "Brak pasujących wypowiedzi w dostępnych proxy.";
+    if (data.running) poll();
+  } catch {
+    $("ideaNotice").textContent =
+      "Nie można pobrać pomysłów. Zamknij i otwórz panel ponownie.";
+  }
+}
+$("ideas").onclick = () => {
+  const sources = unique(
+    state.items.filter((i) => i.kind === "video").map((i) => i.collection),
+  );
+  options("ideaSource", sources, $("ideaSource").value || $("source").value);
+  const photo = $("ideaPhoto").value;
+  $("ideaPhoto").replaceChildren(
+    new Option("Bez zdjęcia", ""),
+    new Option("Czekam na eksport JPEG", "wait"),
+    ...state.items
+      .filter((i) => i.revision)
+      .map((i) => new Option(file(i), i.id)),
+  );
+  $("ideaPhoto").value = photo;
+  $("director").showModal();
+  loadIdeas();
+};
+$("jumpIdeas").onclick = () => $("prompts").scrollIntoView({ block: "start" });
+$("dismissIdeas").onclick = () => $("director").close();
+$("director").onclose = () => clearTimeout(ideaTimer);
+$("ideaForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const photo = $("ideaPhoto").value;
+  const submit = e.currentTarget.querySelector("button");
+  submit.disabled = true;
+  try {
+    await api("ideas", {
+      title: $("ideaTitle").value.trim(),
+      topic: $("ideaTopic").value.trim(),
+      source: $("ideaUrl").value.trim(),
+      collection: $("ideaSource").value,
+      visual: $("ideaVisual").value.trim(),
+      photo_required: !!photo,
+      photo: Number(photo) || null,
+    });
+    $("ideaForm").reset();
+    await loadIdeas();
+    $("stories").scrollIntoView({ block: "start" });
+  } catch {
+    $("ideaNotice").textContent =
+      "Nie udało się zapisać. Sprawdź źródło, słowa i link HTTPS.";
+  }
+  submit.disabled = false;
 };

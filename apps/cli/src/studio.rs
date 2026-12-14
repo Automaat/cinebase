@@ -1,3 +1,4 @@
+mod ideas;
 use crate::{
     lightroom,
     vision::{Encoder, MODEL},
@@ -46,6 +47,8 @@ pub struct Options {
 }
 
 struct Studio {
+    path: PathBuf,
+    jobs: Mutex<ideas::Jobs>,
     db: Mutex<Catalog>,
     encoder: Mutex<Encoder>,
     options: Options,
@@ -241,7 +244,10 @@ fn cut_file(cache: &std::path::Path, slug: &str, file: &str) -> Option<PathBuf> 
         || !slug
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        || !matches!(file, "vertical.mp4" | "landscape.mp4" | "edit.json")
+        || !matches!(
+            file,
+            "vertical.mp4" | "landscape.mp4" | "edit.json" | "captioned.mp4" | "speech.srt"
+        )
     {
         return None;
     }
@@ -250,7 +256,19 @@ fn cut_file(cache: &std::path::Path, slug: &str, file: &str) -> Option<PathBuf> 
     if !root.symlink_metadata().ok()?.is_dir() || !folder.symlink_metadata().ok()?.is_dir() {
         return None;
     }
-    let path = folder.join(file);
+    let path = if matches!(file, "captioned.mp4" | "speech.srt") {
+        let sub = folder.join("captions");
+        if !sub.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+        sub.join(if file == "captioned.mp4" {
+            "vertical.mp4"
+        } else {
+            file
+        })
+    } else {
+        folder.join(file)
+    };
     path.symlink_metadata().ok()?.is_file().then_some(path)
 }
 
@@ -293,7 +311,9 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
             }
             start += u64::from(shot.frames);
         }
-        list.push(json!({"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
+        let captions = cut_file(cache, &slug, "captioned.mp4").is_some()
+            && cut_file(cache, &slug, "speech.srt").is_some();
+        list.push(json!({"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
     list.sort_by(|a, b| {
         b["modified"]
@@ -358,6 +378,9 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/insights/{id}", get(insights))
+        .route("/api/ideas", get(ideas::list).post(ideas::add))
+        .route("/api/ideas/{id}/feedback", post(ideas::feedback))
+        .route("/api/ideas/{id}/generate", post(ideas::generate_ideas))
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
         .route("/api/library", get(library))
@@ -404,6 +427,8 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         "expected a fixed port and Tailscale IPv4 addresses"
     );
     let app = Arc::new(Studio {
+        path: path.clone(),
+        jobs: Mutex::default(),
         db: Mutex::new(Catalog::open(&path)?),
         encoder: Mutex::new(Encoder::new(options.model.as_deref(), false)?),
         options,
@@ -470,6 +495,8 @@ mod tests {
             ("v1", "mix.wav"),
             ("v1", "vertical.otio"),
             ("v1", "../edit.json"),
+            ("v1", "captions/cues.json"),
+            ("v1", "director.json"),
         ] {
             assert!(cut_file(dir.path(), slug, file).is_none());
         }
@@ -478,6 +505,8 @@ mod tests {
             std::os::unix::fs::symlink(folder.join("mix.wav"), folder.join("landscape.mp4"))
                 .unwrap();
             assert!(cut_file(dir.path(), "v1", "landscape.mp4").is_none());
+            std::os::unix::fs::symlink(&folder, folder.join("captions")).unwrap();
+            assert!(cut_file(dir.path(), "v1", "captioned.mp4").is_none());
         }
     }
 
@@ -505,6 +534,8 @@ mod tests {
         )
         .unwrap();
         let app = router(Arc::new(Studio {
+            path: dir.path().join("studio.sqlite"),
+            jobs: Mutex::default(),
             db: Mutex::new(db),
             encoder: Mutex::new(Encoder::new(None, false).unwrap()),
             report: Mutex::new(Value::Null),

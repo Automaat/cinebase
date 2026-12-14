@@ -90,3 +90,37 @@ fn raw_inventory_is_not_a_studio_photo() {
     );
     assert!(db.studio_search(&q, Some("video")).unwrap().is_empty());
 }
+
+#[test]
+fn ideas_require_local_video_and_exported_stills() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("studio.sqlite");
+    let mut db = Catalog::open(&path).unwrap();
+    db.import("trip", &inventory("100\0clip.mp4\0".as_bytes()).unwrap())
+        .unwrap();
+    db.replace_moments(1, "test", &[export("clip", 100).moment])
+        .unwrap();
+    let mut brief = cinebase_catalog::Inspiration {
+        title: "Rejs".into(),
+        topic: "rejs, morze".into(),
+        visual: "sea".into(),
+        collection: "trip".into(),
+        photo_required: true,
+        photo: Some(1),
+        source: String::new(),
+    };
+    assert!(db.add_idea(&brief).is_err());
+    let photo = db.publish_export("lr", export("jpeg", 10)).unwrap();
+    brief.photo = Some(photo);
+    brief.source = "file:///private".into();
+    assert!(db.add_idea(&brief).is_err());
+    brief.source = "https://example.org/inspiration".into();
+    let id = db.add_idea(&brief).unwrap();
+    db.idea_feedback(id, "B").unwrap();
+    assert!(db.idea_feedback(id + 1, "C").is_err());
+    drop(db);
+    let list = Catalog::read_only(&path).unwrap().ideas().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].brief.photo, Some(photo));
+    assert_eq!(list[0].feedback, "B");
+}

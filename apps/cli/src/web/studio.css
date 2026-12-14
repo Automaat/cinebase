@@ -649,6 +649,7 @@ body:has(dialog[open]) {
   gap: 8px;
   align-items: center;
 }
+#compare button[aria-pressed="true"],
 #formats button[aria-pressed="true"] {
   background: var(--gold);
   color: var(--bg);
@@ -722,5 +723,162 @@ body:has(dialog[open]) {
   }
   #preview {
     height: min(57dvh, 154vw);
+  }
+}
+
+#director {
+  width: min(1020px, 96vw);
+  background: var(--bg);
+  overflow-y: auto;
+}
+#director .viewerTop {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+  gap: 26px;
+  padding: 24px;
+  color: var(--muted);
+}
+.workspace h2 {
+  font-size: 18px;
+  color: var(--ink);
+  margin: 6px 0 12px;
+  line-height: 1.2;
+}
+.workspace p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin: 0 0 10px;
+}
+.workspace article {
+  padding: 20px;
+  margin: 14px 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.workspace small {
+  color: var(--gold);
+  font-weight: 600;
+}
+.workspace input,
+.workspace select {
+  background: var(--bg);
+  border: 1px solid #414348;
+  padding: 9px;
+  color: var(--ink);
+  font-size: 14px;
+  width: 100%;
+  border-radius: 7px;
+  display: block;
+}
+#ideaForm {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 28px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#ideaForm label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+#ideaForm input,
+#ideaForm select {
+  background: var(--panel);
+}
+.workspace article form,
+.storyActions {
+  display: flex;
+  margin-top: 12px;
+  gap: 6px;
+}
+.storyActions {
+  flex-wrap: wrap;
+}
+.workspace summary {
+  cursor: pointer;
+  color: var(--ink);
+  padding: 10px 0;
+}
+.workspace img {
+  width: 80px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.workspace details button,
+#prompts button {
+  white-space: normal;
+  text-align: left;
+  width: 100%;
+  justify-content: start;
+  padding: 8px 0;
+}
+#prompts button {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 0;
+}
+#prompts strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+#prompts span {
+  font-weight: 400;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#stories,
+#prompts,
+#ideaForm {
+  scroll-margin-top: 70px;
+}
+@media (max-width: 770px) {
+  .workspace {
+    display: flex;
+    flex-direction: column-reverse;
+    padding: 12px;
+    gap: 12px;
+  }
+  #director article {
+    padding: 14px;
+  }
+  .workspace input,
+  .workspace select {
+    font-size: 16px;
+  }
+  .top {
+    gap: 6px;
+  }
+  nav {
+    gap: 5px;
+  }
+  nav svg,
+  .status span {
+    display: none;
+  }
+  nav button {
+    font-size: 12px;
+    padding: 0 3px;
+  }
+}
+@media (max-width: 390px) {
+  #badge,
+  .brand svg {
+    display: none;
+  }
+  .status {
+    padding: 0 3px;
   }
 }

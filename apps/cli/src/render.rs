@@ -21,17 +21,20 @@ pub struct Render {
     pub output: PathBuf,
     /// Use validated local ID.mp4 originals instead of proxies
     #[arg(long)]
-    masters: Option<PathBuf>,
+    pub masters: Option<PathBuf>,
     #[arg(long)]
-    font: Option<PathBuf>,
+    pub font: Option<PathBuf>,
+    /// Zero-based face in a font collection
+    #[arg(long, default_value_t = 0)]
+    pub face: u32,
     /// Optional local audio bed at mix level
     #[arg(long)]
-    music: Option<PathBuf>,
+    pub music: Option<PathBuf>,
     /// Trusted directory containing the plan's named .cube files
     #[arg(long)]
-    luts: Option<PathBuf>,
+    pub luts: Option<PathBuf>,
     #[arg(long)]
-    hd: bool,
+    pub hd: bool,
 }
 
 fn verified_lut(root: &Path, name: &str, hash: &str) -> Result<Vec<u8>> {
@@ -44,7 +47,7 @@ fn verified_lut(root: &Path, name: &str, hash: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn ffmpeg() -> Command {
+pub(crate) fn ffmpeg() -> Command {
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-nostdin", "-v", "error", "-xerror"]);
     cmd
@@ -61,7 +64,7 @@ fn input(cmd: &mut Command, path: &Path, start: i64) {
     .arg(path);
 }
 
-fn run(cmd: &mut Command) -> Result<()> {
+pub(crate) fn run(cmd: &mut Command) -> Result<()> {
     let output = cmd.output()?;
     ensure!(
         output.status.success(),
@@ -317,7 +320,7 @@ impl Render {
         let font = self
             .font
             .as_ref()
-            .map(|p| -> Result<_> { Ok(FontArc::try_from_vec(fs::read(p)?)?) })
+            .map(|p| titles::load(p, self.face))
             .transpose()?;
         let parent = self
             .output
@@ -342,7 +345,7 @@ impl Render {
     }
 }
 
-fn check_frames(path: &Path, frames: u32) -> Result<()> {
+pub(crate) fn check_frames(path: &Path, frames: u32) -> Result<()> {
     let m = probe(path, "video")?;
     ensure!(
         m.frames == Some(frames.into())

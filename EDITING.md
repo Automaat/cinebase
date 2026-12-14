@@ -105,3 +105,35 @@ Studio lists the most recently rendered cuts first. It opens cuts of at least on
 Preserve the entire output folder. Each OTIO file links to individual rendered shots by relative path and one stereo `mix.wav`. Reorder or trim these shots in an editor. Their crop, text, motion and look are baked in. For new source handles or separate sound changes, edit the plan and render another revision.
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
+
+## Studio ideas and opening comparisons
+
+Open **Pomysły** to start with a local suggestion or enter your own brief. A suggestion requires timed speech matching one of the Polish travel templates. Check the quotes and source ranges under **Wypowiedzi**. Use comma-separated alternatives for speech and a visual description for cutaways. An optional HTTPS reference is stored with its capture date. Studio never fetches the link or publishes footage.
+
+Choose a finished Lightroom JPEG for a three-second reveal. **Czekam na eksport JPEG** saves a placeholder and blocks generation. After import, use **Użyj jako wzoru** to make a new brief with the selected export. Feedback stays with each saved idea in the private SQLite catalog.
+
+Enable rendering by placing a trusted `director.json` in the proxy cache. Use local absolute paths. The optional LUT keys are collection names. Use one camera profile per collection. Unlisted collections keep their native colors.
+
+```json
+{
+  "caption_font": "/private/fonts/dialogue.ttf",
+  "caption_face": 0,
+  "luts": { "trip": "/private/luts/camera.cube" }
+}
+```
+
+- **Generuj 3 wersje** runs one local job at a time. Keep Studio running until the job finishes. Closing the browser is fine. A failed job can be retried. Inspect the Studio log for details.
+- The speech budget is 42 seconds. A opens on the speaker. B and C replace up to three seconds of picture with two distinct proxy clips from the same collection. The rest of the plan and all audio are shared. Search uses the local model when configured. Without a model, use terms present in tags, transcripts or scene labels. Two eligible cutaways outside the voice sources are required.
+- Generated drafts use center crops and 720p proxies. Check the composition, transcription, order and relevance before exporting. Switch variants at the same time position or use **Od początku**. Keep the clean MP4 and the edit plan for later finishing.
+- Agents on an allowed device can read `GET /api/ideas`, post a brief to `/api/ideas`, then post `{}` to `/api/ideas/{id}/generate`. Post a JSON string to `/api/ideas/{id}/feedback` to replace the note. Writes require JSON and the `X-Cinebase: 1` header. The brief fields are `collection`, `title`, `topic`, `visual`, optional `source`, `photo_required` and an optional Lightroom asset ID in `photo`.
+
+## Portrait speech captions
+
+```sh
+cinebase captions /private/cache/edits/v02 | tee /private/review.json
+cinebase captions /private/cache/edits/v02 --cues /private/review.json --font /private/fonts/dialogue.ttf --face 0
+```
+
+- The first command projects timed speech onto the edited audio track, including speech over cutaways. Review the JSON before the second command. Each card has inclusive `start`, exclusive `end` (30 fps) and `text`. Word times inside Whisper segments are estimates. Check cuts through words, simultaneous voices, spelling and names. With no timed speech, supply a manually authored array via `--cues`.
+- The second command writes a new `captions` directory with a burned-in vertical MP4, UTF-8 SRT and the reviewed JSON. The original bundle is preserved. To change an existing caption pass, copy the clean vertical MP4 and edit plan to a new revision first. Studio offers both portrait copies and SRT for captioned cuts.
+- Title and dialogue fonts are independent. Both `render` and `captions` accept `--font` and a zero-based `--face` index for local font collections. Choose a font with the needed language coverage. Keep fonts, cue files, cut bundles and configuration outside the public repository.
