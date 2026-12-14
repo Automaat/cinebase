@@ -634,3 +634,62 @@ body:has(dialog[open]) {
     padding: 0 8px;
   }
 }
+#screening {
+  width: min(1040px, 96vw);
+}
+#preview {
+  height: min(63dvh, 166vw);
+}
+#revision {
+  width: 100%;
+}
+#formats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+#formats button[aria-pressed="true"] {
+  background: var(--gold);
+  color: var(--bg);
+}
+#formats a {
+  color: var(--gold);
+  padding: 8px;
+  text-decoration: none;
+}
+#insights summary {
+  color: var(--gold);
+  cursor: pointer;
+  padding-block: 4px;
+}
+#cues {
+  max-height: 22dvh;
+  overflow: auto;
+}
+#cues button {
+  width: 100%;
+  white-space: pre-wrap;
+  text-align: left;
+  justify-content: start;
+  padding: 8px;
+}
+@media (max-width: 460px) {
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .top {
+    gap: 4px;
+  }
+  nav button {
+    padding: 0 3px;
+  }
+  #formats {
+    gap: 3px;
+    font-size: 12px;
+  }
+  #formats a {
+    padding: 4px;
+  }
+}

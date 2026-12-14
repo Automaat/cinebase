@@ -28,6 +28,15 @@ fn stdio_search_is_bounded_and_offline() {
         )
         .unwrap();
     }
+    db.set_speech(
+        2,
+        &[cinebase_catalog::Cue {
+            start_ms: 0,
+            end_ms: 2,
+            text: "hello".into(),
+        }],
+    )
+    .unwrap();
     drop(db);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_cinebase"))
@@ -61,7 +70,7 @@ fn stdio_search_is_bounded_and_offline() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
     request(0, "notifications/initialized", json!({}));
     let list = request(2, "tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
     let mut call = |name: &str, arguments: Value| {
         let result = request(3, "tools/call", json!({"name":name,"arguments":arguments}));
         if result.get("error").is_some() || result["result"]["isError"] == true {
@@ -82,6 +91,11 @@ fn stdio_search_is_bounded_and_offline() {
     );
     assert_eq!(call("context", json!({"moment_id":1}))["data"], "AQID");
     assert_eq!(call("similar", json!({"moment_id":1}))[0]["asset_id"], 2);
+    assert_eq!(
+        call("insights", json!({"asset_id":2}))["speech"][0]["text"],
+        "hello"
+    );
+    assert!(call("insights", json!({"asset_id":2,"limit":100})).is_null());
     for args in [
         json!({"query":"","limit":11}),
         json!({"query":"","offset":10001}),

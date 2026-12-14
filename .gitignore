@@ -24,3 +24,9 @@ private/
 *.[mM][oO][vV]
 *.[hH][eE][iI][cC]
 *.[hH][iI][fF]
+*.otio
+*.wav
+*.wav.json
+*.bin
+edit.json
+plan.json

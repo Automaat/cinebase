@@ -332,6 +332,7 @@ function openItem(index) {
   stopAt = null;
   player.pause();
   player.removeAttribute("src");
+  showInsights(i.id, ready);
   player.hidden = !ready;
   $("still").hidden = ready;
   $("still").src = "/image/" + i.id;
@@ -511,3 +512,87 @@ setInterval(() => {
   )
     reload();
 }, 45000);
+let insightRequest = 0;
+async function showInsights(id, ready) {
+  const request = ++insightRequest;
+  $("insights").hidden = true;
+  $("insights").open = false;
+  try {
+    const { speech, scenes } = await api("insights/" + id);
+    if (request !== insightRequest || (!speech.length && !scenes.length))
+      return;
+    const labels = unique(scenes.map((s) => s.label)).slice(0, 4);
+    $("scene").textContent = [
+      speech.length ? "Transkrypcja (" + speech.length + ")" : "",
+      labels.length ? "Sugestie AI · " + labels.join(", ") : "",
+    ]
+      .filter(Boolean)
+      .join("   /   ");
+    $("cues").replaceChildren(
+      ...speech.map((cue) => {
+        const b = document.createElement("button");
+        b.textContent = clock(cue.start_ms) + "   " + cue.text;
+        b.disabled = !ready;
+        b.onclick = () => {
+          $("start").value = cue.start_ms / 1000;
+          $("end").value = cue.end_ms / 1000;
+          updateSave();
+          $("play").click();
+        };
+        return b;
+      }),
+    );
+    $("insights").hidden = false;
+  } catch {
+    if (request === insightRequest) $("insights").hidden = true;
+  }
+}
+
+const preview = $("preview");
+function screen(format, keepTime = false) {
+  const root = "/cut/" + $("revision").value + "/";
+  const position = keepTime ? preview.currentTime : 0;
+  const resume = keepTime && !preview.paused;
+  preview.onloadedmetadata = () => {
+    preview.currentTime = position;
+    if (resume) preview.play().catch(() => {});
+  };
+  preview.src = root + format + ".mp4";
+  $("saveCut").href = preview.src;
+  $("savePlan").href = root + "edit.json";
+  for (const id of ["vertical", "landscape"])
+    $(id).setAttribute("aria-pressed", String(id === format));
+}
+$("cuts").onclick = async () => {
+  try {
+    const cuts = await api("cuts");
+    if (!cuts.length) return toast("Nie ma jeszcze gotowych montaży.");
+    $("revision").replaceChildren(
+      ...cuts.map(
+        (c) =>
+          new Option(
+            c.name + " · " + c.slug + " · " + clock((c.frames * 1000) / 30),
+            c.slug,
+          ),
+      ),
+    );
+    screen("vertical");
+    $("screening").showModal();
+  } catch {
+    toast("Nie udało się pobrać montaży.");
+  }
+};
+$("revision").onchange = () =>
+  screen(
+    $("vertical").getAttribute("aria-pressed") === "true"
+      ? "vertical"
+      : "landscape",
+  );
+for (const id of ["vertical", "landscape"])
+  $(id).onclick = () => screen(id, true);
+$("dismissCut").onclick = () => $("screening").close();
+$("screening").onclose = () => {
+  preview.pause();
+  preview.removeAttribute("src");
+  preview.load();
+};

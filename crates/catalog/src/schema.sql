@@ -44,3 +44,17 @@ WHEN old.bytes != new.bytes BEGIN
     DELETE FROM moments WHERE asset=(SELECT owner FROM links WHERE id=new.id)
         AND NOT EXISTS(SELECT 1 FROM exports WHERE asset=new.id);
 END;
+CREATE TABLE IF NOT EXISTS speech(
+    asset INTEGER PRIMARY KEY, cues TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scenes(
+    moment INTEGER PRIMARY KEY, label TEXT NOT NULL, quality REAL NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS clean_analysis AFTER DELETE ON moments BEGIN
+    DELETE FROM speech WHERE asset=old.asset;
+    DELETE FROM scenes WHERE moment=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS invalidate_analysis AFTER UPDATE OF embedding ON moments BEGIN
+    DELETE FROM speech WHERE asset=old.asset;
+    DELETE FROM scenes WHERE moment=old.id;
+END;

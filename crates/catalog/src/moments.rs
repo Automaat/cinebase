@@ -41,7 +41,7 @@ pub struct Hit {
     pub signals: Vec<&'static str>,
 }
 
-fn normalized(v: &[f32]) -> Result<Vec<f32>> {
+pub(crate) fn normalized(v: &[f32]) -> Result<Vec<f32>> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     ensure!(
         norm.is_finite() && norm > 0. && v.len() <= 4096,
@@ -50,7 +50,7 @@ fn normalized(v: &[f32]) -> Result<Vec<f32>> {
     Ok(v.iter().map(|x| x / norm).collect())
 }
 
-fn floats(blob: &[u8]) -> Vec<f32> {
+pub(crate) fn floats(blob: &[u8]) -> Vec<f32> {
     blob.as_chunks::<4>()
         .0
         .iter()
@@ -172,8 +172,8 @@ impl Catalog {
             !terms.is_empty() || vector.is_some(),
             "missing search terms"
         );
-        let mut stmt=self.0.prepare("SELECT m.id,a.id,a.kind,m.start_ms,m.end_ms,m.labels,m.transcript,a.tags,m.model,m.embedding,a.digest
-            FROM moments m JOIN indexed_media a ON m.id=a.moment_id WHERE (?1 IS NULL OR a.collection=?1) AND (?2 IS NULL OR a.kind=?2 OR (?2='export' AND a.digest IS NOT NULL)) ORDER BY m.id")?;
+        let mut stmt=self.0.prepare("SELECT m.id,a.id,a.kind,m.start_ms,m.end_ms,m.labels,m.transcript,a.tags,m.model,m.embedding,a.digest,coalesce(s.label,'')
+            FROM moments m JOIN indexed_media a ON m.id=a.moment_id LEFT JOIN scenes s ON s.moment=m.id WHERE (?1 IS NULL OR a.collection=?1) AND (?2 IS NULL OR a.kind=?2 OR (?2='export' AND a.digest IS NOT NULL)) ORDER BY m.id")?;
         let mut rows = stmt.query([q.collection, kind])?;
         let mut ranked = Vec::new();
         let mut seen = HashSet::new();
@@ -215,6 +215,10 @@ impl Catalog {
                 };
                 h.score += score;
                 h.signals.push(signal);
+            }
+            if lexical(row.get_ref(11)?.as_str()?, &terms) {
+                h.signals.push("scene");
+                h.score += 0.08;
             }
             if h.signals.is_empty() {
                 continue;
