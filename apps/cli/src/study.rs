@@ -74,7 +74,7 @@ fn measure(frame: &[u8], previous: &[u8]) -> Sample {
     }
 }
 
-fn analyze(path: &Path) -> Result<Vec<Sample>> {
+pub(crate) fn analyze(path: &Path) -> Result<Vec<Sample>> {
     let output = Command::new("ffmpeg")
         .args([
             "-nostdin",

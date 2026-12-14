@@ -35,6 +35,8 @@ Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, m
 
 Open [Reżyseria](EDITING.md#automatic-direction) to discover stories in local transcripts, compare complete cuts and save a preferred version from another device. The [direction API](EDITING.md#direction-api) supports the same workflow for agents.
 
+The optional [local story agent](EDITING.md#local-story-agent) builds a narrative across recordings, checks the rendered draft and prepares a second cut for review.
+
 ## Cinebase Studio
 
 Studio serves a responsive Polish web library from the same Rust binary. It displays indexed photos and videos, with optional local SigLIP search. Keep the database, export directory and browser cache separate. Install FFmpeg with libx264 and AAC support.

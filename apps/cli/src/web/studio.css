@@ -1650,3 +1650,52 @@ body:has(dialog[open]) {
     height: 100px;
   }
 }
+
+#agentPanel {
+  margin-top: 24px;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid #554731;
+  background: linear-gradient(130deg, #28241e, var(--panel));
+}
+#storyDesk #agentPanel small,
+#storyDesk #agentProblem {
+  color: var(--gold);
+}
+#storyDesk #agentPanel h3 {
+  margin-top: 4px;
+}
+#agentPanel label {
+  display: block;
+  margin-top: 14px;
+}
+#agentGoal {
+  display: block;
+  font: inherit;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #46484b;
+  border-radius: 8px;
+  margin: 6px 0 12px;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--ink);
+}
+#storyLibrary details {
+  margin: 12px 0;
+}
+#storyLibrary summary {
+  margin-bottom: 10px;
+}
+#storyLibrary h2 + p {
+  margin-bottom: 12px;
+}
+#storyDesk #storyLibrary details small {
+  color: var(--gold);
+}
+
+#agentEnd {
+  margin-bottom: 14px;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}

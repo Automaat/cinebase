@@ -38,18 +38,18 @@ pub(super) struct Pitch {
 
 #[derive(Serialize)]
 pub(super) struct Insert {
-    asset: i64,
-    moment: i64,
-    start_ms: i64,
-    label: String,
-    gap: i64,
+    pub(super) asset: i64,
+    pub(super) moment: i64,
+    pub(super) start_ms: i64,
+    pub(super) label: String,
+    pub(super) gap: i64,
 }
 
 #[derive(Serialize)]
 pub(super) struct Finale {
-    asset: i64,
-    revision: Option<String>,
-    gap: i64,
+    pub(super) asset: i64,
+    pub(super) revision: Option<String>,
+    pub(super) gap: i64,
 }
 
 fn strength(line: &Line) -> usize {

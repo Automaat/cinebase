@@ -397,6 +397,7 @@ fn router(app: App) -> Router {
             "/api/direction",
             get(direction::discover).post(direction::prepare),
         )
+        .route("/api/direction/agent", post(direction::narrative))
         .route("/api/direction/runs", get(direction::runs))
         .route("/api/direction/{id}/choice", post(direction::choose))
         .route("/api/insights/{id}", get(insights))
