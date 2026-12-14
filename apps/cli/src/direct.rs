@@ -105,6 +105,19 @@ fn window(samples: &[Sample], start: i64, ms: i64) -> &[Sample] {
     &samples[a.min(samples.len())..b.min(samples.len())]
 }
 
+pub(crate) fn insert_quality(samples: &[Sample], start: i64) -> Option<f32> {
+    let span = window(samples, start, 3000);
+    // A cut or a covered lens can disappear in a whole-shot average.
+    if span.len() < 12
+        || span
+            .iter()
+            .any(|s| s.detail < 0.9 || s.motion > 45. || s.clipped > 0.5)
+    {
+        return None;
+    }
+    assess(span, &History::default()).map(|(score, _, _)| score)
+}
+
 struct Director<'a> {
     db: &'a Catalog,
     report: Report,

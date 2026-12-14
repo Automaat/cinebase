@@ -1,3 +1,4 @@
+mod direction;
 mod ideas;
 mod photos;
 mod styles;
@@ -50,6 +51,7 @@ pub struct Options {
 
 struct Studio {
     fonts: Vec<crate::typography::Typeface>,
+    study: crate::study::Report,
     styling: Mutex<()>,
     photography: Mutex<()>,
     path: PathBuf,
@@ -382,6 +384,21 @@ fn router(app: App) -> Router {
                 )
             }),
         )
+        .route(
+            "/direction.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/direction.js"),
+                )
+            }),
+        )
+        .route(
+            "/api/direction",
+            get(direction::discover).post(direction::prepare),
+        )
+        .route("/api/direction/runs", get(direction::runs))
+        .route("/api/direction/{id}/choice", post(direction::choose))
         .route("/api/insights/{id}", get(insights))
         .route("/api/ideas", get(ideas::list).post(ideas::add))
         .route("/api/ideas/{id}/feedback", post(ideas::feedback))
@@ -472,7 +489,21 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             }
         })
         .unwrap_or_default();
+    let study = options
+        .cache
+        .as_ref()
+        .map(|p| p.join("study.json"))
+        .filter(|p| p.is_file())
+        .and_then(|path| match direction::load_study(&path) {
+            Ok(study) => Some(study),
+            Err(err) => {
+                eprintln!("Studio study unavailable: {err}");
+                None
+            }
+        })
+        .unwrap_or_default();
     let app = Arc::new(Studio {
+        study,
         fonts,
         photography: Mutex::default(),
         styling: Mutex::default(),
@@ -584,6 +615,7 @@ mod tests {
         .unwrap();
         let app = router(Arc::new(Studio {
             fonts: vec![],
+            study: Default::default(),
             photography: Mutex::default(),
             styling: Mutex::default(),
             path: dir.path().join("studio.sqlite"),

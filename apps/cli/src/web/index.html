@@ -11,6 +11,7 @@
   <script src="/studio.js" defer></script>
   <script src="/typography.js" defer></script>
   <script src="/photography.js" defer></script>
+  <script src="/direction.js" defer></script>
   <header>
     <div class="top">
       <strong class="brand"
@@ -86,7 +87,12 @@
     </div>
     <div class="galleryStatus">
       <div id="info" role="status"></div>
-      <button id="photoOpen" data-icon="photo">Fotografie</button>
+      <div class="storyActions">
+        <button id="photoOpen" data-icon="photo">Fotografie</button>
+        <button id="storyOpen" class="accent" data-icon="play">
+          Reżyseria
+        </button>
+      </div>
     </div>
     <div id="gallery"></div>
     <button id="more" hidden>Wczytaj więcej</button>
@@ -148,6 +154,53 @@
         <summary id="scene"></summary>
         <div id="cues"></div>
       </details>
+    </div>
+  </dialog>
+  <dialog id="storyDesk" aria-label="Reżyseria">
+    <div class="viewerTop">
+      <strong>Reżyseria</strong>
+      <button id="storyBrowse">Historie</button>
+      <button id="storySaved">Wersje</button>
+      <button id="storyClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <p id="storyStatus" role="status"></p>
+    <div id="storyLibrary" hidden></div>
+    <div class="storyLayout" id="storyLayout">
+      <aside>
+        <label>Nagrania<select id="storySource"></select></label>
+        <div class="storyControls">
+          <label>Zdjęcia<select id="storyStills"></select></label>
+          <label>Czas zdjęć<select id="storyZone"></select></label>
+        </div>
+        <input
+          type="search"
+          id="storyFilter"
+          placeholder="Szukaj w wypowiedziach…"
+          aria-label="Szukaj w wypowiedziach"
+        />
+        <small id="storyCount"></small>
+        <div id="storyList"></div>
+      </aside>
+      <section id="storyDetail" hidden>
+        <small id="storyMeta"></small>
+        <h2 id="storyHeadline"></h2>
+        <video playsinline controls preload="metadata" id="storyPlayer"></video>
+        <label class="storyFocus"
+          >Kadr w pionie<input
+            id="storyFocus"
+            min="0"
+            max="100"
+            type="range" /><output id="storyPosition"></output
+        ></label>
+        <h3>Wypowiedzi</h3>
+        <p>Wybierz główny cytat. Pomiń zdania, których nie chcesz w montażu.</p>
+        <div id="storyQuotes"></div>
+        <h3 id="storyVisuals">Przebitki i zdjęcie</h3>
+        <div id="storyImages"></div>
+        <h3>Proponowane wersje</h3>
+        <div id="storyPlan"></div>
+        <button class="accent" id="storyMake" disabled>Montuj wersje</button>
+      </section>
     </div>
   </dialog>
   <dialog id="photography" aria-label="Fotografie">
@@ -301,12 +354,7 @@
       <video id="preview" controls playsinline preload="metadata"></video>
     </div>
     <div class="details">
-      <div
-        id="compare"
-        role="group"
-        aria-label="Porównaj otwarcia"
-        hidden
-      ></div>
+      <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
       <div id="formats">

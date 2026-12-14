@@ -1376,3 +1376,277 @@ body:has(dialog[open]) {
     padding: 0 4px;
   }
 }
+
+.storyActions,
+#storyImages,
+.storyStrip,
+#storyFocus,
+.storyFocus,
+#storyQuotes > div,
+#storyList button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.storyActions {
+  flex-shrink: 0;
+}
+.storyActions #photoOpen {
+  margin: 0;
+}
+#storyDesk {
+  width: min(1120px, 96vw);
+  background: var(--bg);
+  overflow-y: auto;
+  max-height: 95dvh;
+}
+#storyDesk .viewerTop {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+#storyDesk [aria-pressed="true"] {
+  color: var(--gold);
+  background: #322b20;
+}
+#storyDesk p,
+#storyDesk small,
+#storyDesk label {
+  color: var(--muted);
+  font-size: 13px;
+}
+#storyDesk #storyStatus:not(:empty) {
+  padding: 12px 20px;
+  background: #322b20;
+  color: var(--gold);
+}
+.storyLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  gap: 30px;
+}
+#storyLibrary,
+.storyLayout {
+  padding: 24px;
+}
+.storyLayout aside {
+  position: sticky;
+  top: 78px;
+  align-self: start;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.storyControls {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) 118px;
+}
+.storyLayout select,
+#storyFilter {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  height: 40px;
+  padding: 0 10px;
+}
+.storyLayout select {
+  margin-top: 5px;
+}
+#storyList {
+  overflow: auto;
+  max-height: max(170px, calc(92dvh - 322px));
+}
+#storyList button {
+  padding: 10px;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  justify-content: start;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink);
+}
+#storyList img {
+  width: 24%;
+  aspect-ratio: 4/3;
+  object-fit: cover;
+  border-radius: 4px;
+}
+#storyList span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#storyDetail {
+  scroll-margin: 72px;
+}
+#storyDesk :is(section, article, button) {
+  overflow-wrap: anywhere;
+}
+#storyDesk h2 {
+  margin: 8px 0 16px;
+  font-size: clamp(19px, 2.1vw, 25px);
+  line-height: 1.26;
+  letter-spacing: -0.03em;
+}
+#storyDesk h3 {
+  margin: 22px 0 6px;
+}
+#storyPlayer {
+  display: block;
+  object-fit: cover;
+  margin: 0 auto;
+  width: min(100%, 24dvh);
+  aspect-ratio: 9/16;
+  height: auto;
+  background: #050505;
+  border-radius: 10px;
+}
+.storyFocus {
+  margin-top: 10px;
+}
+#storyFocus {
+  flex: 1;
+}
+#storyDesk input {
+  accent-color: var(--gold);
+}
+#storyQuotes {
+  margin-top: 12px;
+  max-height: 34dvh;
+  overflow: auto;
+}
+#storyQuotes > div {
+  border-top: 1px solid var(--line);
+  padding: 4px;
+}
+#storyQuotes button {
+  text-align: left;
+  white-space: normal;
+  justify-content: start;
+  padding: 6px;
+  flex: 1;
+}
+#storyQuotes > div:has(input[type="radio"]:checked) button {
+  color: var(--ink);
+}
+#storyQuotes > div:has(input[type="checkbox"]:not(:checked)) button {
+  text-decoration: line-through;
+}
+#storyImages {
+  overflow-x: auto;
+  align-items: start;
+}
+#storyImages label {
+  cursor: pointer;
+  flex: none;
+  width: 138px;
+}
+#storyImages label:has(input:not(:checked)) {
+  opacity: 0.55;
+}
+#storyImages img {
+  width: 100%;
+  aspect-ratio: 16/10;
+  object-fit: cover;
+  display: block;
+  border-radius: 6px;
+}
+#storyImages span {
+  font-size: 12px;
+}
+.storyVariants {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+.storyVariants article {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+.storyVariants article.chosen {
+  border-color: var(--gold);
+}
+#storyDesk .storyVariants h3 {
+  margin: 4px 0 10px;
+}
+.storyVariants p {
+  margin: 10px 0;
+}
+.storyStrip {
+  gap: 3px;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.storyStrip img {
+  height: 74px;
+  min-width: 0;
+  flex: 1;
+  width: 0;
+  object-fit: cover;
+}
+.storyVariants summary,
+#storyLibrary a {
+  color: var(--gold);
+  font-size: 13px;
+  cursor: pointer;
+}
+#storyLibrary section {
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+#storyLibrary button {
+  margin: 4px 6px 0 0;
+}
+#storyLibrary .storyStrip img {
+  height: 130px;
+}
+#storyMake {
+  width: 100%;
+}
+@media (max-width: 760px) {
+  .storyLayout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .storyLayout aside {
+    position: static;
+  }
+  #storyLibrary,
+  .storyLayout {
+    padding: 14px;
+  }
+  #storyList {
+    max-height: 184px;
+  }
+  .galleryStatus {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  .storyActions {
+    margin: 8px 0;
+  }
+  #storyDesk .viewerTop button {
+    padding: 0 6px;
+  }
+  #storyDesk .viewerTop {
+    padding: 8px 10px;
+  }
+  #storyLibrary .storyVariants {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #storyLibrary .storyStrip img {
+    height: 100px;
+  }
+}

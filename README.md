@@ -33,6 +33,8 @@ Open the HTML file locally. Each tile contains an inline JPEG and the relative p
 
 Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, make a captioned photo reveal or export an ordered 4:5 carousel.
 
+Open [Reżyseria](EDITING.md#automatic-direction) to discover stories in local transcripts, compare complete cuts and save a preferred version from another device. The [direction API](EDITING.md#direction-api) supports the same workflow for agents.
+
 ## Cinebase Studio
 
 Studio serves a responsive Polish web library from the same Rust binary. It displays indexed photos and videos, with optional local SigLIP search. Keep the database, export directory and browser cache separate. Install FFmpeg with libx264 and AAC support.

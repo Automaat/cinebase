@@ -490,6 +490,7 @@ document.onkeydown = (e) => {
   if (
     e.target.matches("input,select,textarea") ||
     $("director").open ||
+    $("storyDesk").open ||
     $("typeLab").open ||
     $("photography").open ||
     $("newBoard").open ||
@@ -618,13 +619,17 @@ function screen(format, keepTime = false) {
     $(id).setAttribute("aria-pressed", String(id === format));
 }
 $("cuts").onclick = () => showCuts();
-async function showCuts(ideaId, selectedSlug) {
+async function showCuts(ideaId, selectedSlug, story) {
   try {
     let cuts = await api("cuts");
     if (ideaId)
       cuts = cuts
         .filter((c) => c.slug.startsWith("idea-" + ideaId + "-"))
         .sort((a, b) => a.slug.localeCompare(b.slug));
+    if (story)
+      cuts = story.cuts
+        .map((v) => cuts.find((c) => c.slug === v.slug))
+        .filter(Boolean);
     if (!cuts.length) return toast("Nie ma jeszcze gotowych montaży.");
     $("revision").replaceChildren(
       ...cuts.map(
@@ -638,10 +643,27 @@ async function showCuts(ideaId, selectedSlug) {
     revisions = cuts;
     if (selectedSlug && cuts.some((c) => c.slug === selectedSlug))
       $("revision").value = selectedSlug;
-    $("compare").hidden = !ideaId;
-    $("revision").hidden = !!ideaId;
+    $("compare").hidden = !ideaId && !story;
+    $("revision").hidden = !!ideaId || !!story;
     $("compare").replaceChildren();
-    if (ideaId) {
+    if (story) {
+      for (const v of story.cuts) {
+        const button = action(
+          v.key.toUpperCase() + " · " + Math.round(v.frames / 30) + " s",
+          () => {
+            const format = $("formats").querySelector(
+              'button[aria-pressed="true"]',
+            ).id;
+            $("revision").value = v.slug;
+            $("saveSrt").href = "/cut/" + v.slug + "/speech.srt";
+            screen(format);
+            preview.play().catch(() => {});
+          },
+        );
+        button.dataset.slug = v.slug;
+        $("compare").append(button);
+      }
+    } else if (ideaId) {
       for (const cut of cuts) {
         const button = action(cut.slug.slice(-1).toUpperCase(), () => {
           const format = $("formats").querySelector(
@@ -904,4 +926,19 @@ $("ideaForm").onsubmit = async (e) => {
       "Nie udało się zapisać. Sprawdź źródło, słowa i link HTTPS.";
   }
   submit.disabled = false;
+};
+
+const discoverOffset = (collection) => {
+  for (const i of state.items) {
+    if (i.collection !== collection || !i.captured?.endsWith("Z")) continue;
+    const parts = file(i).match(/^DJI_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/);
+    if (!parts) continue;
+    const [y, m, d, h, min, s] = parts.slice(1).map(Number);
+    const delta =
+      (Date.UTC(y, m - 1, d, h, min, s) - Date.parse(i.captured)) / 60000;
+    const quarter = Math.round(delta / 15) * 15;
+    if (Math.abs(quarter) <= 840 && Math.abs(delta - quarter) < 1)
+      return quarter;
+  }
+  return 0;
 };
