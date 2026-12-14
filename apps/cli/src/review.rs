@@ -132,6 +132,49 @@ pub fn write(
     Ok(report)
 }
 
+pub fn selects(db: &Catalog, output: &Path, ids: &[i64]) -> Result<Report> {
+    let mut sheet = tempfile::NamedTempFile::new_in(output.parent().unwrap_or(Path::new(".")))?;
+    write!(
+        sheet,
+        "{}<h1>Selected moments</h1><main>",
+        include_str!("sheet.html.in")
+    )?;
+    for id in ids {
+        let (context, jpeg) = db
+            .context(*id)
+            .with_context(|| format!("unknown moment {id}"))?;
+        let hit = context
+            .iter()
+            .find(|h| h.moment_id == *id)
+            .context("unavailable capture")?;
+        let asset = db.get(hit.asset_id)?;
+        let time = if asset.kind == "photo" {
+            "Photo".to_owned()
+        } else {
+            format!(
+                "Video · {:.3}–{:.3} s",
+                hit.start_ms as f64 / 1000.,
+                hit.end_ms as f64 / 1000.
+            )
+        };
+        write!(
+            sheet,
+            "<figure><img alt='Moment {id}' src='data:image/jpeg;base64,{}'><figcaption><b>{time} · #{id}</b>{}<p>{}</p></figcaption></figure>",
+            STANDARD.encode(jpeg),
+            escape(&asset.path),
+            escape(&hit.transcript)
+        )?;
+    }
+    writeln!(sheet, "</main>")?;
+    sheet
+        .persist_noclobber(output)
+        .context("create new selects sheet")?;
+    Ok(Report {
+        previews: ids.len(),
+        unavailable: vec![],
+    })
+}
+
 #[test]
 fn text_is_inert() {
     assert_eq!(escape("a<&>"), "a&lt;&amp;&gt;");

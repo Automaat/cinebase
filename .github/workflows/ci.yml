@@ -26,6 +26,9 @@ jobs:
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
       - run: rustup component add clippy rustfmt
       - run: mise run ci
+      - name: Check optional local inference
+        if: runner.os == 'Linux'
+        run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
       - name: Exercise mixed-media review on Linux
         if: runner.os == 'Linux'
         run: |
@@ -33,6 +36,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
           mkdir "$RUNNER_TEMP/card"
           ffmpeg -v error -f lavfi -i color=red:s=320x240 -frames:v 1 -threads 1 "$RUNNER_TEMP/card/a.jpg"
-          ffmpeg -v error -f lavfi -i color=blue:s=320x240:d=1 -c:v mpeg4 "$RUNNER_TEMP/card/b.mp4"
-          mise run cinebase scan demo "$RUNNER_TEMP/card"
+          ffmpeg -v error -f lavfi -i color=blue:s=320x240:r=30000/1001:d=1 -metadata creation_time=2025-01-01T00:00:00Z -c:v mpeg4 "$RUNNER_TEMP/card/b.mp4"
+          cp "$RUNNER_TEMP/card/b.mp4" "$RUNNER_TEMP/card/b.LRF"
+          ffmpeg -v error -f lavfi -i color=green:s=320x240:r=24000/1001:d=1 -c:v mpeg4 "$RUNNER_TEMP/card/c.mp4"
+          mise run cinebase scan demo "$RUNNER_TEMP/card" --probe | jq -e '.photos == 1 and .videos == 2'
+          mise run cinebase variants 2 | jq -e 'length == 2 and all(.status == "verified")'
+          mise run cinebase variants 4 | jq -e '.[0].metadata.fps == "24000/1001"'
+          mise run cinebase analyze "$RUNNER_TEMP/card" 1 2 | jq -e '. == 2'
+          mise run cinebase moments niebieski | jq -e '.[0].asset_id == 2'
+          mise run cinebase selects "$RUNNER_TEMP/selects.html" 2 1 | jq -e '.previews == 2'
           mise run cinebase review demo "$RUNNER_TEMP/card" "$RUNNER_TEMP/sheet.html" 2 1 | jq -e '.previews == 2'

@@ -3,13 +3,15 @@ use std::io::BufRead;
 use std::path::{Component, Path};
 use walkdir::WalkDir;
 
+#[derive(Debug)]
 pub struct Entry {
     pub(crate) path: String,
     pub(crate) kind: &'static str,
     pub(crate) bytes: i64,
+    pub metadata: Option<crate::Metadata>,
 }
 
-fn entry(path: &Path, size: u64) -> Result<Option<Entry>> {
+pub(crate) fn entry(path: &Path, size: u64) -> Result<Option<Entry>> {
     let path = path.strip_prefix(".").unwrap_or(path);
     ensure!(
         !path.as_os_str().is_empty()
@@ -33,13 +35,15 @@ fn entry(path: &Path, size: u64) -> Result<Option<Entry>> {
     let kind = match ext.as_str() {
         "arw" | "dng" | "cr2" | "cr3" | "nef" | "raf" | "orf" | "rw2" | "jpg" | "jpeg" | "heic"
         | "heif" | "hif" | "png" | "tif" | "tiff" | "webp" => "photo",
-        "mp4" | "mov" | "m4v" | "mxf" | "mts" | "m2ts" | "avi" | "mkv" | "webm" => "video",
+        "xmp" | "xml" => "sidecar",
+        "lrf" | "mp4" | "mov" | "m4v" | "mxf" | "mts" | "m2ts" | "avi" | "mkv" | "webm" => "video",
         _ => return Ok(None),
     };
     Ok(Some(Entry {
         path: name.to_owned(),
         kind,
         bytes: size.try_into()?,
+        metadata: None,
     }))
 }
 
@@ -77,4 +81,14 @@ pub fn inventory(mut input: impl BufRead) -> Result<Vec<Entry>> {
         field.clear();
     }
     Ok(entries)
+}
+
+pub fn probe_entries(root: &Path, entries: &mut [Entry]) -> Result<()> {
+    for entry in entries {
+        entry.metadata = Some(
+            crate::metadata::probe(&root.join(&entry.path), entry.kind)
+                .with_context(|| format!("inspect {}", entry.path))?,
+        );
+    }
+    Ok(())
 }
