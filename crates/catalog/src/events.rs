@@ -1,6 +1,8 @@
 //! Trip-local, derived event index. Edits are anchored to capture IDs.
+pub mod labels;
 use crate::{Catalog, Cue, Metadata, is_jpeg, metadata::timestamp_ms};
 use anyhow::{Context, Result, ensure};
+use labels::{LabelKind, Labels};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,6 +40,7 @@ pub struct EventSource {
     pub jpeg: bool,
     pub place: Option<i64>,
     pub scene: Option<String>,
+    pub labels: Labels,
     pub quote: Option<Cue>,
     pub broll: Option<Span>,
     pub simultaneous: Vec<i64>,
@@ -58,8 +61,17 @@ pub struct Span {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventEdit {
-    Clock { seconds: i32 },
-    Rename { name: String },
+    Label {
+        kind: LabelKind,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        value: Option<String>,
+    },
+    Clock {
+        seconds: i32,
+    },
+    Rename {
+        name: String,
+    },
     Split,
     Merge,
 }
@@ -90,6 +102,9 @@ impl Catalog {
             .find(|(_, e)| e.sources.iter().any(|s| s.asset == asset))
             .context("unknown trip asset")?;
         match edit {
+            EventEdit::Label { kind, value } => {
+                labels::review(&tx, trip, asset, kind, value.as_deref())?;
+            }
             EventEdit::Clock { seconds } => {
                 ensure!(
                     (-86400..=86400).contains(&seconds),
@@ -171,6 +186,7 @@ fn index(db: &Connection, trip: i64) -> Result<EventIndex> {
         "SELECT start_ms,end_ms,transcript FROM moments
         WHERE asset=? AND (trim(transcript)='')=? ORDER BY start_ms LIMIT 1",
     )?;
+    let mut labels = labels::read(db, trip)?;
     let mut rows = media.query([trip])?;
     let mut sources = Vec::new();
     while let Some(row) = rows.next()? {
@@ -225,6 +241,7 @@ fn index(db: &Connection, trip: i64) -> Result<EventIndex> {
         }
         sources.push(EventSource {
             asset,
+            labels: labels.remove(&asset).unwrap_or_default(),
             collection,
             camera,
             correction,
@@ -247,7 +264,8 @@ fn index(db: &Connection, trip: i64) -> Result<EventIndex> {
     }
     sources.sort_by_key(|s| (s.utc_ms.unwrap_or(i64::MAX), s.asset));
     align(&mut sources);
-    let events = group(sources, offset);
+    let mut events = group(sources, offset);
+    labels::hide_wildlife_locations(&mut events);
     let revision = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(trip, version, &events))?)

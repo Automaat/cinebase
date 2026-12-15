@@ -1,5 +1,51 @@
 "use strict";
 
+function approvedLabels(source) {
+  return Object.values(source.labels)
+    .filter(label => label?.value && label.confidence === null)
+    .map(label => label.value);
+}
+
+function labelEditor(source, data, save) {
+  const box = element("details", "");
+  box.id = "labels-" + source.asset;
+  const summary = approvedLabels(source);
+  if (Object.values(source.labels).some(l => l?.confidence != null))
+    summary.push("Do sprawdzenia");
+  box.append(element("summary", summary.join(" · ") || "Oznacz gatunek i miejsce"));
+  box.ontoggle = () => {
+    if (!box.open || box.childElementCount > 1) return;
+    fillLabels(box, source, data, save);
+  };
+  return box;
+}
+
+function fillLabels(box, source, data, save) {
+  for (const [kind, title, choices] of [
+    ["species", "Gatunek", data.species],
+    ["place", "Typ miejsca", data.places],
+  ]) {
+    const label = source.labels[kind];
+    const score = label?.confidence;
+    const status = score != null
+      ? "Propozycja · " + label.value + " · przewaga " + score.toLocaleString("pl-PL", { maximumFractionDigits: 3 })
+      : label?.value ? "Zatwierdzono · " + label.value : "Nie ustalono";
+    const form = element("form", "");
+    const select = element("select", "");
+    select.setAttribute("aria-label", title);
+    select.add(new Option("Nie ustalono", ""));
+    for (const choice of choices) select.add(new Option(choice, choice));
+    select.value = label?.value || "";
+    form.append(select, element("button", "Zatwierdź"));
+    form.onsubmit = e => {
+      e.preventDefault();
+      save(source.asset, { op: "label", kind, value: select.value || null });
+    };
+    box.append(element("strong", title), element("small", status), form);
+  }
+  box.append(element("small", "Większa przewaga oznacza pewniejszą podpowiedź modelu. Miejsca obserwacji zwierząt ukrywamy na mapie."));
+}
+
 function eventMap(points, numbers) {
   const box = element("details", "");
   box.append(element("summary", "Prywatna mapa · północ u góry"));
@@ -100,10 +146,22 @@ async function loadEvents(request) {
       seconds => save(source.asset, { op: "clock", seconds }), true));
   }
   parts.push(clocks);
+  const search = element("input", "");
+  search.type = "search";
+  search.id = "eventLabelSearch";
+  search.placeholder = "Szukaj w zatwierdzonych etykietach";
+  search.setAttribute("aria-label", search.placeholder);
+  search.value = $("eventLabelSearch")?.value || "";
+  const empty = element("p", "Brak wydarzeń z taką etykietą.");
+  const filters = [];
+  parts.push(search, empty);
   const gap = { quote: "wypowiedzi", broll: "przebitek", jpeg: "zdjęć JPEG" };
-  let previous;
+  let previous, day;
   for (const event of data.events) {
-    if (previous !== event.day) parts.push(element("h2", dayLabel(event.day ?? "unknown", true)));
+    if (previous !== event.day) {
+      day = element("h2", dayLabel(event.day ?? "unknown", true));
+      parts.push(day);
+    }
     const block = element("details", "");
     block.id = "event-" + event.id;
     const heading = element("summary", "");
@@ -116,11 +174,14 @@ async function loadEvents(request) {
     text.append(element("small", event.gaps.length
       ? "Brak " + event.gaps.map(g => gap[g]).join(", ")
       : "Wypowiedź · przebitka · JPEG"));
+    const approved = [...new Set(event.sources.flatMap(approvedLabels))];
+    if (approved.length) text.append(element("small", approved.join(" · ")));
     heading.append(text);
     block.append(heading, editor("Nazwa wydarzenia", event.name || "",
       name => save(event.id, { op: "rename", name })));
-    if (previous === event.day)
-      block.append(action("Połącz z poprzednim", () => save(event.id, { op: "merge" })));
+    const merge = action("Połącz z poprzednim", () => save(event.id, { op: "merge" }));
+    if (previous === event.day) block.append(merge);
+    filters.push({ block, day, merge, approved });
     previous = event.day;
     for (const s of event.sources) {
       const row = element("div", "");
@@ -141,6 +202,7 @@ async function loadEvents(request) {
         row.append(element("small", "Równocześnie: " + s.simultaneous.map(id => labels.get(id)).join(", ")));
       if (s.quote) row.append(link("„" + s.quote.text + "”", s.quote));
       if (s.broll) row.append(link("Przebitka · " + (s.broll.start_ms / 1000).toLocaleString("pl-PL") + " s", s.broll));
+      row.append(labelEditor(s, data, save));
       if (s.asset !== event.id)
         row.append(action("Podziel tutaj", () => save(s.asset, { op: "split" })));
       block.append(row);
@@ -152,6 +214,20 @@ async function loadEvents(request) {
     map.id = "eventMap";
     parts.splice(1, 0, map);
   }
-  for (const part of parts) if (wasOpen.has(part.id)) part.open = true;
+  search.oninput = () => {
+    const query = search.value.trim().toLowerCase();
+    for (const { day } of filters) day.hidden = true;
+    empty.hidden = false;
+    for (const { block, day, merge, approved } of filters) {
+      block.hidden = !!query && !approved.some(label => label.includes(query));
+      merge.hidden = !!query;
+      if (!block.hidden) {
+        day.hidden = false;
+        empty.hidden = true;
+      }
+    }
+  };
+  search.oninput();
   panel.replaceChildren(...parts);
+  for (const part of panel.querySelectorAll("details")) part.open = wasOpen.has(part.id);
 }

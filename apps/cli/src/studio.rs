@@ -1213,16 +1213,20 @@ mod tests {
             assert_eq!(response.status(), status);
         }
         let events = "/api/events/1";
-        let res = app
-            .clone()
-            .oneshot(request(local, peer, events).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(res.status(), 200);
-        assert_eq!(res.headers()["cache-control"], "private, no-store");
-        let timeline: Value =
-            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 8192).await.unwrap())
+        let get_events = || async {
+            let res = app
+                .clone()
+                .oneshot(request(local, peer, events).body(Body::empty()).unwrap())
+                .await
                 .unwrap();
+            assert_eq!(res.status(), 200);
+            assert_eq!(res.headers()["cache-control"], "private, no-store");
+            serde_json::from_slice::<Value>(
+                &axum::body::to_bytes(res.into_body(), 8192).await.unwrap(),
+            )
+            .unwrap()
+        };
+        let timeline = get_events().await;
         assert_eq!(timeline["map"], json!([[1, 160.0, 80.0]]));
         assert!(!timeline.to_string().contains("12.345678"));
         let change =
@@ -1236,6 +1240,29 @@ mod tests {
                 .unwrap();
             assert_eq!(app.clone().oneshot(req).await.unwrap().status(), code);
         }
+        let current = get_events().await;
+        assert!(
+            current["species"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("bielik"))
+        );
+        let label = json!({"revision":current["revision"],"asset":1,
+            "edit":{"op":"label","kind":"species","value":"bielik"}});
+        let req = request(local, peer, events)
+            .method(Method::POST)
+            .header("Content-Type", "application/json")
+            .header("X-Cinebase", "1")
+            .body(Body::from(label.to_string()))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), 200);
+        let reviewed = get_events().await;
+        assert_eq!(reviewed["map"], json!([]));
+        assert!(reviewed["events"][0]["place"].is_null());
+        assert_eq!(
+            reviewed["events"][0]["sources"][0]["labels"]["species"],
+            json!({"value":"bielik","confidence":null})
+        );
         for (host, ip, status) in [
             (local, peer, 200),
             ("untrusted.local", peer, 403),
