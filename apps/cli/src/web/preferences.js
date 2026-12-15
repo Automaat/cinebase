@@ -23,6 +23,14 @@ const editorialChoices = {
   ],
 };
 
+function editorialCategories(doc) {
+  return Object.fromEntries(
+    Object.entries(editorialChoices)
+      .filter(([key]) => doc.plan || (key !== "pace" && key !== "transition"))
+      .map(([key, [title]]) => [key, title]),
+  );
+}
+
 function editorialShots(doc, items) {
   const sources = new Map(items.map((item) => [item.id, item]));
   const shots = doc.plan?.shots ?? doc.editor?.slides ?? [];
@@ -55,6 +63,9 @@ function editorialProposal(a, b) {
   const index = a.plan.shots.findIndex(
     (shot, i) => JSON.stringify(shot) !== JSON.stringify(b.plan.shots[i]),
   );
+  // An appended shot has no position in the saved version being rated.
+  if (index < 0 && b.plan.shots.length > a.plan.shots.length)
+    return { index: a.plan.shots.length - 1, choice: "picture" };
   const before = a.plan.shots[index],
     after = b.plan.shots[index];
   let choice = "picture";
@@ -365,7 +376,7 @@ function editorialPreferences(root, project, timeline) {
     );
     menu(
       "Co oceniasz?",
-      Object.fromEntries(Object.entries(editorialChoices).map(([key, [title]]) => [key, title])),
+      editorialCategories(doc),
       category,
       (key) => {
         category = key;

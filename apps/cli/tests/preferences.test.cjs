@@ -139,3 +139,67 @@ test("uses review playback frames, collection switches, slides and agent diffs",
   assert.equal(proposal.choice, "text");
   assert.doesNotMatch(JSON.stringify(proposal), /PRIVATE/);
 });
+
+test("appended shots rate the picture at the last saved position", () => {
+  const shots = [{ asset: 1, frames: 40 }, { asset: 2, frames: 30 }];
+  const base = { plan: { shots } };
+  const next = { plan: { shots: [...shots, { asset: 3, frames: 20 }] } };
+  const proposal = editorialProposal(base, next);
+  assert.equal(proposal.index, 1);
+  assert.equal(proposal.choice, "picture");
+  assert.equal(editorialShots(base, [])[proposal.index].role, "last");
+  const audio = { plan: { shots, audio: [{ gain_db: 1 }] } };
+  assert.equal(editorialProposal(base, audio).choice, "audio");
+});
+
+test("untimed slides offer neither pacing nor transitions", () => {
+  const categories = vm.runInNewContext(script + "\neditorialCategories");
+  const album = categories({ editor: { slides: [{ asset: 1 }] } });
+  assert.equal(album.pace, undefined);
+  assert.equal(album.transition, undefined);
+  assert.ok(album.shot);
+  assert.ok(categories({ plan: { shots: [] } }).transition);
+});
+
+test("a stale tab cannot overwrite another tab's exclusion", async () => {
+  let saved;
+  const indexedDB = {
+    open() {
+      const request = {
+        result: {
+          close() {},
+          transaction() {
+            const tx = {
+              objectStore: () => ({
+                get() {
+                  const read = { result: structuredClone(saved) };
+                  queueMicrotask(() => {
+                    read.onsuccess();
+                    tx.oncomplete();
+                  });
+                  return read;
+                },
+                put(profile) {
+                  saved = structuredClone(profile);
+                },
+              }),
+            };
+            return tx;
+          },
+        },
+      };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  const store = vm.runInNewContext(script + "\neditorialStore", { indexedDB });
+  const key = "a".repeat(32);
+  const { profile } = await store(key, { operation: "include", id: 1, revision: 0 });
+  const tab = { id: 1, revision: profile.revision };
+  assert.ok((await store(key, { ...tab, operation: "exclude" })).changed);
+  const stale = await store(key, { ...tab, operation: "rate", vote });
+  assert.ok(stale.conflict);
+  assert.equal(stale.changed, false);
+  assert.equal((await store(key)).profile.projects[1], undefined);
+  assert.equal(saved.revision, 2);
+});

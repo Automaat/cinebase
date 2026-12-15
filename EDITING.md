@@ -229,7 +229,9 @@ Start Studio with the updated binary and open a saved project under **Historia â
 
 Feedback stays in IndexedDB for this browser profile and Studio origin, keyed by catalog identifier. A restored copy of the same catalog keeps that identifier. Separate devices and origins have separate histories. Clearing site data removes them. Keep browser access private. The records contain numeric project, snapshot and position references, format, position group, category, choice and decision. They contain no media, locations, names, notes, prompt text or brand content. No feedback enters Studio requests, exports, training or external services.
 
-Run `node --test apps/cli/tests/preferences.test.cjs` for synthetic ranking, consent, redaction and undo tests.
+When a proposal only appends shots, rate the change at the last position in the saved version. Slides without a video plan omit pacing and transition votes.
+
+Run `node --test apps/cli/tests/preferences.test.cjs` for synthetic ranking, consent, redaction, cross-tab conflict and undo tests.
 
 #### Timeline API
 
