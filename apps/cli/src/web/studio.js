@@ -158,6 +158,7 @@ async function render() {
   const q = $("query").value.trim();
   if ($("viewer").open) return;
   if (state.projects) return loadProjects(request);
+  if (state.events) return loadEvents(request);
   if (state.culling) return loadCulls(request);
   const source = $("source").value;
   const items = state.items.filter(

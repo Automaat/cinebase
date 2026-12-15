@@ -216,6 +216,7 @@ impl Director<'_> {
             name: b.name,
             shots: Vec::new(),
             audio: Vec::new(),
+            sound: Default::default(),
         };
         self.history.used.extend(
             b.chapters

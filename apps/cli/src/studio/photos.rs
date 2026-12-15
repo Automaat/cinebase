@@ -225,6 +225,7 @@ fn story_plan(db: &Catalog, items: &[StudioItem], s: &Story, look: Look) -> Resu
         name: s.name.clone(),
         shots: vec![],
         audio: vec![],
+        sound: Default::default(),
     };
     let mut at = 0;
     for c in &s.clips {
