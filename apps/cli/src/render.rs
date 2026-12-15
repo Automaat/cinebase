@@ -131,6 +131,11 @@ fn chapters(plan: &Plan) -> Option<String> {
     Some(meta)
 }
 
+struct Resources<'a> {
+    font: Option<&'a FontArc>,
+    stills: &'a Path,
+}
+
 impl Render {
     fn source(&self, id: i64) -> PathBuf {
         self.masters
@@ -213,6 +218,16 @@ impl Render {
             filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
             pads.push_str(&format!("[a{i}]"));
         }
+        let mut frame = 0;
+        for shot in &plan.shots {
+            if shot.reveal.as_ref().is_some_and(|r| r.shutter) {
+                let i = filters.len();
+                let delay = frame * SAMPLES;
+                filters.push(format!("anoisesrc=color=white:seed=59:r=48000:d=0.11,highpass=f=1800,volume='0.18*(exp(-95*t)+if(gte(t,0.055),exp(-110*(t-0.055)),0))':eval=frame,adelay={delay}S:all=1[click{i}]"));
+                pads.push_str(&format!("[click{i}]"));
+            }
+            frame += shot.frames;
+        }
         let n = filters.len();
         if n == 0 {
             filters.push("anullsrc=r=48000:cl=stereo[mix]".into());
@@ -254,15 +269,38 @@ impl Render {
         s: &Shot,
         out: &Path,
         dimensions: (u32, u32),
-        font: Option<&FontArc>,
+        resources: &Resources<'_>,
+        viewfinder: bool,
     ) -> Result<()> {
         let (w, h) = dimensions;
         let photo = db.get(s.asset)?.kind == "photo";
         let mut cmd = ffmpeg();
         let scratch = tempfile::tempdir()?;
+        let mut decorated = s.clone();
         if photo {
             let jpg = self.cache.join(format!("{}.jpg", s.asset));
-            let path = if jpg.is_file() {
+            let path = if let Some(digest) = &s.jpeg_digest {
+                let source = resources.stills.join(format!("{}.jpg", s.asset));
+                let meta = source.symlink_metadata()?;
+                ensure!(
+                    meta.is_file() && meta.len() <= 128 * 1024 * 1024,
+                    "invalid JPEG source"
+                );
+                let bytes = fs::read(source)?;
+                ensure!(
+                    bytes.starts_with(&[255, 216])
+                        && format!("{:x}", Sha256::digest(&bytes)) == *digest,
+                    "JPEG changed"
+                );
+                if s.reveal.as_ref().is_some_and(|r| r.exif)
+                    && let Some(label) = cinebase_catalog::exposure_label(&bytes)
+                {
+                    decorated.subtitle = label;
+                }
+                let still = scratch.path().join("finish.jpg");
+                fs::write(&still, bytes)?;
+                still
+            } else if jpg.is_file() && db.export_digest(s.asset)?.is_none() {
                 jpg
             } else {
                 let still = scratch.path().join("photo.jpg");
@@ -288,9 +326,30 @@ impl Render {
         }
         let mut chain = video_filter(s, w, h, photo);
         let duration = s.frames as f64 / FPS as f64;
+        if viewfinder {
+            let start = (duration - 1.2).max(0.);
+            for rect in [
+                "iw*0.06:ih*0.06:iw*0.88:ih*0.88",
+                "iw*0.46:ih*0.46:iw*0.08:ih*0.08",
+            ] {
+                chain.push_str(&format!(
+                    ",drawbox={rect}:white@0.8:3:enable='gte(t,{start})'"
+                ));
+            }
+        }
+        if s.reveal.as_ref().is_some_and(|r| r.shutter) {
+            chain.push_str(",fade=t=in:color=white:d=0.13");
+        }
+        let s = &decorated;
         if !s.title.is_empty() || !s.subtitle.is_empty() {
             let png = scratch.path().join("text.png");
-            titles::overlay(font.context("--font required for titles")?, s, w, h).save(&png)?;
+            titles::overlay(
+                resources.font.context("--font required for titles")?,
+                s,
+                w,
+                h,
+            )
+            .save(&png)?;
             cmd.args(["-loop", "1", "-framerate", "30", "-i"]).arg(png);
             let fade = 0.32_f64.min(duration / 3.);
             chain.push_str(&format!("[base];[1:v]format=rgba,fade=t=in:alpha=1:d={fade},fade=t=out:alpha=1:st={}:d={fade}[text];[base][text]overlay=shortest=1",duration-fade));
@@ -346,7 +405,7 @@ impl Render {
         dir: &Path,
         name: &str,
         total: u32,
-        font: Option<&FontArc>,
+        resources: &Resources<'_>,
     ) -> Result<()> {
         let (a, b) = if self.hd { (1920, 1080) } else { (1280, 720) };
         let dimensions = if name == "vertical" { (b, a) } else { (a, b) };
@@ -355,7 +414,12 @@ impl Render {
         let mut list = String::new();
         for (i, s) in plan.shots.iter().enumerate() {
             let file = format!("{i:03}.mp4");
-            self.segment(db, s, &shots.join(&file), dimensions, font)
+            let viewfinder = plan
+                .shots
+                .get(i + 1)
+                .and_then(|next| next.reveal.as_ref())
+                .is_some_and(|r| r.viewfinder);
+            self.segment(db, s, &shots.join(&file), dimensions, resources, viewfinder)
                 .with_context(|| format!("render {name} shot {i}, capture {}", s.asset))?;
             list.push_str(&format!("file '{file}'\n"));
         }
@@ -398,6 +462,11 @@ impl Render {
     }
 
     pub fn render(self, db: &Catalog) -> Result<serde_json::Value> {
+        let stills = self.cache.join("finishes");
+        self.render_with_stills(db, &stills)
+    }
+
+    pub fn render_with_stills(self, db: &Catalog, stills: &Path) -> Result<serde_json::Value> {
         let plan: Plan = serde_json::from_slice(&fs::read(&self.plan)?)?;
         let total = plan.validate(db)?;
         ensure!(
@@ -418,8 +487,12 @@ impl Render {
         fs::create_dir_all(parent)?;
         let tmp = tempfile::tempdir_in(parent)?;
         self.mix(&plan, tmp.path(), total)?;
+        let resources = Resources {
+            font: font.as_ref(),
+            stills,
+        };
         for name in ["vertical", "landscape"] {
-            self.sequence(db, &plan, tmp.path(), name, total, font.as_ref())?;
+            self.sequence(db, &plan, tmp.path(), name, total, &resources)?;
         }
         fs::write(
             tmp.path().join("edit.json"),

@@ -1217,6 +1217,41 @@ body:has(dialog[open]) {
 .photoLayout textarea {
   resize: vertical;
 }
+#revealOptions label,
+#storyQueue > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+#revealOptions input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--gold);
+}
+#storyQueue img {
+  width: 44px;
+  height: 54px;
+  object-fit: contain;
+}
+#storyQueue span {
+  flex: 1;
+  min-width: 0;
+}
+#batchStories button,
+#manualClip {
+  margin: 8px 0;
+  min-height: 44px;
+}
+#matchNotice {
+  color: var(--gold);
+  font-size: 14px;
+}
+.photoLayout article > div {
+  min-width: 0;
+}
 .photoLayout input[type="range"] {
   accent-color: var(--gold);
   height: 22px;

@@ -72,6 +72,15 @@ fn unity() -> f32 {
     1.
 }
 
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reveal {
+    pub viewfinder: bool,
+    pub shutter: bool,
+    pub exif: bool,
+    pub full: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Shot {
@@ -99,6 +108,10 @@ pub struct Shot {
     pub fade_out: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<Reveal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jpeg_digest: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -149,6 +162,25 @@ impl Plan {
         let mut total = 0;
         for s in &self.shots {
             let photo = check_range(db, s.asset, s.start_ms, s.frames)?;
+            if let Some(reveal) = &s.reveal {
+                ensure!(
+                    photo && s.fit && (!reveal.exif || reveal.full),
+                    "invalid photo reveal"
+                );
+                if reveal.full {
+                    ensure!(
+                        s.jpeg_digest == db.export_digest(s.asset)?,
+                        "stale Lightroom revision"
+                    );
+                }
+            }
+            ensure!(
+                s.reveal.as_ref().is_some_and(|r| r.full) == s.jpeg_digest.is_some()
+                    && s.jpeg_digest
+                        .as_ref()
+                        .is_none_or(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())),
+                "expected full JPEG revision"
+            );
             ensure!(
                 (0.0..=1.0).contains(&s.focus_x) && (0.0..=1.0).contains(&s.focus_y),
                 "invalid focus"
@@ -305,6 +337,8 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
             subtitle: String::new(),
             fade_out: false,
             fit: false,
+            reveal: None,
+            jpeg_digest: None,
         });
         let silent = !photo
             && db
