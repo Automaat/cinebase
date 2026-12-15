@@ -330,6 +330,33 @@ Send Studio write headers to `POST /api/routes` with `xml`, `correction_s` (±86
 
 Send the returned object as `change.route` through the [timeline API](#timeline-api). Leave `animation` null for a private profile or set it to `{"at_frame":30,"frames":180}` for six seconds starting one second into the movie. Use 30–900 frames within the ten-minute timeline. Both editor and shot locks protect the layer. Send `{"route":null}` as the change to remove it. Run `mise exec -- cargo test --locked -p cinebase studio::` for synthetic import, timeline, backup and rendering tests. Install FFmpeg and ffprobe for the video test.
 
+## Private publication journal
+
+Start Studio with the usual private catalog and cache. Open a trip, then **Projekty → Inspiracje i kalendarz publikacji**. No platform account, credentials or internet connection are needed. Keep Studio reachable from your device. Links, annotations and results live in the trip's SQLite journal and its private backups. Keep both private and omit tracking parameters and secrets from links.
+
+1. Add an HTTPS link as text or select an indexed trip video or rendered JPEG you have permission to use. Confirm rights for an attachment. Use the same picker to attach a local example alongside a link. Studio never retrieves a link. It previews local assets through the normal viewer.
+2. Record the opening type, what catches attention and the observed durations of successive beats in seconds, for example `2, 8, 4`. Enter 2–30 durations in whole seconds, each from 1 to 3600. The first is the hook. Studio calculates the total, the opening's share and the change in pace from these annotations.
+3. Pick a reference, enter your own title and channel, and choose a calendar date. Change a date with **Zapisz datę**. After publishing elsewhere, use **Oznacz jako opublikowane**. The calendar records dates without time zones. It never schedules a network action or posts content.
+4. Copy the publication ID from the calendar into a UTF-8 CSV or JSON file. Select the file or paste its contents. Use **Importuj wyniki**. These synthetic examples both target post `1-2` and show how to add a missing figure later.
+
+```csv
+id,retention,saves,shares
+1-2,64.5,,3
+```
+
+```json
+[{"id":"1-2","saves":0}]
+```
+
+- Use the exact CSV header and four unquoted fields, or an array of JSON objects with unique field names. Retention is the average percentage watched (0–100, decimal point). Saves and shares are whole counts from 0 to 4294967295. Leave values outside these definitions blank. Empty CSV fields and omitted or null JSON values preserve prior observations. Zero is observed. Supplied values replace previous values for that post.
+- A batch accepts 1–1000 distinct published IDs in this trip, at least one measurement per ID and at most 128 KiB. Invalid rows reject the entire batch. After a concurrent edit, reopen the panel and check the new values before retrying. Each trip supports 500 references and 1000 calendar entries. Deleting a post also deletes its measurements. Remove linked posts before removing a reference.
+- Compare the unweighted mean and sample count for each metric against other published posts in this trip. A dash means no observations. Use comparable channels, audience sizes and measurement windows. This descriptive comparison does not establish cause. With at least two retention observations on each side and a lower mean for this reference, Studio suggests testing half the opening duration rounded up. Otherwise it keeps the observed timing.
+- Preview a matching speech clip, cutaway or JPEG from the trip. The selection uses the story planner's eligible ranges, prefers accepted choices and excludes reference attachments. Missing footage is flagged. Reopen the panel after changing the selection. Suggestions leave projects unchanged.
+
+The [YouTube Analytics query API](https://developers.google.com/youtube/analytics/reference/reports/query) requires OAuth. Its [metrics](https://developers.google.com/youtube/analytics/metrics) include average percentage watched and shares. The [TikTok video object](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-object) lists share counts but omits saves and retention. Use only metrics you can legitimately access and map to the definitions above. Studio has no platform connector, scraper or posting client.
+
+Run `cargo test --locked -p cinebase publications` and `node --test apps/cli/tests/publications.test.cjs`. With Playwright and its Chromium installed, run `node --test apps/cli/tests/publications.mobile.cjs` for the intercepted mobile workflow.
+
 ## Studio ideas and opening comparisons
 
 Open **Projekty → Pomysły na rolki** to start with a local suggestion or enter your own brief. A suggestion requires timed speech matching one of the Polish travel templates. Check the quotes and source ranges under **Wypowiedzi**. Use comma-separated alternatives for speech and a visual description for cutaways. An optional HTTPS reference is stored with its capture date. Studio never fetches the link or publishes footage.

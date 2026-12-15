@@ -11,6 +11,7 @@ mod music;
 pub(crate) use music::{bed as music_bed, tracks as music_tracks};
 mod photos;
 mod projects;
+mod publications;
 mod routes;
 mod slate;
 mod sound;
@@ -663,6 +664,21 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/projects/{trip}", get(projects::list))
+        .route(
+            "/api/publications/{trip}",
+            get(publications::list)
+                .post(publications::update)
+                .layer(DefaultBodyLimit::max(256 * 1024)),
+        )
+        .route(
+            "/publications.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/publications.js"),
+                )
+            }),
+        )
         .route(
             "/api/slate/{trip}",
             get(slate::list)

@@ -1,6 +1,6 @@
 use crate::{Catalog, StudioItem, timestamp};
 use anyhow::{Result, ensure};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -27,7 +27,66 @@ impl Trip {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum JournalWrite {
+    Saved,
+    Conflict,
+    InvalidAttachment,
+}
+
 impl Catalog {
+    pub fn publication_journal(&self, trip: i64) -> Result<(i64, Option<String>)> {
+        Ok(self.0.query_row(
+            "SELECT coalesce(j.revision,0),j.document FROM trips t
+             LEFT JOIN publication_journals j ON j.trip=t.id WHERE t.id=?",
+            [trip],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    /// Validate new attachments and the expected version in the same write transaction.
+    pub fn save_publication_journal(
+        &mut self,
+        trip: i64,
+        revision: i64,
+        document: &str,
+        attachment: Option<i64>,
+    ) -> Result<JournalWrite> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some(asset) = attachment {
+            let valid = tx
+                .query_row(
+                    "SELECT i.kind,i.path FROM indexed_media i
+                 JOIN trip_sources s ON s.collection=i.collection
+                 WHERE s.trip=? AND i.id=? AND i.start_ms=0",
+                    (trip, asset),
+                    |r| {
+                        Ok(r.get::<_, String>(0)? == "video"
+                            || crate::is_jpeg(&r.get::<_, String>(1)?))
+                    },
+                )
+                .optional()?;
+            if valid != Some(true) {
+                return Ok(JournalWrite::InvalidAttachment);
+            }
+        }
+        let written = tx.execute(
+            "INSERT INTO publication_journals(trip,revision,document)
+             SELECT id,?2+1,?3 FROM trips WHERE id=?1 AND ?2=coalesce(
+                (SELECT revision FROM publication_journals WHERE trip=?1),0)
+             ON CONFLICT(trip) DO UPDATE SET revision=excluded.revision, document=excluded.document",
+            (trip, revision, document),
+        )?;
+        tx.commit()?;
+        Ok(if written == 1 {
+            JournalWrite::Saved
+        } else {
+            JournalWrite::Conflict
+        })
+    }
+
     pub fn trips(&self) -> Result<Vec<Trip>> {
         let mut stmt = self
             .0

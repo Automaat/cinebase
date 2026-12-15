@@ -30,7 +30,7 @@ pub use metadata::{exposure_label, probe, probe_arrival, timestamp, timestamp_ms
 pub use moments::{Hit, Moment, Query, Ranking};
 pub use queue::{Job, ManifestFile};
 pub use studio::{Export, Pick, StudioItem, is_jpeg, xmp};
-pub use trips::Trip;
+pub use trips::{JournalWrite, Trip};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, params};

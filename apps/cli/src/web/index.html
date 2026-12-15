@@ -9,6 +9,7 @@
   <title>Cinebase Studio</title>
   <link rel="stylesheet" href="/studio.css" />
   <link rel="stylesheet" href="/workspace.css" />
+  <script src="/publications.js" defer></script>
   <script src="/projects.js" defer></script>
   <script src="/routes.js" defer></script>
   <script src="/timelines.js" defer></script>
@@ -110,6 +111,51 @@
         <summary>Plan wyjazdu · propozycje historii</summary>
         <p id="slateStatus" role="status"></p>
         <div id="slateGrid"></div>
+      </details>
+      <details id="publications" hidden>
+        <summary>Inspiracje i kalendarz publikacji</summary>
+        <p>Wszystko zostaje w prywatnym katalogu. Studio nie otwiera linków ani nie publikuje treści.</p>
+        <p id="publicationStatus" role="status"></p>
+        <fieldset id="publicationBody" disabled>
+          <div class="publicationForms">
+            <form id="referenceForm">
+              <strong>Nowa inspiracja</strong>
+              <label>Tytuł<input name="title" required maxlength="100"></label>
+              <label>Link lub materiał z wyjazdu<input name="url" type="url" placeholder="https://…" maxlength="2048"></label>
+              <select name="asset" aria-label="Materiał z wyjazdu"></select>
+              <label><input name="authorized" type="checkbox"> Mam prawo użyć tego materiału</label>
+              <label>Rodzaj otwarcia<select name="opening">
+                <option value="scene">Scena</option><option value="speech">Wypowiedź</option>
+                <option value="photo">Zdjęcie</option>
+              </select></label>
+              <label>Co przyciąga uwagę?<input name="hook" required maxlength="240"></label>
+              <label>Czas kolejnych części w sekundach, od otwarcia
+                <input name="seconds" placeholder="2, 8, 4" required maxlength="180">
+              </label>
+              <button class="accent">Dodaj inspirację</button>
+            </form>
+            <form id="publicationForm">
+              <strong>Zaplanuj publikację</strong>
+              <label>Inspiracja<select name="reference" required></select></label>
+              <label>Tytuł i kanał<input name="title" required maxlength="100"></label>
+              <label>Dzień publikacji<input type="date" name="day" required></label>
+              <button class="accent">Dodaj do kalendarza</button>
+            </form>
+            <form id="metricsForm">
+              <strong>Wyniki opublikowanych materiałów</strong>
+              <small>Zastąp podane wyniki. Puste pola zachowują poprzednie wartości. Retencja w % (0–100), zapisy i udostępnienia w sztukach.</small>
+              <label>Plik CSV lub JSON do 128 KiB<input name="file" type="file" accept=".json,.csv"></label>
+              <label>Lub wklej dane z identyfikatorem z kalendarza
+                <textarea name="data" placeholder="id,retention,saves,shares&#10;1-2,64.5,,3" rows="4"></textarea>
+              </label>
+              <button class="accent">Importuj wyniki</button>
+            </form>
+          </div>
+          <h3>Kalendarz</h3>
+          <div id="publicationCalendar"></div>
+          <h3>Biblioteka inspiracji</h3>
+          <div id="publicationLibrary"></div>
+        </fieldset>
       </details>
       <p role="status" id="projectStatus"></p>
       <div id="projectGrid"></div>

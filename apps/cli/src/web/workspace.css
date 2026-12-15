@@ -407,13 +407,65 @@ main,
 #projectStatus:not(:empty) {
   margin: 12px 0;
 }
+#publications,
 #slate {
   margin: 14px 0;
 }
+#publications summary,
 #slate summary {
   cursor: pointer;
   padding: 12px 0;
   color: var(--gold);
+}
+#publicationBody {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#publications {
+  overflow-wrap: anywhere;
+}
+#publications :is(.publicationForms, #publicationCalendar, #publicationLibrary) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+#publications :is(form, article) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-content: start;
+  min-width: 0;
+  background: var(--panel);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  padding: 12px;
+}
+#publications :is(label, small) {
+  font-size: 14px;
+  color: var(--muted);
+}
+#publications :is(input:not([type="checkbox"]), textarea, select, button) {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+  white-space: normal;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+#publications :is(input:not([type="checkbox"]), textarea, select) {
+  display: block;
+  background: var(--bg);
+  color: var(--ink);
+  margin-top: 4px;
+}
+#publications img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
 }
 #slateGrid details {
   align-self: start;
