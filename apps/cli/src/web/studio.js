@@ -112,6 +112,19 @@ async function load() {
   Object.assign(state, data);
   state.archive = data.items;
   $("libraryError").hidden = true;
+  const backup = data.backup;
+  $("backupStatus").hidden = !backup?.enabled;
+  if (backup?.enabled) {
+    const last = backup.lastSuccess === null
+      ? "Brak udanej kopii."
+      : "Ostatnia kopia: " +
+        new Date(backup.lastSuccess * 1000).toLocaleString("pl-PL") + ".";
+    $("backupStatus").textContent = backup.failed
+      ? "Błąd kopii zapasowej. Sprawdź dziennik Studio. " + last
+      : backup.running
+        ? "Tworzę kopię zapasową… " + last
+        : last;
+  }
   tripView();
   window.dispatchEvent(new Event("cinebase-loaded"));
   $("sync").className =
