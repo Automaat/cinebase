@@ -141,9 +141,22 @@ async fn only_approved_clean_files_leave_the_locked_render() -> Result<()> {
         id
     };
     let tracks = out.join("tracks.json");
+    let mut scene: Seal = serde_json::from_slice(&fs::read(out.join("kit.json"))?)?;
+    let mut plan: Plan = serde_json::from_slice(&fs::read(out.join("edit.json"))?)?;
+    let empty = Tracks {
+        pl: vec![],
+        en: vec![],
+    };
+    plan.shots[0].title = "52.23".into();
+    plan.shots[0].subtitle = "21.01".into();
+    assert_eq!(inspect_text(&scene, &plan, &empty), Err("privateTitle"));
+    plan.shots[0].subtitle.clear();
+    assert_eq!(inspect_text(&scene, &plan, &empty), Ok(()));
+    scene.private_scene = true;
+    assert_eq!(inspect_text(&scene, &plan, &empty), Err("privateTitle"));
     let mut cues = json!({"pl":[{"start":0,"end":25,"text":"Woda"}],"en":[{"start":0,"end":25,"text":"Water"}]});
     fs::write(&tracks, cues.to_string())?;
-    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wakacje 2025","2026"],"description":"Road trip along the coast · 14.06.2025","tags":["morze"]}});
+    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wakacje 2025","2026"],"description":"Road trip along the coast · 14.06.2025 👨‍👩‍👧 ❤️‍🔥","tags":["morze"]}});
     let (status, bytes) = post(&app, &body).await;
     assert_eq!(status, StatusCode::OK);
     let report: Value = serde_json::from_slice(&bytes)?;
@@ -154,6 +167,8 @@ async fn only_approved_clean_files_leave_the_locked_render() -> Result<()> {
     );
     body["approval"] = report["approval"].clone();
     for location in [
+        "52.2\u{034f}345, 21.0\u{034f}123",
+        "+48 5\u{fe0f}55 1\u{fe0f}11 222",
         "52.23456, 20.99992",
         "GC22+22 Kraków",
         "Krakowskie Przedmieście 42",

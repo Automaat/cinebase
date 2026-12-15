@@ -65,7 +65,7 @@ struct Seal {
     edit: String,
     vertical: String,
     landscape: String,
-    private_opening: bool,
+    private_scene: bool,
 }
 
 fn hash(path: &FsPath) -> Result<String> {
@@ -96,11 +96,11 @@ pub(super) fn seal(
     fonts: &[Typeface],
 ) -> Result<()> {
     let (doc, frames) = current(db, project, revision).map_err(anyhow::Error::msg)?;
-    let mut private_opening = false;
+    let mut private_scene = false;
     if let Some(design) = doc.opening {
         for name in ["vertical.mp4", "landscape.mp4"] {
             let scene = design.timeline_scene(cache, fonts, name == "vertical.mp4")?;
-            private_opening |= privacy::private_lines(scene.labels.iter().map(String::as_str));
+            private_scene |= privacy::private_frame(&scene.labels);
             let out = dir.join("opening.mp4");
             scene.overlay_span(&dir.join(name), &out, frames, None)?;
             fs::rename(out, dir.join(name))?;
@@ -113,7 +113,7 @@ pub(super) fn seal(
         edit: hash(&dir.join("edit.json"))?,
         vertical: hash(&dir.join("vertical.mp4"))?,
         landscape: hash(&dir.join("landscape.mp4"))?,
-        private_opening,
+        private_scene,
     };
     fs::write(dir.join("kit.json"), serde_json::to_vec(&seal)?)?;
     Ok(())
@@ -187,12 +187,11 @@ fn sources(app: &App, db: &Catalog, plan: &Plan, tmp: &FsPath) -> Result<()> {
 }
 
 fn inspect_text(seal: &Seal, plan: &Plan, tracks: &Tracks) -> Check<()> {
-    if seal.private_opening
-        || privacy::private_lines(
-            plan.shots
-                .iter()
-                .flat_map(|s| [s.title.as_str(), s.subtitle.as_str()]),
-        )
+    if seal.private_scene
+        || plan
+            .shots
+            .iter()
+            .any(|shot| privacy::private_frame(&[shot.title.as_str(), shot.subtitle.as_str()]))
     {
         return Err("privateTitle");
     }

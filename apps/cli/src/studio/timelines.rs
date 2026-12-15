@@ -385,7 +385,7 @@ pub(super) async fn preview(
             if locked {
                 slug = format!(
                     "timeline-{}",
-                    &digest(&("kit-v1", slug, &doc.opening))?[..24]
+                    &digest(&("kit-v2", slug, &doc.opening))?[..24]
                 );
             }
             Ok((plan, route, frames, inputs, slug, locked.then_some(data)))
