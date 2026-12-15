@@ -78,7 +78,7 @@ Inside a trip or the full archive, press `/` to search. Choose a clip to seek, s
 
 Studio checks the open catalog path and exact collection name. It requests rendered JPEGs one at a time, without a resize limit. Classic needs access to the source files for full resolution. The browser receives re-encoded previews. Full exports and their metadata stay private under `<cache>/lightroom-mcp-<trip ID>/`. Cinebase never requests RAW files or writes to the catalog.
 
-The trip, catalog path and photo UUID determine identity. Changes to edit time, edit count, rating, quality or search backend trigger a new export. Missing edit times force a fresh export. Classic can coalesce rapid edits. Move or rename a collection or catalog and you must select it again. Removing a photo, raising the threshold or switching collections keeps existing imports. A failed run stops at the first error. Reopen Classic, dismiss any export dialogs and retry. Completed photos with matching revisions are skipped.
+The trip and photo UUID determine identity. Rebinding after a catalog move refreshes the same assets. Changes to catalog path, edit time, edit count, rating, quality or search backend trigger a new export. Missing edit times force a fresh export. Classic can coalesce rapid edits. Move or rename a collection or catalog and you must select it again. Removing a photo, raising the threshold or switching collections keeps existing imports. Individual export failures, including unsupported videos, are counted and retried on the next run. Other photos continue importing. A catalog change or lost connection stops the run. Reopen Classic, dismiss any export dialogs and retry. Completed photos with matching revisions are skipped.
 
 ## Catalog behavior
 

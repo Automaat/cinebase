@@ -139,8 +139,9 @@ impl Photo {
         self.last_edit_time?;
         Some(json!([self.last_edit_time, self.edit_count, self.rating, quality]).to_string())
     }
-    fn key(&self, link: &LightroomLink) -> String {
-        hash(&format!("{}:{}", link.catalog, self.uuid))
+    fn key(&self) -> String {
+        // Both the collection and revision table are already scoped to a trip.
+        hash(&self.uuid)
     }
 }
 
@@ -185,7 +186,36 @@ fn directory(app: &App, trip: i64) -> Result<PathBuf> {
     Ok(root)
 }
 
-fn sync(app: &App, link: &LightroomLink) -> Result<(usize, usize)> {
+#[derive(Debug, Default, PartialEq)]
+struct Report {
+    imported: usize,
+    unchanged: usize,
+    failed: usize,
+}
+
+fn process_photos(
+    photos: impl Iterator<Item = Photo>,
+    mut import: impl FnMut(&Photo) -> Result<bool>,
+    check_catalog: impl Fn() -> Result<()>,
+) -> Result<Report> {
+    let mut report = Report::default();
+    for photo in photos {
+        match import(&photo) {
+            Ok(true) => report.imported += 1,
+            Ok(false) => report.unchanged += 1,
+            Err(error) => {
+                // A failed rendition is local to one item. Losing the connection
+                // or changing catalogs must stop the entire batch.
+                check_catalog()?;
+                eprintln!("Lightroom photo {}: {error:#}", photo.id);
+                report.failed += 1;
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn sync(app: &App, link: &LightroomLink) -> Result<Report> {
     let client = Client::connect(app)?;
     ensure!(client.catalog()? == link.catalog, "different catalog");
     // A bare name can fall back to a nested collection in Classic. Require
@@ -204,73 +234,75 @@ fn sync(app: &App, link: &LightroomLink) -> Result<(usize, usize)> {
     let root = directory(app, link.trip)?;
     let mut db = Catalog::open(&app.path)?;
     let mut encoder: Option<Encoder> = None;
-    let mut imported = 0;
-    let mut unchanged = 0;
-    for photo in list
-        .into_iter()
-        .filter(|p| p.rating.unwrap_or(0) >= link.stars)
-    {
-        let key = photo.key(link);
-        let backend = if app.options.model.is_some() {
-            crate::vision::MODEL
-        } else {
-            "rgb-grid-v1"
-        };
-        let revision = photo
-            .revision(link.quality)
-            .map(|rev| format!("{backend}:{rev}"));
-        let name = format!("{key}.jpg");
-        let target = root.join(&name);
-        if let Some(rev) = &revision
-            && target.symlink_metadata().is_ok_and(|m| m.is_file())
-            && db.lightroom_current(link.trip, &key, rev)?
-        {
-            unchanged += 1;
-            continue;
-        }
-        let stage = tempfile::tempdir_in(&root)?;
+    let backend = if app.options.model.is_some() {
+        crate::vision::MODEL
+    } else {
+        "rgb-grid-v1"
+    };
+    let check_catalog = || -> Result<()> {
         ensure!(client.catalog()? == link.catalog, "catalog changed");
-        let result = client.call(
-            "export_photos",
-            json!({
-                "photo_ids":[photo.id.to_string()],"destination":stage.path(),
-                "format":"jpeg","quality":link.quality,"on_existing":"skip"
-            }),
-        )?;
-        ensure!(
-            result["success"] == true
-                && result["complete"] == true
-                && result["exported"] == 1
-                && client.catalog()? == link.catalog,
-            "incomplete export"
-        );
-        let mut entries = fs::read_dir(stage.path())?;
-        let entry = entries.next().context("no JPEG")??;
-        ensure!(
-            entries.next().is_none()
-                && entry.file_type()?.is_file()
-                && is_jpeg(&entry.file_name().to_string_lossy()),
-            "unexpected export"
-        );
-        let staged = stage.path().join(&name);
-        fs::rename(entry.path(), &staged)?;
-        // A crash between publishing the preview and moving the JPEG must
-        // force a retry even if the user reverts the photo in Classic.
-        db.mark_lightroom_photo(link.trip, &key, "")?;
-        lightroom::import(
-            &mut db,
-            &link.source(),
-            stage.path(),
-            &name,
-            app.options.model.as_deref(),
-            &mut encoder,
-            Some(photo.rating.unwrap_or(0)),
-        )?;
-        fs::rename(staged, target)?;
-        db.mark_lightroom_photo(link.trip, &key, revision.as_deref().unwrap_or(""))?;
-        imported += 1;
-    }
-    Ok((imported, unchanged))
+        Ok(())
+    };
+    let eligible = list
+        .into_iter()
+        .filter(|p| p.rating.unwrap_or(0) >= link.stars);
+    process_photos(
+        eligible,
+        |photo| {
+            let key = photo.key();
+            let revision = photo
+                .revision(link.quality)
+                .map(|rev| format!("{}:{backend}:{rev}", link.catalog));
+            let name = format!("{key}.jpg");
+            let target = root.join(&name);
+            if let Some(rev) = &revision
+                && target.symlink_metadata().is_ok_and(|m| m.is_file())
+                && db.lightroom_current(link.trip, &key, rev)?
+            {
+                return Ok(false);
+            }
+            let stage = tempfile::tempdir_in(&root)?;
+            check_catalog()?;
+            let result = client.call(
+                "export_photos",
+                json!({
+                    "photo_ids":[photo.id.to_string()],"destination":stage.path(),
+                    "format":"jpeg","quality":link.quality,"on_existing":"skip"
+                }),
+            )?;
+            ensure!(
+                result["success"] == true && result["complete"] == true && result["exported"] == 1,
+                "incomplete export"
+            );
+            check_catalog()?;
+            let mut entries = fs::read_dir(stage.path())?;
+            let entry = entries.next().context("no JPEG")??;
+            ensure!(
+                entries.next().is_none()
+                    && entry.file_type()?.is_file()
+                    && is_jpeg(&entry.file_name().to_string_lossy()),
+                "unexpected export"
+            );
+            let staged = stage.path().join(&name);
+            fs::rename(entry.path(), &staged)?;
+            // A crash between publishing the preview and moving the JPEG must
+            // force a retry even if the user reverts the photo in Classic.
+            db.mark_lightroom_photo(link.trip, &key, "")?;
+            lightroom::import(
+                &mut db,
+                &link.source(),
+                stage.path(),
+                &name,
+                app.options.model.as_deref(),
+                &mut encoder,
+                Some(photo.rating.unwrap_or(0)),
+            )?;
+            fs::rename(staged, target)?;
+            db.mark_lightroom_photo(link.trip, &key, revision.as_deref().unwrap_or(""))?;
+            Ok(true)
+        },
+        check_catalog,
+    )
 }
 
 struct Slot(App);
@@ -365,9 +397,19 @@ fn launch(app: &App, request: Request) -> Web<()> {
     tokio::task::spawn_blocking(move || {
         let app = &slot.0;
         let result = sync(app, &link);
-        let ok = result.is_ok();
+        let ok = result.as_ref().is_ok_and(|r| r.failed == 0);
         let report = match result {
-            Ok((n, s)) => format!("Zaimportowano {n} · Bez zmian {s}"),
+            Ok(Report {
+                imported,
+                unchanged,
+                failed,
+            }) => {
+                let mut summary = format!("Zaimportowano {imported} · Bez zmian {unchanged}");
+                if failed > 0 {
+                    summary.push_str(&format!(" · Nieudane eksporty: {failed}. Sprawdź filmy i dostępność zdjęć w Classic."));
+                }
+                summary
+            }
             Err(e) => {
                 eprintln!("Lightroom sync: {e:#}");
                 "Przerwano import. Sprawdź Classic, wersję MCP, katalog, kolekcję i dostępność zdjęć. Spróbuj ponownie.".to_owned()
@@ -439,6 +481,54 @@ mod tests {
         assert!(photos(vec![row, json!({"id":"1","uuid":"B"})]).is_err());
         assert!(photos(vec![json!({"id":1})]).is_err());
         assert!(photos(vec![json!({"id":"path","uuid":"a"})]).is_err());
+    }
+
+    #[test]
+    fn mixed_collection_continues_after_one_failed_export() {
+        let list = || {
+            photos(
+                (1..=3)
+                    .map(|id| json!({"id":id,"uuid":id.to_string()}))
+                    .collect(),
+            )
+            .unwrap()
+            .into_iter()
+        };
+        let import = |photo: &Photo| -> Result<bool> {
+            ensure!(photo.id != 2, "not a JPEG");
+            Ok(photo.id == 3)
+        };
+        let report = process_photos(list(), import, || Ok(())).unwrap();
+        assert_eq!(
+            report,
+            Report {
+                imported: 1,
+                unchanged: 1,
+                failed: 1
+            }
+        );
+        let mut visited = Vec::new();
+        assert!(
+            process_photos(
+                list(),
+                |p| {
+                    visited.push(p.id);
+                    import(p)
+                },
+                || anyhow::bail!("catalog changed")
+            )
+            .is_err()
+        );
+        assert_eq!(visited, vec![1, 2]);
+    }
+
+    #[test]
+    fn stable_uuid_keeps_the_same_path_across_catalogs() {
+        let key =
+            |id: u64, uuid: &str| photos(vec![json!({"id":id,"uuid":uuid})]).unwrap()[0].key();
+        assert_eq!(key(1, "A"), hash("A"));
+        assert_eq!(key(1, "A"), key(2, "A"));
+        assert_ne!(key(1, "A"), key(1, "B"));
     }
 
     #[test]
