@@ -97,6 +97,8 @@ impl Catalog {
     pub fn read_view(path: &Path) -> Result<Self> {
         let db = Self::read_only(path)?;
         db.0.execute_batch("BEGIN DEFERRED")?;
+        // BEGIN alone leaves the snapshot unpinned between online backup steps.
+        db.0.query_row("SELECT 1 FROM sqlite_schema LIMIT 1", [], |_| Ok(()))?;
         Ok(db)
     }
 
@@ -109,6 +111,15 @@ impl Catalog {
             std::time::Duration::from_millis(1),
             None,
         )?;
+        Ok(())
+    }
+
+    /// Validate a standalone backup without migrating or repairing it.
+    pub fn verify_snapshot(path: &Path) -> Result<()> {
+        let db = Self::read_only(path)?;
+        let result: String =
+            db.0.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        anyhow::ensure!(result == "ok", "catalog integrity check failed");
         Ok(())
     }
 

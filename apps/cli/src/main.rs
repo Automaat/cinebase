@@ -38,6 +38,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Back up a local Studio catalog and optional project cache
+    Backup(studio::backup::Create),
+    /// Verify and recover a backup into a new directory
+    Restore {
+        archive: PathBuf,
+        destination: PathBuf,
+    },
     /// Add files from a local or mounted directory
     Scan {
         collection: String,
@@ -182,6 +189,17 @@ fn print_json(value: impl Serialize) -> Result<()> {
 
 fn main() -> Result<()> {
     let args = Cli::parse();
+    if let Command::Backup(options) = args.command {
+        return print_json(options.run(&args.db)?);
+    }
+    if let Command::Restore {
+        archive,
+        destination,
+    } = args.command
+    {
+        studio::backup::restore(&archive, &destination)?;
+        return print_json(destination);
+    }
     if let Command::Mcp { model } = args.command {
         return mcp::serve(&args.db, model.as_deref());
     }
@@ -289,7 +307,9 @@ fn main() -> Result<()> {
             model.as_deref(),
             &mut lightroom::Seen::default(),
         )?),
-        Command::Studio(_) | Command::Mcp { .. } => unreachable!(),
+        Command::Studio(_) | Command::Mcp { .. } | Command::Backup(_) | Command::Restore { .. } => {
+            unreachable!()
+        }
         Command::Import { collection } => {
             print_json(db.import(&collection, &inventory(std::io::stdin().lock())?)?)
         }
