@@ -211,6 +211,7 @@ fn assemble(input: &Input, days: &[Day<'_>], look: &Look) -> (Plan, Vec<Value>) 
         version: 1,
         name: input.title.clone(),
         audio: vec![],
+        sound: Default::default(),
         shots: vec![],
     };
     let mut at = 0;

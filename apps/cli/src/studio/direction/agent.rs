@@ -321,6 +321,7 @@ impl Material {
             version: 1,
             name: d.title.clone(),
             audio: vec![],
+            sound: Default::default(),
             shots: vec![],
         };
         let mut at = 0;

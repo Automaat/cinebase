@@ -119,6 +119,7 @@ fn preview(db: &Catalog, cache: &Dir, id: i64, req: Request) -> Result<Value> {
         },
     );
     let mut plan = Plan {
+        sound: Default::default(),
         version: 1,
         name: "Preview".into(),
         shots,
@@ -408,6 +409,7 @@ mod tests {
             );
         }
         let mut plan = Plan {
+            sound: Default::default(),
             version: 1,
             name: "chain".into(),
             audio: vec![],

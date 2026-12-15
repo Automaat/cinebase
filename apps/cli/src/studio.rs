@@ -7,6 +7,7 @@ mod lightroom_sync;
 mod music;
 mod photos;
 mod projects;
+mod sound;
 mod styles;
 use crate::{
     lightroom,
@@ -570,6 +571,7 @@ fn router(app: App) -> Router {
         )
         .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
+        .route("/api/sound/{slug}", get(sound::options))
         .route(
             "/api/vlog",
             post(direction::vlog::create).layer(DefaultBodyLimit::max(16 * 1024)),
@@ -843,8 +845,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn private_hosts_range_playback_and_write_guard() {
+    fn test_studio() -> (tempfile::TempDir, App) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("1.mp4"), b"0123456789").unwrap();
         let mut db = Catalog::open(&dir.path().join("studio.sqlite")).unwrap();
@@ -879,7 +880,7 @@ mod tests {
             }],
         )
         .unwrap();
-        let app = router(Arc::new(Studio {
+        let app = Arc::new(Studio {
             lightroom_busy: Mutex::default(),
             fonts: vec![],
             study: Default::default(),
@@ -902,7 +903,84 @@ mod tests {
                 lightroom_mcp: None,
                 cache: Some(dir.path().to_owned()),
             },
-        }));
+        });
+        (dir, app)
+    }
+
+    #[tokio::test]
+    async fn sound_requests_validate_handles_and_reuse_only_matching_mixes() {
+        use std::fs;
+        let (dir, app) = test_studio();
+        let cache = dir.path();
+        let edit = cache.join("edits/vlog-test");
+        fs::create_dir_all(&edit).unwrap();
+        let plan: crate::edit::Plan = serde_json::from_value(json!({
+            "version":1,"name":"Test","shots":[{"asset":1,"start_ms":0,"frames":30}],
+            "audio":[{"asset":1,"start_ms":500,"at_frame":15,"frames":15,"speech":true}]
+        }))
+        .unwrap();
+        fs::write(edit.join("edit.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+        fs::write(edit.join("vlog.json"), r#"{"track":"bed.wav"}"#).unwrap();
+        let config = br#"{"caption_font":"font.ttf"}"#.to_vec();
+        fs::write(cache.join("director.json"), &config).unwrap();
+        fs::create_dir(cache.join("music")).unwrap();
+        let track = cache.join("music/bed.wav");
+        fs::write(&track, [1]).unwrap();
+        let stamp = track.metadata().unwrap();
+        let hash = direction::digest(&(
+            "music-v1",
+            "vlog-test",
+            "bed.wav",
+            stamp.len(),
+            stamp.modified().unwrap(),
+            &plan,
+            &config,
+            Value::Null,
+        ))
+        .unwrap();
+        let legacy = format!("music-{hash}");
+        let ready = cache.join("edits").join(&legacy);
+        fs::create_dir(&ready).unwrap();
+        for file in ["edit.json", "vertical.mp4", "landscape.mp4"] {
+            fs::write(ready.join(file), []).unwrap();
+        }
+        let Json(options) = sound::options(State(app.clone()), Path("vlog-test".into()))
+            .await
+            .unwrap();
+        assert_eq!(options["events"][0]["lead"], 15);
+        let score = |data| {
+            music::score(
+                State(app.clone()),
+                Json(serde_json::from_value(data).unwrap()),
+            )
+        };
+        let Json(job) = score(json!({"source":"vlog-test","track":"bed.wav"}))
+            .await
+            .unwrap();
+        assert_eq!(job["id"], legacy);
+        assert_eq!(job["status"], "ready");
+        let invalid = json!({"source":"vlog-test","handles":{"event":0,"lead":16,"tail":0}});
+        assert_eq!(score(invalid).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let missing = json!({"source":"vlog-test","sound":{"layers":[
+            {"file":"missing.wav","at_frame":0,"frames":30,"gain_db":0}
+        ]}});
+        assert_eq!(score(missing).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let request = json!({"source":"vlog-test","sound":{"target_lufs":-20},
+            "handles":{"event":0,"lead":15,"tail":0}});
+        fs::remove_file(track).unwrap();
+        assert_eq!(
+            score(request.clone()).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+        app.jobs.lock().unwrap().directing = Some("busy".into());
+        fs::write(cache.join("music/bed.wav"), [1]).unwrap();
+        assert_eq!(score(request).await.unwrap_err(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn private_hosts_range_playback_and_write_guard() {
+        let (_dir, studio) = test_studio();
+        let app = router(studio);
         let local = "127.0.0.1:8787";
         let peer = "127.0.0.1:5000";
         let tail = "100.64.0.1:8787";

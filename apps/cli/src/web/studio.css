@@ -1764,6 +1764,53 @@ body:has(dialog[open]) {
 #scoreSwitch {
   color: var(--gold);
 }
+#soundDesk {
+  margin-top: 12px;
+}
+#soundDesk summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+#soundForm, #soundFiles, #soundHandles, #soundForm label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+#soundForm {
+  gap: 16px;
+  margin: 8px 0;
+}
+#soundForm select, #soundForm input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+#soundForm small, #soundStatus {
+  color: var(--muted);
+}
+#soundCleanup label {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+#soundCleanup input {
+  accent-color: var(--gold);
+  width: 18px;
+  height: 18px;
+}
+.soundPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+#soundHints {
+  max-height: 144px;
+  overflow: auto;
+}
+#soundHints button, #soundMake {
+  min-height: 44px;
+  color: var(--gold);
+}
 #scoreInfo {
   display: block;
   margin-top: 6px;

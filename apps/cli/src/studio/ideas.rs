@@ -270,6 +270,7 @@ fn assemble(b: &Inspiration, lines: &[Line], look: &Look) -> Plan {
         version: 1,
         name: b.title.clone(),
         audio: vec![],
+        sound: Default::default(),
         shots: vec![],
     };
     let mut at = 0;

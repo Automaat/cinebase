@@ -12,6 +12,7 @@ mod mcp;
 mod propose;
 mod render;
 mod review;
+mod sound;
 mod studio;
 mod study;
 mod timeline;
