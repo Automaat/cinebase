@@ -9,6 +9,7 @@ mod lightroom_sync;
 mod music;
 mod photos;
 mod projects;
+mod routes;
 mod sound;
 mod styles;
 mod timelines;
@@ -636,6 +637,19 @@ fn router(app: App) -> Router {
         )
         .route("/api/projects/{trip}", get(projects::list))
         .route(
+            "/api/routes",
+            post(routes::preview).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
+            "/routes.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/routes.js"),
+                )
+            }),
+        )
+        .route(
             "/api/projects/{id}/timeline",
             get(timelines::read)
                 .post(timelines::patch)
@@ -882,6 +896,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    pub(super) mod route_remix;
     use super::*;
     use axum::body::Body;
 
@@ -1189,6 +1204,40 @@ mod tests {
         fs::write(cache.join("music/bed.wav"), [1]).unwrap();
         assert_eq!(score(remix).await.unwrap_err(), StatusCode::CONFLICT);
         assert_eq!(score(request).await.unwrap_err(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn route_import_requires_write_guard_and_returns_relative_cells_only() {
+        let (_dir, studio) = test_studio();
+        let app = router(studio);
+        let xml = format!(
+            r#"<gpx><trk><name>{}</name><trkseg>
+            <trkpt lat="12.345678" lon="11"><time>2025-01-01T00:00:00Z</time></trkpt>
+            <trkpt lat="12.345678" lon="11.001"><time>2025-01-01T00:00:30Z</time></trkpt>
+            </trkseg></trk></gpx>"#,
+            "private".repeat(800)
+        );
+        let data = json!({"xml":xml,"trim_start_s":0,"trim_end_s":0,"correction_s":10});
+        for (marker, code) in [("0", 403), ("1", 200)] {
+            let req = request("127.0.0.1:8787", "127.0.0.1:5000", "/api/routes")
+                .method(Method::POST)
+                .header("Content-Type", "application/json")
+                .header("X-Cinebase", marker)
+                .body(Body::from(data.to_string()))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), code);
+            if code == 200 {
+                assert_eq!(res.headers()["cache-control"], "private, no-store");
+                let route = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+                let body = std::str::from_utf8(&route).unwrap();
+                assert!(!body.contains("12.345678") && !body.contains("private"));
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&route).unwrap()["segments"][0][1]["x"],
+                    1
+                );
+            }
+        }
     }
 
     #[tokio::test]

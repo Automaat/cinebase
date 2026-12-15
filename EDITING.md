@@ -174,6 +174,27 @@ curl -fsS "$url" |
 
 Run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic SQLite reopen, conflict, undo and validation tests.
 
+### Private travel routes
+
+Start [Studio](README.md#cinebase-studio) with a local catalog, cache and playable proxies. Use the usual FFmpeg and director settings for the project. Open a saved reel, photo story or vlog and expand **Dodaj trasę GPX lub TCX**. No atlas, network tiles or map credentials are needed.
+
+1. Export a timed GPX track or a TCX activity/course from the watch. Convert binary FIT files locally first. Choose the UTF-8 file in Studio. Keep it outside the repository. Studio sends it to your own Studio server for processing in memory.
+2. Set **Korekta zegara** in seconds. A positive value moves the watch times later. The preview shows corrected UTC. Use the trip event times to check alignment. Camera corrections remain independent.
+3. Studio hides the first and last 60 seconds from the first and last GPS positions by default. Each nonzero trim also excludes all samples within 100 m of that endpoint, including stops and return visits. Adjust both trims for short tracks. Zero disables both protections at that end. Enter additional sensitive ranges in seconds from the original recording start, for example `120-180, 400-450`. Select **Sprawdź trasę** and inspect the shape, dates and elevation profile before saving. Keep at least two consecutive fixes.
+4. Optionally select **Animacja 3D w filmie**, set the start and duration on the movie timeline and press **Zapisz trasę**. Render the project normally. The moving inset uses the recorded timing within segments, skips breaks and exaggerates relief. Missing elevations use the base plane. It appears before captions in both MP4 orientations and stops at the end of each cut. Short variants ending before the start omit it. Standalone shot plans and OTIO exports omit the overlay.
+
+Studio drops hidden samples before projection. It retains relative positions on an approximately 100 m grid, corrected timestamps and elevations rounded to 5 m. Simplification keeps up to 512 points with segment boundaries. Continuous TCX laps within an activity join together. Missing positions, activity boundaries, separate tracks within a lap, GPX segments, gaps over five minutes and hidden intervals break the path.
+
+Review the result carefully. Even a coarse shape or timestamp can identify a trip. A saved route survives project backup and restore. A stale draft retains its route, but new renders skip that overlay until you start a current draft and add a route. Removing it from the current draft keeps older snapshots, backups and rendered films. Reimport the file to change privacy trims.
+
+Studio keeps a private `route.json` beside each animated cut. It contains the coarsened shape and elapsed times starting at zero. Keep this file when moving a bundle. Adding music or editing sound, including voice-over, reapplies the saved animation before captions. An older cut without the file uses its original shot plan alone.
+
+#### Route API
+
+Send Studio write headers to `POST /api/routes` with `xml`, `correction_s` (±86400), `trim_start_s`, `trim_end_s` and optional `hide_s` (up to 32 pairs of inclusive elapsed seconds). Use strictly increasing RFC 3339 sample times with an explicit zone. Keep the XML within 12 MiB, 100,000 samples and 1,500,000 nodes including whitespace and watch extensions. The JSON request limit is 16 MiB. Invalid or fully trimmed tracks return HTTP 422. Previewing makes no database change.
+
+Send the returned object as `change.route` through the [timeline API](#timeline-api). Leave `animation` null for a private profile or set it to `{"at_frame":30,"frames":180}` for six seconds starting one second into the movie. Use 30–900 frames within the ten-minute timeline. Both editor and shot locks protect the layer. Send `{"route":null}` as the change to remove it. Run `mise exec -- cargo test --locked -p cinebase studio::` for synthetic import, timeline, backup and rendering tests. Install FFmpeg and ffprobe for the video test.
+
 ## Studio ideas and opening comparisons
 
 Open **Projekty → Pomysły na rolki** to start with a local suggestion or enter your own brief. A suggestion requires timed speech matching one of the Polish travel templates. Check the quotes and source ranges under **Wypowiedzi**. Use comma-separated alternatives for speech and a visual description for cutaways. An optional HTTPS reference is stored with its capture date. Studio never fetches the link or publishes footage.

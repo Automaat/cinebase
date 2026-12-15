@@ -5,6 +5,7 @@ use super::{
         planner::{Brief, Scope},
     },
     failed, photos,
+    routes::Route,
 };
 use crate::edit::Plan;
 use anyhow::{Result, ensure};
@@ -221,6 +222,8 @@ struct Document {
     revisions: BTreeMap<i64, Option<String>>,
     editor: Option<Editor>,
     plan: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<Route>,
     locks: BTreeSet<Lock>,
 }
 
@@ -229,6 +232,7 @@ struct Document {
 enum Change {
     Edit { editor: Editor, plan: Option<Plan> },
     Plan(Plan),
+    Route(Option<Route>),
     Locks(BTreeSet<Lock>),
     Restore(i64),
     Reset,
@@ -254,6 +258,20 @@ fn load(db: &Catalog, id: i64, version: Option<i64>) -> Web<Document> {
         None if version.is_none() => Ok(Document::default()),
         None => Err(StatusCode::NOT_FOUND),
     }
+}
+
+pub(super) fn animation(db: &Catalog, project: Option<i64>) -> Web<Option<Route>> {
+    let Some(id) = project else { return Ok(None) };
+    let doc = load(db, id, None)?;
+    let Some(route) = doc.route.filter(|r| r.animation.is_some()) else {
+        return Ok(None);
+    };
+    let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
+    if doc.source != digest(&scope.sources)? {
+        return Ok(None);
+    }
+    route.validate().map_err(|_| StatusCode::CONFLICT)?;
+    Ok(Some(route))
 }
 
 fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
@@ -289,7 +307,8 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
     {
         return Err(StatusCode::CONFLICT);
     }
-    let mut undo = (doc.plan.is_some() || doc.editor.is_some()).then_some(doc.version);
+    let mut undo =
+        (doc.plan.is_some() || doc.editor.is_some() || doc.route.is_some()).then_some(doc.version);
     match patch.change {
         Change::Edit { editor, plan } => {
             let generated = editor.validate(db, &scope, cache).map_err(|_| invalid)?;
@@ -300,6 +319,7 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             doc.plan = generated.or(plan);
         }
         Change::Plan(plan) => doc.plan = Some(plan),
+        Change::Route(route) => doc.route = route,
         Change::Locks(locks) => doc.locks = locks,
         Change::Restore(version) => {
             let prior = load(db, id, Some(version))?;
@@ -311,22 +331,29 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             }
             doc.plan = prior.plan;
             doc.editor = prior.editor;
+            doc.route = prior.route;
         }
         Change::Reset => {
             undo = None;
             doc.editor = None;
             doc.plan = None;
+            doc.route = None;
         }
     }
     if !unlock {
         let new = json!(doc);
-        if old["editor"] != new["editor"] || old["plan"] != new["plan"] || doc.source != source {
+        let route_changed = old["route"] != new["route"];
+        if old["editor"] != new["editor"]
+            || old["plan"] != new["plan"]
+            || route_changed
+            || doc.source != source
+        {
             doc.undo = undo;
         }
         for lock in &doc.locks {
             let changed = match lock {
-                Lock::Editor => old["editor"] != new["editor"],
-                Lock::Shots => old["plan"]["shots"] != new["plan"]["shots"],
+                Lock::Editor => old["editor"] != new["editor"] || route_changed,
+                Lock::Shots => old["plan"]["shots"] != new["plan"]["shots"] || route_changed,
                 Lock::Audio => {
                     old["plan"]["audio"] != new["plan"]["audio"]
                         || old["plan"]["sound"] != new["plan"]["sound"]
@@ -335,6 +362,11 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             if changed {
                 return Err(StatusCode::CONFLICT);
             }
+        }
+        if let Some(route) = &doc.route
+            && (scope.kind == "album" || route.validate().is_err())
+        {
+            return Err(invalid);
         }
         if let Some(plan) = &doc.plan {
             if scope.kind == "album"
