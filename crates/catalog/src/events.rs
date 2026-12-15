@@ -45,6 +45,14 @@ pub struct EventSource {
     pub broll: Option<Span>,
     pub simultaneous: Vec<i64>,
     #[serde(skip)]
+    pub moment: i64,
+    #[serde(skip)]
+    pub bytes: i64,
+    #[serde(skip)]
+    pub jpeg_digest: Option<String>,
+    #[serde(skip)]
+    pub audio: bool,
+    #[serde(skip)]
     pub gps: Option<[f64; 2]>,
     #[serde(skip)]
     boundary: Option<bool>,
@@ -176,7 +184,8 @@ fn index(db: &Connection, trip: i64) -> Result<EventIndex> {
         coalesce(i.metadata,(SELECT metadata FROM links WHERE owner=i.id AND role='proxy' LIMIT 1)),
         e.name,e.boundary,(SELECT max(end_ms) FROM moments WHERE asset=i.id),
         (SELECT label FROM moments m JOIN scenes s ON m.id=s.moment WHERE m.asset=i.id
-         ORDER BY quality DESC,m.start_ms LIMIT 1), json_extract(p.cues,'$[0]')
+         ORDER BY quality DESC,m.start_ms LIMIT 1), json_extract(p.cues,'$[0]'),
+         i.moment_id,i.bytes,i.digest
         FROM trip_sources t JOIN indexed_media i ON i.collection=t.collection
         LEFT JOIN event_edits e ON e.asset=i.id AND e.trip=t.trip
         LEFT JOIN speech p ON p.asset=i.id
@@ -241,6 +250,10 @@ fn index(db: &Connection, trip: i64) -> Result<EventIndex> {
         }
         sources.push(EventSource {
             asset,
+            moment: row.get(10)?,
+            bytes: row.get(11)?,
+            jpeg_digest: row.get(12)?,
+            audio: !metadata.audio.is_empty(),
             labels: labels.remove(&asset).unwrap_or_default(),
             collection,
             camera,

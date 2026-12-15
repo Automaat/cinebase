@@ -169,6 +169,38 @@ Preserve the entire output folder. Each OTIO file links to individual rendered s
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
 
+## Trip story slate
+
+1. Follow the [Studio setup](README.md#cinebase-studio). Probe and index the videos and import rendered JPEGs. Add the collections to a trip, check camera offsets in **Wydarzenia** and review takes under **Wybór**. Prepare local web proxies for playback. The planner runs entirely in Rust with no model, transcripts, font or network service required.
+2. Open **Projekty → Plan wyjazdu**. Expand a proposal and select a shot to inspect the proposed range. Camera numbers identify collection and camera pairs within this slate. Check the event gaps for missing speech, cutaways or photographs. **Wybrane** marks accepted takes. **Ostatnio użyte** marks material reused to reach the minimum for that format.
+3. Choose **Zatwierdź i utwórz projekt** to save one new draft. Review its first timeline version in **Projekty**. Reopen the slate to plan the next story. Browsing never reserves a capture. Approval never renders, publishes or modifies an earlier project.
+
+| API format | Project | Selection |
+| --- | --- | --- |
+| `cinematic` | Reel | Short alternating camera angles, including ambient or silent footage |
+| `photo` | Photo story | Clips from one video collection leading to a fitted JPEG reveal. Aligned clips stop at the photo time. Check undated clips manually. |
+| `travel` | Reel | Different events in trip order |
+| `behind_scenes` | Reel | Simultaneous companion angles when available |
+| `vlog` | Vlog | Longer takes with a chapter title at each event boundary |
+| `carousel` | Album | Two to eight ordered JPEG slides, cover first |
+| `sequence` | Reel | Two or three short moments in trip order |
+
+The deterministic fallback starts with a single eligible video for a cinematic reel. Other video formats need two clips, except a photo story which needs one clip and one JPEG. A photo-only trip can yield a carousel. Rejected, duplicate, alternative and audio-only takes stay out of the picture selection. Camera sound requires an indexed audio stream. Review speech and ambience before export. RAW files are excluded. Full Lightroom reveals carry the indexed `jpeg_digest`.
+
+The planner spreads captures across proposals. It prefers unused material over any capture in the last eight approved slate projects for this trip. The ledger reads the original selection from immutable version 1 even if a later edit changes the pool. Manual projects and unapproved proposals do not count.
+
+### Agent approval
+
+Use the [Studio write headers](#direction-api). Read `GET /api/slate/{trip}` for the opaque `revision`, recent project and capture ID pairs in `recent` and available `stories`. Each story includes a hook, gaps keyed by event ID and ordered beats with event and capture IDs, camera number, source milliseconds and 30 fps duration in frames (zero for slides). Look up supporting sources in `GET /api/events/{trip}`. An empty list means no eligible story.
+
+After review, send only the chosen format, revision and explicit approval to `POST /api/slate/{trip}`.
+
+```json
+{"revision":"<revision from GET>","format":"cinematic","approve":true}
+```
+
+The server rebuilds the slate under the SQLite writer lock and commits the project and first timeline together. A 409 requires a fresh read and decision. Invalid or missing approval returns 422. Read the returned `project` ID through `GET /api/projects/{id}/timeline`. Use the saved v1 plan for exact multi-camera or ambient-only rendering. Existing speech-based editors regenerate their own plan when choices change. Carousels store ordered slides in the editor.
+
 ## Studio projects
 
 - Open a trip and use **Materiały** for browsing and search. Use **Wybór** to compare suggested takes or manage named selections. For trip 1 the direct links are `/#trip-1`, `/#trip-1/selects`, `/#trip-1/boards` and `/#trip-1/projects`.

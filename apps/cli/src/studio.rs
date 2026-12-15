@@ -10,6 +10,7 @@ mod music;
 mod photos;
 mod projects;
 mod routes;
+mod slate;
 mod sound;
 mod styles;
 mod timelines;
@@ -657,6 +658,12 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/projects/{trip}", get(projects::list))
+        .route(
+            "/api/slate/{trip}",
+            get(slate::list)
+                .post(slate::approve)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
         .route(
             "/api/routes",
             post(routes::preview).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),

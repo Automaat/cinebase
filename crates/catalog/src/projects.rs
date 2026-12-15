@@ -1,4 +1,4 @@
-use crate::{Catalog, StudioItem};
+use crate::{Catalog, StudioItem, TimelineScope};
 use anyhow::{Context, Result, ensure};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,55 @@ impl Catalog {
     }
 
     pub fn save_project(&mut self, p: &Project) -> Result<i64> {
+        let tx = self.0.transaction()?;
+        let id = Self::write_project(&tx, p)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Validate the selection and seed its timeline under one writer lock.
+    pub fn create_planned_project<T>(
+        &self,
+        select: impl FnOnce(&Self) -> Result<(Project, T)>,
+        draft: impl FnOnce(&Self, &TimelineScope, T) -> Result<String>,
+    ) -> Result<i64> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let (project, selection) = select(self)?;
+        ensure!(project.id == 0, "expected new project");
+        let id = Self::write_project(&tx, &project)?;
+        let scope = self.timeline_scope(id)?;
+        let document = draft(self, &scope, selection)?;
+        tx.execute(
+            "INSERT INTO project_timelines(project,version,document) VALUES(?,?,?)",
+            params![id, scope.version, document],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Version one is the immutable selection at approval, before manual edits.
+    pub fn recent_story_uses(&self, trip: i64) -> Result<Vec<(i64, Vec<i64>)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT p.id, t.document FROM projects p JOIN project_timelines t ON t.project=p.id
+             WHERE p.trip=? AND t.version=1 ORDER BY p.id DESC LIMIT 8",
+        )?;
+        let mut rows = stmt.query([trip])?;
+        let mut uses = Vec::new();
+        while let Some(row) = rows.next()? {
+            #[derive(Deserialize)]
+            struct Selection {
+                revisions: std::collections::BTreeMap<i64, Option<String>>,
+            }
+            let selection: Selection = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+            uses.push((row.get(0)?, selection.revisions.into_keys().collect()));
+        }
+        Ok(uses)
+    }
+
+    fn write_project(tx: &rusqlite::Transaction<'_>, p: &Project) -> Result<i64> {
         ensure!(
             matches!(p.kind.as_str(), "reel" | "photo" | "vlog" | "album")
                 && !p.title.trim().is_empty()
@@ -65,7 +114,6 @@ impl Catalog {
                 && (1..=20000).contains(&p.assets.len()),
             "invalid project"
         );
-        let tx = self.0.transaction()?;
         let mut videos = 0;
         let mut photos = 0;
         {
@@ -120,7 +168,6 @@ impl Catalog {
             ensure!(changed == 1, "project changed");
             p.id
         };
-        tx.commit()?;
         Ok(id)
     }
 
