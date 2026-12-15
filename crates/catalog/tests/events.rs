@@ -333,6 +333,67 @@ fn offline_labels_require_review_and_protect_companion_angles_and_revisits() {
 }
 
 #[test]
+fn separating_collections_keeps_companions_private_without_copying_labels() {
+    for remove in ["wild", "phone"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transfer.db");
+        let mut db = Catalog::open(&path).unwrap();
+        let video = add(&mut db, "a.mp4", "wild", "A", "2026-06-01 10:00:00", None);
+        let photo = add(
+            &mut db,
+            "b.jpg",
+            "phone",
+            "B",
+            "2026-06-01 10:00:02",
+            Some([63., 16.]),
+        );
+        let control = add(
+            &mut db,
+            "c.jpg",
+            "phone",
+            "B",
+            "2026-06-01 15:00:00",
+            Some([45., 12.]),
+        );
+        let t = trip(&mut db, &["wild", "phone"]);
+        let before = db.trip_events(t).unwrap();
+        db.edit_event(
+            t,
+            &before.revision,
+            video,
+            EventEdit::Label {
+                kind: LabelKind::Species,
+                value: Some("niedźwiedź polarny".into()),
+            },
+        )
+        .unwrap();
+        let check = |db: &Catalog, trip| {
+            let index = db.trip_events(trip).unwrap();
+            let event = index
+                .events
+                .iter()
+                .find(|e| e.sources.iter().any(|s| s.asset == photo))
+                .unwrap();
+            let companion = event.sources.iter().find(|s| s.asset == photo).unwrap();
+            assert!(companion.gps.is_none() && companion.place.is_none() && event.place.is_none());
+            assert!(companion.labels.species.is_none());
+            assert!(index.events.iter().any(|e| e.place == Some(control)));
+        };
+        check(&db, t);
+        let mut old = db.trips().unwrap().remove(0);
+        old.collections.remove(remove);
+        db.save_trip(&old, None).unwrap();
+        if remove == "wild" {
+            check(&db, t);
+        }
+        let other = trip(&mut db, &[remove]);
+        drop(db);
+        let db = Catalog::read_only(&path).unwrap();
+        check(&db, if remove == "wild" { t } else { other });
+    }
+}
+
+#[test]
 fn wildlife_overlap_stays_private_across_splits_and_midnight() {
     for (start, photo, split) in [
         ("2026-06-01 10:00:00", "2026-06-01 10:00:02", true),

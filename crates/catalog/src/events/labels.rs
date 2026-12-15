@@ -1,6 +1,6 @@
 use super::TripEvent;
 use crate::{
-    Catalog, is_jpeg,
+    Catalog, Trip, is_jpeg,
     moments::{floats, normalized},
 };
 use anyhow::{Result, ensure};
@@ -70,6 +70,8 @@ pub struct Labels {
     pub place: Option<Label>,
     #[serde(skip)]
     wildlife: bool,
+    #[serde(skip)]
+    companion: bool,
 }
 
 impl Labels {
@@ -112,7 +114,72 @@ pub(super) fn read(db: &Connection, trip: i64) -> Result<BTreeMap<i64, Labels>> 
             confidence: row.get(3)?,
         });
     }
+    if db.table_exists(None, "event_companions")? {
+        let mut protected = db.prepare(
+            "SELECT DISTINCT c.companion FROM event_companions c
+             JOIN assets a ON a.id=c.companion JOIN trip_sources t ON t.collection=a.collection
+             JOIN event_labels l ON l.asset=c.sighting
+             WHERE t.trip=? AND l.kind='species' AND l.value IS NOT NULL",
+        )?;
+        for id in protected.query_map([trip], |row| row.get::<_, i64>(0))? {
+            result.entry(id?).or_default().companion = true;
+        }
+    }
     Ok(result)
+}
+
+// Record only asset links while the old trip still supplies the clock offsets.
+// The original species decision remains the authority for hiding the companion.
+pub(crate) fn protect_detached_companions(db: &Connection, trip: &Trip) -> Result<()> {
+    let mut existing = db.prepare("SELECT collection FROM trip_sources WHERE trip=?")?;
+    let mut removed = false;
+    for collection in existing.query_map([trip.id], |r| r.get::<_, String>(0))? {
+        if !trip.collections.contains(&collection?) {
+            removed = true;
+            break;
+        }
+    }
+    if !removed
+        || !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM event_labels l
+             JOIN assets a ON a.id=l.asset JOIN trip_sources t ON t.collection=a.collection
+             WHERE t.trip=? AND l.kind='species' AND l.value IS NOT NULL)",
+            [trip.id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Ok(());
+    }
+    let index = super::index(db, trip.id)?;
+    let sources: Vec<_> = index
+        .events
+        .iter()
+        .flat_map(|e| &e.sources)
+        .filter_map(|s| Some((s.utc_ms?, s)))
+        .collect();
+    let mut link =
+        db.prepare("INSERT OR IGNORE INTO event_companions(sighting,companion) VALUES(?,?)")?;
+    for (i, &(start, a)) in sources.iter().enumerate() {
+        for &(next, b) in &sources[i + 1..] {
+            if next >= start.saturating_add(a.duration_ms) {
+                break;
+            }
+            if (!a.labels.wildlife && !b.labels.wildlife)
+                || a.collection == b.collection
+                || (trip.collections.contains(&a.collection)
+                    && trip.collections.contains(&b.collection))
+            {
+                continue;
+            }
+            if a.labels.wildlife {
+                link.execute([a.asset, b.asset])?;
+            }
+            if b.labels.wildlife {
+                link.execute([b.asset, a.asset])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn review(
@@ -151,7 +218,7 @@ pub(super) fn hide_wildlife_locations(events: &mut [TripEvent]) {
     let mut fixes = Vec::new();
     for e in events.iter_mut() {
         let protected = e.sources.iter().any(|s| {
-            if s.labels.wildlife {
+            if s.labels.wildlife || s.labels.companion {
                 return true;
             }
             let Some(start) = s.utc_ms else { return false };

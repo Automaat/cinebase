@@ -94,6 +94,10 @@ CREATE TABLE IF NOT EXISTS event_labels(
     PRIMARY KEY(trip,asset,kind)
 );
 CREATE INDEX IF NOT EXISTS by_label_asset ON event_labels(asset);
+CREATE TABLE IF NOT EXISTS event_companions(
+    sighting INTEGER NOT NULL, companion INTEGER NOT NULL,
+    PRIMARY KEY(sighting, companion)
+);
 CREATE TRIGGER IF NOT EXISTS forget_labels AFTER DELETE ON moments BEGIN
     DELETE FROM event_labels WHERE asset=old.asset;
 END;
