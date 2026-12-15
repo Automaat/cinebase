@@ -38,7 +38,9 @@ function digestCard(group) {
       " · Z wypowiedzią: " + group.quote + " · Z przebitką: " + group.broll);
     const link = element("a", group.events ? "Sprawdź relację" : "Otwórz wyjazd");
     link.href = "#trip-" + group.trip + (group.events ? "/events" : "");
-    link.onclick = () => ($("tripDigest").open = false);
+    link.addEventListener("click", () => {
+      $("tripDigest").open = false;
+    });
     card.append(link);
   } else {
     line("Przypisz zaimportowane materiały do wyjazdu w widoku Wyjazdy.");

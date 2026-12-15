@@ -28,8 +28,10 @@ test("mobile trip inbox survives disconnection and refreshes on resume", async (
       const file = new URL(route.request().url()).pathname;
       if (file === "/api/digest") return offline ? route.abort() : route.fulfill({ json: fixture });
       if (file === "/api/library") return route.fulfill({ json: {
-        items: [], boards: [], trips: [], playable: [], visuals: {}, days: {},
+        items: [], boards: [], trips: [{ id: 1, name: "Próba", collections: [] }],
+        playable: [], visuals: {}, days: {},
       } });
+      if (file === "/api/events/1") return route.fulfill({ json: { trip: 1, events: [] } });
       if (file.startsWith("/api/")) return route.fulfill({ json: [] });
       const asset = path.join(__dirname, "../src/web", file === "/" ? "index.html" : file);
       return fs.existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
@@ -68,6 +70,17 @@ test("mobile trip inbox survives disconnection and refreshes on resume", async (
     fixture.delivery = "unavailable";
     await resume();
     await page.getByText("Sprawdź czas systemowy", { exact: false }).waitFor();
+    await card.locator("a").click();
+    await page.waitForURL("**/#trip-1/events");
+    await page.locator("#eventPanel").waitFor();
+    assert.equal(await page.locator("#workspaceName").innerText(), "Próba");
+    assert.equal(await page.locator("#tripDigest").evaluate((el) => el.open), false);
+    fixture.groups[0].events = 0;
+    await page.locator("#tripDigest summary").click();
+    await card.getByRole("link", { name: "Otwórz wyjazd" }).press("Enter");
+    await page.waitForURL("**/#trip-1");
+    await page.locator("#tripLibrary").waitFor();
+    assert.equal(await page.locator("#tripDigest").evaluate((el) => el.open), false);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
