@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{fs, path::Path};
 
-fn tone(hz: f32, frames: u32) -> Vec<u8> {
+pub(in crate::studio) fn tone(hz: f32, frames: u32) -> Vec<u8> {
     let mut wav = voice::fixture(frames);
     for (i, sample) in wav[44..].as_chunks_mut::<2>().0.iter_mut().enumerate() {
         let phase = std::f32::consts::TAU * hz * i as f32 / 48000.;
@@ -32,7 +32,7 @@ async fn remix(app: &App, request: Value) -> Result<String> {
     Ok(job["id"].as_str().unwrap().to_owned())
 }
 
-fn check_mix(path: &Path, voice_expected: bool) -> Result<()> {
+pub(in crate::studio) fn check_mix(path: &Path, voice_expected: bool) -> Result<()> {
     let audio = ffmpeg()
         .arg("-i")
         .arg(path)
@@ -82,7 +82,7 @@ fn check_mix(path: &Path, voice_expected: bool) -> Result<()> {
     let (music, voice) = (level(400.), level(1000.));
     ensure!(
         music > 0.005 && (voice > 0.01) == voice_expected && gold > 100,
-        "expected route over white at frame 15 with music and voice={voice_expected}, got gold pixels={gold} music={music} voice={voice}"
+        "expected route at frame 15 with music and voice={voice_expected}, got gold pixels={gold} music={music} voice={voice}"
     );
     Ok(())
 }
