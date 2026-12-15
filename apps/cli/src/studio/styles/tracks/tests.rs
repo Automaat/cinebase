@@ -96,7 +96,7 @@ async fn preserve_originals_and_reject_stale_or_invalid_tracks() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn offline_provider_only_replaces_text_and_must_match_card_count() {
     use std::os::unix::fs::PermissionsExt;
@@ -127,4 +127,39 @@ esac
         translate(Some(&provider), Language::En, &mut cards, 60),
         Err(StatusCode::BAD_GATEWAY)
     );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn translator_limits_stop_wrapper_children() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, output, timeout) in [
+        (
+            "oversize",
+            "head -c 2000000 /dev/zero",
+            Duration::from_secs(8),
+        ),
+        ("timeout", ":", Duration::from_millis(300)),
+    ] {
+        let provider = dir.path().join(name);
+        fs::write(
+            &provider,
+            format!(
+                r#"#!/bin/sh
+( touch "$0.started"; {output}; sleep 1; touch "$0.late" ) &
+wait
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&provider, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = run_provider(&provider, tempfile::tempfile().unwrap(), timeout);
+        assert_eq!(result, Err(StatusCode::BAD_GATEWAY));
+        assert!(provider.with_extension("started").exists());
+    }
+    std::thread::sleep(Duration::from_millis(1200));
+    for name in ["oversize", "timeout"] {
+        assert!(!dir.path().join(name).with_extension("late").exists());
+    }
 }

@@ -242,7 +242,9 @@ By default **Kopiuj do EN** or **Kopiuj do PL** copies timings and text for manu
 cinebase --db /private/catalog.sqlite studio --cache /private/cache --caption-translator /private/bin/translate
 ```
 
-The program receives one UTF-8 JSON object on standard input, for example `{"from":"pl","to":"en","texts":["Łódź na wodzie"]}`. Write a JSON string array such as `["Boat on the water"]` to standard output in the same order. Return zero within 60 seconds and keep output within 1 MiB. The provider receives only language codes and text. Studio preserves frame times and asks before replacing an existing target track. Review the translation before saving. A failed provider leaves both tracks intact and enables manual copying. Only use a provider you trust with private captions.
+The program receives one UTF-8 JSON object on standard input, for example `{"from":"pl","to":"en","texts":["Łódź na wodzie"]}`. Write a JSON string array such as `["Boat on the water"]` to standard output in the same order. Return zero within 60 seconds and keep output within 1 MiB. On macOS and Linux, Studio starts a separate process group and stops its remaining workers when the request finishes or reaches either limit. Keep helpers in that group. Other platforms use manual copying.
+
+The provider receives only language codes and text. Studio preserves frame times and asks before replacing an existing target track. Review the translation before saving. A failed provider leaves both tracks intact and enables manual copying. Only use a provider you trust with private captions.
 
 Run `mise exec -- cargo test --locked -p cinebase studio::styles` with synthetic fixtures. Set `CINEBASE_TEST_FONT` to a local Polish-capable font and run `mise exec -- cargo test --locked -p cinebase font_versions_and_safe_edges` for glyphs, colors and overflow.
 

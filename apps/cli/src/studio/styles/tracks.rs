@@ -14,8 +14,7 @@ use std::{
     fs,
     io::{Cursor, Seek},
     path::{Path as FsPath, PathBuf},
-    process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
@@ -83,7 +82,72 @@ fn track_path(source: &Source) -> PathBuf {
 }
 
 fn provider(path: Option<&FsPath>) -> Option<&FsPath> {
-    path.filter(|p| p.is_absolute() && regular(p))
+    path.filter(|p| {
+        cfg!(any(target_os = "linux", target_os = "macos")) && p.is_absolute() && regular(p)
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_provider(path: &FsPath, input: fs::File, timeout: Duration) -> Web<Vec<u8>> {
+    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+    use std::{
+        io::{ErrorKind, Read},
+        os::unix::process::CommandExt,
+        process::{Child, Command, Stdio},
+        time::Instant,
+    };
+
+    struct Group(Child);
+    impl Drop for Group {
+        fn drop(&mut self) {
+            // Reap only after signalling the group so the leader PID stays reserved.
+            let _ = kill_process_group(Pid::from_child(&self.0), Signal::KILL);
+            let _ = self.0.wait();
+        }
+    }
+
+    const LIMIT: usize = 1024 * 1024;
+    let mut group = Group(
+        Command::new(path)
+            .process_group(0)
+            .stdin(input)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+    );
+    let pid = Pid::from_child(&group.0);
+    let stdout = group.0.stdout.take().ok_or(StatusCode::BAD_GATEWAY)?;
+    rustix::io::ioctl_fionbio(&stdout, true).map_err(failed)?;
+    let mut reader = stdout.take((LIMIT + 1) as u64);
+    let mut output = Vec::new();
+    let start = Instant::now();
+    let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    while start.elapsed() < timeout {
+        let status = waitid(WaitId::Pid(pid), flags).map_err(failed)?;
+        if let Err(e) = reader.read_to_end(&mut output)
+            && e.kind() != ErrorKind::WouldBlock
+        {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        if output.len() > LIMIT {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        if let Some(status) = status {
+            return if status.exit_status() == Some(0) {
+                Ok(output)
+            } else {
+                Err(StatusCode::BAD_GATEWAY)
+            };
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err(StatusCode::BAD_GATEWAY)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn run_provider(_: &FsPath, _: fs::File, _: Duration) -> Web<Vec<u8>> {
+    Err(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 fn translate(path: Option<&FsPath>, from: Language, cards: &mut [Card], frames: u32) -> Web<()> {
@@ -97,34 +161,9 @@ fn translate(path: Option<&FsPath>, from: Language, cards: &mut [Card], frames: 
     serde_json::to_writer(&mut input, &json!({"from":from,"to":to,"texts":texts}))
         .map_err(failed)?;
     input.rewind().map_err(failed)?;
-    let mut output = tempfile::tempfile().map_err(failed)?;
-    let mut child = Command::new(path)
-        .stdin(input)
-        .stdout(output.try_clone().map_err(failed)?)
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().map_err(failed)? {
-            if !status.success() || output.metadata().map_err(failed)?.len() > 1024 * 1024 {
-                return Err(StatusCode::BAD_GATEWAY);
-            }
-            break;
-        }
-        if start.elapsed() >= Duration::from_secs(60)
-            || !output.metadata().is_ok_and(|m| m.len() <= 1024 * 1024)
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(StatusCode::BAD_GATEWAY);
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    output.rewind().map_err(failed)?;
+    let output = run_provider(path, input, Duration::from_secs(60))?;
     let translated: Vec<String> =
-        serde_json::from_reader(std::io::Read::take(output, 1024 * 1024 + 1))
-            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        serde_json::from_slice(&output).map_err(|_| StatusCode::BAD_GATEWAY)?;
     if translated.len() != cards.len() {
         return Err(StatusCode::BAD_GATEWAY);
     }
