@@ -15,7 +15,7 @@ use map::Route;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, process::Stdio};
-const LENGTH: u32 = 4 * FPS;
+pub(super) const LENGTH: u32 = 4 * FPS;
 
 fn label(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
@@ -50,6 +50,7 @@ pub(super) async fn options(State(app): State<App>) -> Web<Json<Value>> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Design {
+    #[serde(default)]
     source: String,
     title: String,
     kicker: String,
@@ -57,6 +58,26 @@ pub(super) struct Design {
     route: Option<String>,
 }
 impl Design {
+    pub(super) fn timeline_scene(
+        &self,
+        cache: &Path,
+        fonts: &[Typeface],
+        portrait: bool,
+    ) -> Result<Scene> {
+        ensure!(self.source.is_empty() && self.valid(), "invalid opening");
+        let route = self
+            .route
+            .as_ref()
+            .map(|name| {
+                routes(cache)?
+                    .into_iter()
+                    .find(|r| &r.name == name)
+                    .context("unknown route")
+            })
+            .transpose()?;
+        Scene::new(cache, self, route.as_ref(), fonts, portrait)
+    }
+
     fn valid(&self) -> bool {
         !self.source.starts_with("graphics-")
             && label(&self.title, 40)
@@ -64,7 +85,7 @@ impl Design {
     }
 }
 
-struct Scene {
+pub(super) struct Scene {
     background: RgbaImage,
     heading: RgbaImage,
     points: Vec<map::Point>,
@@ -74,6 +95,26 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 impl Scene {
+    #[cfg(test)]
+    pub(super) fn sample() -> Self {
+        Self {
+            background: RgbaImage::from_pixel(160, 150, Rgba([7, 20, 30, 255])),
+            heading: RgbaImage::new(160, 150),
+            points: vec![[15., 80.], [145., 80.]],
+        }
+    }
+
+    pub(super) fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.background.as_raw());
+        hash.update(self.heading.as_raw());
+        for value in self.points.iter().flatten() {
+            hash.update(value.to_le_bytes());
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     fn new(
         cache: &Path,
         d: &Design,
@@ -175,17 +216,32 @@ impl Scene {
     }
 
     fn overlay(&self, source: &Path, out: &Path, frames: u32) -> Result<()> {
-        let length = LENGTH.min(frames);
+        self.overlay_span(source, out, frames, None)
+    }
+
+    pub(super) fn overlay_span(
+        &self,
+        source: &Path,
+        out: &Path,
+        frames: u32,
+        segment: Option<(u32, u32)>,
+    ) -> Result<()> {
+        let (start, total) = segment.unwrap_or((0, frames));
+        let length = LENGTH.min(total);
         let size = format!("{}x{}", self.background.width(), self.background.height());
         let mut cmd = ffmpeg();
         cmd.args(["-protocol_whitelist","file","-i"]).arg(source)
         .args(["-f","rawvideo","-pix_fmt","rgba","-video_size",&size,"-framerate",&FPS.to_string(),"-i","pipe:0",
         "-filter_complex","[1:v][0:v]scale2ref[art][movie];[movie][art]overlay=eof_action=pass:repeatlast=0[out]",
-        "-map","[out]","-map","0:a:0","-c:a","copy","-c:v","libx264","-crf","17","-preset","veryfast","-movflags","+faststart"])
-        .arg(out).stdin(Stdio::piped());
+        "-map","[out]","-map","0:a:0?","-c:a","copy","-c:v","libx264","-crf","17","-preset","veryfast","-movflags","+faststart","-video_track_timescale","30000"]);
+        if segment.is_some() {
+            cmd.args(["-bf", "0"]);
+        }
+        cmd.arg(out).stdin(Stdio::piped());
         let mut child = cmd.spawn()?;
         let mut stream = child.stdin.take().unwrap();
-        let write = (0..length).try_for_each(|n| stream.write_all(self.frame(n, length).as_raw()));
+        let write = (start..length.min(start + frames))
+            .try_for_each(|n| stream.write_all(self.frame(n, length.max(2)).as_raw()));
         drop(stream);
         let status = child.wait()?;
         write?;
@@ -288,11 +344,7 @@ mod tests {
     }
     #[test]
     fn movement_ends_on_a_transparent_frame() {
-        let scene = Scene {
-            background: RgbaImage::from_pixel(160, 150, Rgba([7, 20, 30, 255])),
-            heading: RgbaImage::new(160, 150),
-            points: vec![[15., 80.], [145., 80.]],
-        };
+        let scene = Scene::sample();
         let early = scene.frame(1, LENGTH);
         let late = scene.frame(94, LENGTH);
         assert_ne!(early.get_pixel(80, 80), late.get_pixel(80, 80));

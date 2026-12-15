@@ -51,7 +51,7 @@ impl std::str::FromStr for Inbox {
     }
 }
 
-fn worker_lock(path: &Path) -> Result<File> {
+fn worker_lock(path: &Path) -> Result<super::FileLock> {
     // macOS coordinates flock with SQLite's record locks on the database itself.
     let mut name = path.as_os_str().to_owned();
     name.push(".inbox.lock");
@@ -61,9 +61,7 @@ fn worker_lock(path: &Path) -> Result<File> {
         .read(true)
         .write(true)
         .open(name)?;
-    lock.try_lock()
-        .context("another Studio inbox worker owns this catalog")?;
-    Ok(lock)
+    super::FileLock::acquire(lock).context("another Studio inbox worker owns this catalog")
 }
 
 // Resolve the parent before SQLite or the scheduler creates a new destination.

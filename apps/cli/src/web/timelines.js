@@ -24,6 +24,7 @@ function compareTimeline(a, b) {
     ["Blokady", a.locks, b.locks],
     ["Źródła", a.source, b.source],
     ["Nazwa", a.plan?.name, b.plan?.name],
+    ["Czołówka", a.opening, b.opening],
   ];
   const changes = sections
     .filter(([, x, y]) => JSON.stringify(x) !== JSON.stringify(y))
@@ -220,10 +221,13 @@ function openTimeline(project, desk, data) {
   const controls = element("div", "");
   const comparison = element("p", "");
   const contents = element("details", "");
+  const review = element("section", "");
+  review.className = "timelineReview";
   const timing = element("section", "");
-  bar.append(status, controls, comparison, timing, contents);
+  bar.append(status, controls, comparison, review, timing, contents);
   desk.querySelector(".projectContext").after(bar);
   const timeline = { ...data, edit, flush };
+  const annotated = new Map(data.annotated);
   const route =
     project.kind === "album"
       ? null
@@ -234,6 +238,26 @@ function openTimeline(project, desk, data) {
     busy = 0,
     conflict = false;
   let reopening = false;
+  const player = timelineReview(
+    review,
+    path,
+    timeline,
+    (version) => {
+      if (!annotated.has(version))
+        annotated.set(
+          version,
+          timeline.history.find(([v]) => v === version)?.[1],
+        );
+    },
+    (patch, submitted) => {
+      if (
+        timeline.version !== patch.version ||
+        timeline.source !== patch.source
+      )
+        return toast("Wersja zmieniona. Ponów podgląd.");
+      write(patch.change, true, submitted);
+    },
+  );
   function show() {
     const doc = timeline.draft;
     const locked = doc.locks.length > 0;
@@ -298,10 +322,15 @@ function openTimeline(project, desk, data) {
     }
     const select = element("select", "");
     select.setAttribute("aria-label", "Porównaj z zapisaną wersją");
-    for (const [v, date] of timeline.history.slice(1)) {
+    const versions = new Map([...annotated, ...timeline.history]);
+    versions.delete(doc.version);
+    for (const [v, date] of [...versions].sort(([a], [b]) => b - a)) {
       select.add(
         new Option(
-          "Wersja " + v + " · " + new Date(date * 1000).toLocaleString("pl-PL"),
+          "Wersja " +
+            v +
+            (annotated.has(v) ? " · Uwagi" : "") +
+            (date ? " · " + new Date(date * 1000).toLocaleString("pl-PL") : ""),
           v,
         ),
       );
@@ -316,8 +345,17 @@ function openTimeline(project, desk, data) {
           const v = select.value;
           try {
             const prior = await api(path + "?version=" + v);
-            if (select.isConnected && select.value === v)
+            if (select.isConnected && select.value === v) {
               comparison.textContent = compareTimeline(prior.draft, doc);
+              if (annotated.has(Number(v))) {
+                const notes = await api(path + "/" + v + "/notes");
+                if (select.isConnected && select.value === v)
+                  for (const [frame, text] of notes)
+                    comparison.append(
+                      element("span", " · " + reviewTime(frame) + " " + text),
+                    );
+              }
+            }
           } catch {
             comparison.textContent = "Nie udało się odczytać wersji.";
           }
@@ -349,6 +387,7 @@ function openTimeline(project, desk, data) {
         write({ locks: locked ? [] : ["editor", "shots", "audio"] }, true),
       ),
     );
+    player.update(select);
     if (timeline.stale && !locked)
       controls.append(action("Zacznij nowy szkic", () => write("reset", true)));
   }
@@ -372,7 +411,7 @@ function openTimeline(project, desk, data) {
     }
     return timelineWrites;
   }
-  function write(change, reopen = false) {
+  function write(change, reopen = false, submitted) {
     if (conflict || (reopen && (pending || busy))) {
       if (!conflict)
         status.textContent = "Poczekaj na zapis i spróbuj ponownie.";
@@ -389,6 +428,7 @@ function openTimeline(project, desk, data) {
           change,
         });
         timeline.draft = doc;
+        submitted?.();
         project.version = timeline.version = doc.version;
         timeline.history.unshift([doc.version, Date.now() / 1000]);
         timeline.history.length = Math.min(30, timeline.history.length);
@@ -415,6 +455,7 @@ function openTimeline(project, desk, data) {
   desk.addEventListener(
     "close",
     () => {
+      player.close();
       flush();
       bar.remove();
       route?.remove();

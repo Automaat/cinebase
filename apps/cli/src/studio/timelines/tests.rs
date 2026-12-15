@@ -12,7 +12,7 @@ fn moment(end_ms: i64) -> Moment {
     }
 }
 
-fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
+pub(super) fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
     db.publish_export(
         "local",
         Export {
@@ -28,7 +28,7 @@ fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
     .unwrap()
 }
 
-fn setup(db: &mut Catalog, kind: &str) -> i64 {
+pub(super) fn setup(db: &mut Catalog, kind: &str) -> i64 {
     for (name, id) in [("local", 1), ("outside", 2)] {
         db.import(name, &inventory("100\0a.mp4\0".as_bytes()).unwrap())
             .unwrap();
@@ -71,7 +71,7 @@ fn patch_for(state: &Value, change: Value) -> Patch {
     .unwrap()
 }
 
-fn write(db: &Catalog, id: i64, change: Value) -> Web<Value> {
+pub(super) fn write(db: &Catalog, id: i64, change: Value) -> Web<Value> {
     apply(db, id, patch_for(&inspect(db, id, None)?, change), None)
 }
 
