@@ -161,18 +161,34 @@ impl Catalog {
             },
             Some(id),
             kind,
+            None,
         )
     }
 
     pub fn moments(&self, query: &Query<'_>) -> Result<Vec<Hit>> {
-        self.rank(query, None, None)
+        self.rank(query, None, None, None)
     }
 
     pub fn studio_search(&self, query: &Query<'_>, kind: Option<&str>) -> Result<Vec<Hit>> {
-        self.rank(query, None, kind)
+        self.rank(query, None, kind, None)
     }
 
-    fn rank(&self, q: &Query<'_>, exclude: Option<i64>, kind: Option<&str>) -> Result<Vec<Hit>> {
+    pub fn studio_search_within(
+        &self,
+        query: &Query<'_>,
+        kind: Option<&str>,
+        assets: &HashSet<i64>,
+    ) -> Result<Vec<Hit>> {
+        self.rank(query, None, kind, Some(assets))
+    }
+
+    fn rank(
+        &self,
+        q: &Query<'_>,
+        exclude: Option<i64>,
+        kind: Option<&str>,
+        assets: Option<&HashSet<i64>>,
+    ) -> Result<Vec<Hit>> {
         ensure!(
             (1..=50).contains(&q.limit) && q.offset <= 10000 && q.text.len() <= 512,
             "invalid query or page"
@@ -189,6 +205,11 @@ impl Catalog {
         let mut ranked = Vec::new();
         let mut seen = HashSet::new();
         while let Some(row) = rows.next()? {
+            if let Some(ids) = assets
+                && !ids.contains(&row.get::<_, i64>(1)?)
+            {
+                continue;
+            }
             let mut h = read_hit(row)?;
             if Some(h.moment_id) == exclude {
                 continue;
