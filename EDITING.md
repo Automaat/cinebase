@@ -82,6 +82,7 @@ The optional video `speed` array describes a piecewise linear mapping from sourc
 
 - Use 1–16 positive integer spans per video shot and rates from ⅛× to 32×. Each source trim and the entire output are limited to ten minutes. Fast motion skips frames and slow motion holds frames. Camera moves follow source time. Titles, fades, chapters, OTIO clips and the player use playback time.
 - Keep shot `frames`, audio events, handles and sound layers on the original timeline. Cinebase maps both ends of each event, including sound that crosses a cut. Source audio changes pitch with speed. Library sounds retain their pitch. Each event needs at least one output frame and the mix supports up to 256 audio segments across speed changes. Beat alignment leaves retimed cuts in place.
+- Voice-over takes are recorded against the rendered cut. Their placement and duration use playback frames and their pitch stays unchanged. After shortening a cut, move or trim any take that would run past the new end.
 - Generate captions from local transcripts after rendering. Manually supplied cue files take output frames. Use the existing `cinebase render` and `cinebase captions` commands for offline work. Studio accepts `POST /api/projects/{id}/timeline/render` with the Studio write headers and current `version` and `source`. Check the returned job ID via `GET /api/direction/runs`.
 
 Run `mise exec -- cargo test --locked -p cinebase --bin cinebase -- render::audio_tests studio::timelines` with FFmpeg on PATH for synthetic motion, sync, JPEG order and timeline history tests.
@@ -414,6 +415,23 @@ For CLI renders add this optional top-level field to a version 1 plan. Existing 
 - `GET /api/sound/SLUG` returns event handles, filenames, settings and suggested timeline ranges. Send the `sound` field above with `source`, optional `track` and optional `"handles":{"event":0,"lead":15,"tail":6}` to `POST /api/music`. Event indices start at zero. Use the same headers and job status as for music.
 - Check `ffmpeg -filters` for `highpass`, `afftdn`, `lowpass`, `agate`, `loudnorm` and `alimiter`. Final normalization targets −24 to −12 LUFS in one pass with a −2 dBTP ceiling before AAC encoding. Very short or highly dynamic material can miss the target. Without a target the original limiter stays in use. If a filter or file is unavailable, the job fails without replacing the source. Disable the affected option or restore the dependency and retry.
 - Run `cargo test --locked -p cinebase render::audio_tests` with FFmpeg and ffprobe installed for synthetic audio measurements and a rendered flash and tone sync check.
+
+### Record and edit voice-over
+
+Open a completed cut in **Projekty → Dźwięk, muzyka i animacja → Obróbka dźwięku → Narracja**. Use the same private cache and rendering dependencies as for dialogue. Keep the original cut and back up `CACHE/voice` with the project. Studio stores untrimmed takes there, outside the public preview bundle. Anyone allowed into this Studio can audition them. Keep access limited to trusted peers.
+
+- On localhost, seek to the desired start and choose **Nagraj od tego miejsca**. Allow microphone access. Studio plays the picture muted while recording. Press **Zatrzymaj i zapisz** or let the film end. Pausing, seeking, changing format or buffering ends the take to keep the picture and voice together. Wait for **Próba zapisana** before leaving. Check sync in the mix.
+- On a phone using the private HTTP address, after denying permission, or without MediaRecorder, use **Wczytaj nagranie** at the desired playhead. Choose a browser-decodable mono or stereo file such as PCM WAV, up to 64 MiB and ten minutes. The browser converts audio locally to 48 kHz mono and discards any incomplete final frame. The minimum length is one frame.
+- Select a take, trim the beginning and duration in frames, then change the timeline start or tap **Przesuń do bieżącego miejsca**. One frame is 1/30 second. The initial duration fits the remaining picture. Adjust gain from −80 to +6 dB. **Odsłuchaj głos** plays the selection alone. **Nagraj ponownie** starts at its timeline offset and keeps earlier takes. Identical audio at the same starting frame reuses a take.
+- **Utwórz wersję do odsłuchu** saves the edit in a separate mix. Music ducks under narration and camera speech. Reopen that mix to adjust the track or select **Bez narracji** and render another version. Recording stores the take immediately. Trim, gain and placement changes persist with the rendered version. Apply graphics last.
+
+For automation, `GET /api/sound/SLUG` returns the original `source`, available `takes` and current `sound`. With the Studio write header, post a canonical 44-byte-header, 16-bit little-endian mono PCM WAV at 48 kHz with 1,600 samples per frame to `/api/voice/SOURCE?at_frame=0`. Use the returned `id` to audition `GET /api/voice/SOURCE/ID`. Send the current sound settings with this additional `voice` field to `POST /api/music`, using the reviewed cut slug as the request's top-level `source`. The same field works in a version 1 plan under `sound`.
+
+```json
+{"voice":{"source":"original-cut","take":"ID","start_frame":3,"at_frame":30,"frames":60,"gain_db":-2}}
+```
+
+Run `node --test apps/cli/tests/voice.test.cjs` with Node.js 20+ for simulated permission and import tests. Run `mise exec -- cargo test --locked -p cinebase voice` with FFmpeg for upload validation and sample alignment checks.
 
 ## Music in Studio
 

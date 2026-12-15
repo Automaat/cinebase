@@ -72,9 +72,9 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
     tokio::task::spawn_blocking(move || {
         let cache = direction::cache(&app)?;
         let file = cut_file(cache, &slug, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
-        let plan: Plan = serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
+        let plan: Plan = serde_json::from_slice(&fs::read(&file).map_err(failed)?).map_err(failed)?;
         let db = Catalog::read_view(&app.path).map_err(failed)?;
-        plan.validate(&db).map_err(failed)?;
+        let playback = plan.validate(&db).map_err(failed)?;
         let timing = crate::timing::Timing::new(&plan);
         let total: u32 = plan.shots.iter().map(|s| s.frames).sum();
         let mut events = Vec::new();
@@ -88,7 +88,12 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
             }));
         }
         let cards = captions::timeline(&db, &plan).map_err(failed)?;
-        Ok(Json(json!({"files":library(cache),"events":events,"hints":suggestions(&cards),"sound":plan.sound,"timing":timing,"source_frames":total})))
+        let source = super::music::info(file.parent().ok_or(StatusCode::NOT_FOUND)?)
+            .map_or(slug, |mix| mix.source);
+        let takes = crate::sound::voice::list(cache, &source);
+        Ok(Json(json!({"files":library(cache),"events":events,"hints":suggestions(&cards),
+            "sound":plan.sound,"source":source,"takes":takes,"frames":playback,
+            "timing":timing,"source_frames":total})))
     }).await.map_err(failed)?
 }
 

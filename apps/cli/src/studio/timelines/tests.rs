@@ -256,6 +256,37 @@ fn speed_curves_follow_source_bounds_locks_and_history() {
 }
 
 #[test]
+fn narration_uses_playback_bounds_and_protects_the_locked_curve() {
+    use crate::sound::voice;
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let cache = tempfile::tempdir().unwrap();
+    let take = voice::store(cache.path(), "demo", 90, &voice::fixture(30)).unwrap();
+    let mut plan = json!({"version":1,"name":"Voice","shots":[
+        {"asset":1,"start_ms":0,"frames":60,"speed":[{"source":60,"output":120}]}],
+        "sound":{"voice":{"source":"demo","take":take.id,"at_frame":90,"start_frame":0,"frames":30,"gain_db":0}}});
+    let save = |plan: &Value| {
+        apply(
+            &db,
+            id,
+            patch_for(&inspect(&db, id, None).unwrap(), json!({"plan":plan})),
+            Some(cache.path()),
+        )
+    };
+    assert_eq!(
+        write(&db, id, json!({"plan":plan})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    save(&plan).unwrap();
+    write(&db, id, json!({"locks":["audio"]})).unwrap();
+    plan["shots"][0]["speed"][0]["output"] = json!(150);
+    assert_eq!(save(&plan), Err(StatusCode::CONFLICT));
+    write(&db, id, json!({"locks":[]})).unwrap();
+    plan["shots"][0]["speed"][0]["output"] = json!(119);
+    assert_eq!(save(&plan), Err(StatusCode::UNPROCESSABLE_ENTITY));
+}
+
+#[test]
 fn chapters_and_photo_sequence_round_trip() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let id = setup(&mut db, "vlog");

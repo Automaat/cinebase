@@ -201,7 +201,7 @@ impl Plan {
             playback += s.play_frames();
         }
         ensure!(playback <= 18000, "maximum preview is ten minutes");
-        self.sound.validate(total)?;
+        self.sound.validate(total, playback)?;
         let timing = crate::timing::Timing::new(self);
         for layer in &self.sound.layers {
             ensure!(

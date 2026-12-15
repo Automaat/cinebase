@@ -13,7 +13,7 @@ use std::{fs, path::Path};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Mix {
-    source: String,
+    pub(super) source: String,
     track: String,
     bpm: Option<f64>,
     aligned: usize,
@@ -194,8 +194,20 @@ fn envelope(plan: &Plan) -> String {
         .iter()
         .filter(|s| s.speech)
         .map(|s| {
-            let a = f64::from(timing.frame(s.at_frame)) / f64::from(FPS);
-            let b = f64::from(timing.frame(s.at_frame + s.frames)) / f64::from(FPS);
+            (
+                timing.frame(s.at_frame),
+                timing.frame(s.at_frame + s.frames),
+            )
+        })
+        .chain(
+            plan.sound
+                .voice
+                .iter()
+                .map(|v| (v.at_frame, v.at_frame + v.frames)),
+        )
+        .map(|(start, end)| {
+            let a = f64::from(start) / f64::from(FPS);
+            let b = f64::from(end) / f64::from(FPS);
             format!("clip(min((t+0.18-{a})/0.18,({b}+0.45-t)/0.45),0,1)")
         })
         .collect::<Vec<_>>();
@@ -250,13 +262,15 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
         tokio::task::spawn_blocking(move || -> Web<_> {
             let file = cut_file(&cache, &data.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
             let align_picture = data.sound.is_none() && data.handles.is_none();
-            if data.source.starts_with("music-")
+            let prior = info(file.parent().ok_or(StatusCode::NOT_FOUND)?);
+            if (data.source.starts_with("music-") && (prior.is_none() || data.sound.is_none()))
                 || data.source.starts_with("graphics-")
                 || (align_picture && data.track.is_empty())
             {
                 return Err(StatusCode::BAD_REQUEST);
             }
-            let mut name = data.track;
+            let mut name = prior.as_ref().map_or(data.track, |mix| mix.track.clone());
+            let original = prior.map_or_else(|| data.source.clone(), |mix| mix.source);
             if name.is_empty()
                 && let Some(file) = cut_file(&cache, &data.source, "vlog.json")
             {
@@ -286,6 +300,14 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             }
             if let Some(sound) = data.sound {
                 plan.sound = sound;
+            }
+            if plan
+                .sound
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.source != original)
+            {
+                return Err(StatusCode::BAD_REQUEST);
             }
             plan.validate(&db).map_err(|_| StatusCode::BAD_REQUEST)?;
             let stamps = plan
@@ -333,7 +355,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             Ok((
                 format!("music-{hash}"),
                 plan,
-                (data.source, name, track),
+                (original, name, track),
                 cfg,
                 cues,
                 stamps,
@@ -361,7 +383,8 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             track: name,
             bpm: grid.map(|g| g.bpm),
             aligned,
-            ducked: track.is_some() && plan.audio.iter().any(|a| a.speech),
+            ducked: track.is_some()
+                && (plan.sound.voice.is_some() || plan.audio.iter().any(|a| a.speech)),
         };
         let root = cache.join("edits");
         let stage = tempfile::tempdir_in(&root)?;
@@ -378,7 +401,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             None
         };
         let title = format!("♫ {}", plan.name);
-        if title.len() <= 200 {
+        if title.len() <= 200 && !plan.name.starts_with("♫ ") {
             plan.name = title
         }
         let file = stage.path().join("plan.json");
@@ -469,6 +492,39 @@ mod tests {
         p.audio[0].speech = false;
         assert_eq!(envelope(&p), "1");
     }
+    #[test]
+    fn duck_over_retimed_speech_and_output_aligned_narration() {
+        let mut p = plan();
+        p.shots[0].speed = vec![crate::timing::Span {
+            source: 96,
+            output: 48,
+        }];
+        p.audio[0].at_frame = 30;
+        p.audio[0].frames = 90;
+        p.sound.voice = Some(crate::sound::voice::Voice {
+            source: "demo".into(),
+            take: format!("0-{}", "a".repeat(64)),
+            start_frame: 0,
+            at_frame: 90,
+            frames: 30,
+            gain_db: 0.,
+        });
+        assert_eq!(
+            align(
+                &mut p,
+                &Grid {
+                    bpm: 120.,
+                    phase: 0.
+                }
+            ),
+            0
+        );
+        assert_eq!(
+            envelope(&p),
+            "1-0.72*min(1,clip(min((t+0.18-0.5)/0.18,(2.4+0.45-t)/0.45),0,1)+clip(min((t+0.18-3)/0.18,(4+0.45-t)/0.45),0,1))"
+        );
+    }
+
     #[test]
     fn duck_over_extended_speech_and_keep_legacy_requests() {
         let legacy: Request =

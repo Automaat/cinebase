@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, time::SystemTime};
 
 pub const SAMPLES: u32 = 48000 / FPS;
+pub mod voice;
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,6 +14,8 @@ pub struct Finish {
     isolate: bool,
     pub target_lufs: Option<i8>,
     pub layers: Vec<Layer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<voice::Voice>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -59,7 +62,11 @@ impl Finish {
         self == &Self::default()
     }
 
-    pub fn validate(&self, total: u32) -> Result<()> {
+    pub fn validate(&self, total: u32, playback: u32) -> Result<()> {
+        if let Some(voice) = &self.voice {
+            // Narration is recorded against the rendered cut, after retiming.
+            voice.validate(playback)?;
+        }
         ensure!(
             self.target_lufs.is_none_or(|v| (-24..=-12).contains(&v)),
             "invalid loudness target"
@@ -79,7 +86,8 @@ impl Finish {
 
     pub fn stamps(&self, cache: &Path) -> Result<Vec<(u64, SystemTime)>> {
         let dir = cache.join("sounds");
-        self.layers
+        let mut stamps = self
+            .layers
             .iter()
             .map(|layer| {
                 ensure!(
@@ -90,7 +98,11 @@ impl Finish {
                 ensure!(meta.is_file(), "not a regular sound file");
                 Ok((meta.len(), meta.modified()?))
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        if let Some(voice) = &self.voice {
+            stamps.push(voice.stamp(cache)?);
+        }
+        Ok(stamps)
     }
 
     pub fn filters(&self, speech: bool) -> String {

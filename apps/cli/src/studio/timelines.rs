@@ -452,10 +452,15 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             }
             plan.validate(db).map_err(|_| invalid)?;
             if doc.locks.contains(&Lock::Audio)
-                && (!plan.audio.is_empty() || !plan.sound.layers.is_empty())
+                && (!plan.audio.is_empty()
+                    || !plan.sound.layers.is_empty()
+                    || plan.sound.voice.is_some())
                 && crate::timing::Timing::new(plan) != original_timing
             {
                 return Err(StatusCode::CONFLICT);
+            }
+            if let Some(voice) = &plan.sound.voice {
+                voice.stamp(cache.ok_or(invalid)?).map_err(|_| invalid)?;
             }
         }
         let mut ids = BTreeSet::new();
