@@ -78,13 +78,15 @@ function toast(text) {
   toastTimer = setTimeout(() => ($("toast").hidden = true), 3000);
 }
 async function api(url, body) {
+  const json = body && JSON.stringify(body);
   const res = await fetch(
     "/api/" + url,
     body
       ? {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Cinebase": "1" },
-          body: JSON.stringify(body),
+          body: json,
+          keepalive: url.endsWith("/timeline") && new Blob([json]).size <= 60000,
         }
       : {},
   );

@@ -8,6 +8,7 @@ mod photos;
 mod projects;
 mod sound;
 mod styles;
+mod timelines;
 use crate::{
     lightroom,
     vision::{Encoder, MODEL},
@@ -566,6 +567,21 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/projects/{trip}", get(projects::list))
+        .route(
+            "/api/projects/{id}/timeline",
+            get(timelines::read)
+                .post(timelines::patch)
+                .layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
+            "/timelines.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/timelines.js"),
+                )
+            }),
+        )
         .route(
             "/api/projects",
             post(projects::save).layer(DefaultBodyLimit::max(256 * 1024)),
