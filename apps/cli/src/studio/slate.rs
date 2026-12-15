@@ -225,6 +225,8 @@ fn choose(format: Format, takes: &mut [Take<'_>], index: &EventIndex) -> Option<
         return None;
     }
     if format == Photo {
+        // Proximity selects the lead-in, aligned capture order determines playback.
+        picked[1..].sort_unstable();
         picked.rotate_left(1);
     }
     if matches!(format, Travel | Vlog | Sequence) {

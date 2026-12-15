@@ -14,13 +14,20 @@ fn moment(end_ms: i64) -> Moment {
 }
 
 fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
+    photo_at(db, path, digest, None)
+}
+
+fn photo_at(db: &mut Catalog, path: &str, digest: &str, captured: Option<String>) -> i64 {
     db.publish_export(
         "local",
         Export {
             path,
             size: 42,
             digest,
-            metadata: Metadata::default(),
+            metadata: Metadata {
+                captured,
+                ..Default::default()
+            },
             image: &[1],
             moment: moment(1),
             model: "fixture",
@@ -30,6 +37,10 @@ fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
 }
 
 fn setup(count: i64) -> Catalog {
+    setup_at(count, |i| format!("2025-01-0{}T10:00:00Z", i / 2 + 1))
+}
+
+fn setup_at(count: i64, captured: impl Fn(i64) -> String) -> Catalog {
     let mut db = Catalog::open(std::path::Path::new(":memory:")).unwrap();
     let mut files = vec![];
     for i in 0..count {
@@ -38,7 +49,7 @@ fn setup(count: i64) -> Catalog {
             .remove(0);
         file.metadata = Some(Metadata {
             camera: Some(format!("Camera {}", i % 2)),
-            captured: Some(format!("2025-01-0{}T10:00:00Z", i / 2 + 1)),
+            captured: Some(captured(i)),
             audio: if i % 2 == 0 {
                 vec!["aac".into()]
             } else {
@@ -74,6 +85,34 @@ fn accept(slate: &Slate, format: Format) -> Approval {
         format,
         approve: true,
     }
+}
+
+#[test]
+fn photo_lead_in_plays_in_capture_order_before_the_reveal() {
+    let mut db = setup_at(3, |i| {
+        format!("2025-01-01T10:00:{:02}Z", [20, 40, 0][i as usize])
+    });
+    let hero = photo_at(
+        &mut db,
+        "end.jpg",
+        &"a".repeat(64),
+        Some("2025-01-01T10:01:00Z".into()),
+    );
+    let slate = generate(&db, 1).unwrap();
+    let story = slate.stories.iter().find(|s| s.format == Photo).unwrap();
+    let order = [3, 1, 2, hero];
+    assert_eq!(
+        story.beats.iter().map(|b| b.asset).collect::<Vec<_>>(),
+        order
+    );
+    let id = create(&db, 1, accept(&slate, Photo)).unwrap();
+    let doc: Value =
+        serde_json::from_str(&db.timeline_document(id, Some(1)).unwrap().unwrap()).unwrap();
+    let plan: Plan = serde_json::from_value(doc["plan"].clone()).unwrap();
+    assert_eq!(
+        plan.shots.iter().map(|s| s.asset).collect::<Vec<_>>(),
+        order
+    );
 }
 
 #[test]
