@@ -9,6 +9,17 @@ function reviewTime(frame) {
     .join(":");
 }
 
+// WebKit can finish an older seek last. Keep only the newest destination
+// while the player decodes a frame, including a request to return to it.
+function seekReviewFrame(video, target) {
+  if (video.seeking) {
+    video.onseeked = () => seekReviewFrame(video, target);
+    return;
+  }
+  video.onseeked = null;
+  if (video.currentTime !== target) video.currentTime = target;
+}
+
 function reviewPlayer(container, versions, path, notes) {
   const pair = element("div", "");
   pair.className = "reviewPair";
@@ -75,7 +86,7 @@ function reviewPlayer(container, versions, path, notes) {
           !video.seeking &&
           Math.abs(video.currentTime - target) > 0.08)
       )
-        video.currentTime = target;
+        seekReviewFrame(video, target);
     }
   }
   function tick() {
@@ -157,6 +168,7 @@ function reviewPlayer(container, versions, path, notes) {
     stopped = true;
     pause();
     for (const { video } of tracks) {
+      video.onseeked = null;
       video.removeAttribute("src");
       video.load();
     }

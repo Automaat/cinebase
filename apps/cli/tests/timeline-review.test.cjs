@@ -19,6 +19,38 @@ const event = (at_frame, frames, start_ms = 0) => ({
   asset: 1,
 });
 
+test("the last note seek wins over a pending pause and step on both players", () => {
+  const seek = vm.runInNewContext(script + "\nseekReviewFrame");
+  const players = [0, 1].map(() => ({
+    seeking: false,
+    frame: 20,
+    get currentTime() {
+      return this.frame / 30;
+    },
+    set currentTime(time) {
+      assert.equal(this.seeking, false);
+      this.seeking = true;
+      this.next = Math.round(time * 30);
+    },
+    settle() {
+      this.frame = this.next;
+      this.seeking = false;
+      this.onseeked?.();
+    },
+  }));
+  for (const video of players) seek(video, 21 / 30);
+  players[0].settle();
+  for (const video of players) {
+    seek(video, 22 / 30);
+    seek(video, 23 / 30);
+    video.settle();
+    assert.equal(video.next, 23);
+    video.settle();
+    assert.equal(video.frame, 23);
+    assert.equal(video.onseeked, null);
+  }
+});
+
 test("note submissions target the original snapshot and clear only the submitted draft", async () => {
   const element = () => ({
     children: [],
