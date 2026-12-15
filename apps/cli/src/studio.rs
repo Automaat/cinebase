@@ -1,4 +1,5 @@
 mod direction;
+mod events;
 mod graphics;
 mod ideas;
 mod lightroom_sync;
@@ -607,6 +608,21 @@ fn router(app: App) -> Router {
         )
         .route("/api/lightroom/save", post(lightroom_sync::save))
         .route("/api/lightroom/sync", post(lightroom_sync::start))
+        .route(
+            "/api/events/{trip}",
+            get(events::list)
+                .post(events::edit)
+                .layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/events.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/events.js"),
+                )
+            }),
+        )
         .route("/api/culls/{trip}", get(culls))
         .route("/api/culls", post(decide_cull))
         .route(
@@ -812,9 +828,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("1.mp4"), b"0123456789").unwrap();
         let mut db = Catalog::open(&dir.path().join("studio.sqlite")).unwrap();
-        db.import(
-            "trip",
-            &cinebase_catalog::inventory("10\0clip.mp4\0".as_bytes()).unwrap(),
+        let mut files = cinebase_catalog::inventory("10\0clip.mp4\0".as_bytes()).unwrap();
+        files[0].metadata = Some(cinebase_catalog::Metadata {
+            gps: Some([12.345678, 56.789123]),
+            ..Default::default()
+        });
+        db.import("trip", &files).unwrap();
+        db.save_trip(
+            &cinebase_catalog::Trip {
+                id: 0,
+                version: 0,
+                name: "Coast".into(),
+                offset: 0,
+                cover: None,
+                collections: ["trip".into()].into(),
+            },
+            None,
         )
         .unwrap();
         db.replace_moments(
@@ -857,6 +886,30 @@ mod tests {
         let local = "127.0.0.1:8787";
         let peer = "127.0.0.1:5000";
         let tail = "100.64.0.1:8787";
+        let events = "/api/events/1";
+        let res = app
+            .clone()
+            .oneshot(request(local, peer, events).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        let timeline: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 8192).await.unwrap())
+                .unwrap();
+        assert_eq!(timeline["map"], json!([[1, 160.0, 80.0]]));
+        assert!(!timeline.to_string().contains("12.345678"));
+        let change =
+            json!({"revision":timeline["revision"],"asset":1,"edit":{"op":"rename","name":"Port"}});
+        for (marker, code) in [("0", 403), ("1", 200), ("1", 409)] {
+            let req = request(local, peer, events)
+                .method(Method::POST)
+                .header("Content-Type", "application/json")
+                .header("X-Cinebase", marker)
+                .body(Body::from(change.to_string()))
+                .unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), code);
+        }
         for (host, ip, status) in [
             (local, peer, 200),
             ("untrusted.local", peer, 403),
