@@ -12,6 +12,7 @@ mod projects;
 mod sound;
 mod styles;
 mod timelines;
+mod voice;
 use crate::{
     lightroom,
     vision::{Encoder, MODEL},
@@ -586,6 +587,20 @@ fn router(app: App) -> Router {
         .route("/api/music", get(music::list).post(music::score))
         .route("/api/sound/{slug}", get(sound::options))
         .route(
+            "/voice.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/voice.js"),
+                )
+            }),
+        )
+        .route(
+            "/api/voice/{source}",
+            post(voice::upload).layer(DefaultBodyLimit::max(crate::sound::voice::LIMIT)),
+        )
+        .route("/api/voice/{source}/{take}", get(voice::audio))
+        .route(
             "/api/vlog",
             post(direction::vlog::create).layer(DefaultBodyLimit::max(16 * 1024)),
         )
@@ -979,6 +994,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn voice_uploads_are_private_immutable_and_bounded() {
+        use crate::sound::voice;
+        use std::fs;
+        let (dir, studio) = test_studio();
+        let edit = dir.path().join("edits/demo");
+        fs::create_dir_all(&edit).unwrap();
+        let plan = json!({"version":1,"name":"Test","shots":[{"asset":1,"start_ms":0,"frames":30}],"audio":[]});
+        fs::write(edit.join("edit.json"), plan.to_string()).unwrap();
+        let app = router(studio.clone());
+        let req = |path: &str| request("127.0.0.1:8787", "127.0.0.1:5682", path);
+        let upload = |at, marker, bytes: Vec<u8>| {
+            app.clone().oneshot(
+                req(&format!("/api/voice/demo?at_frame={at}"))
+                    .method(Method::POST)
+                    .header("X-Cinebase", marker)
+                    .body(Body::from(bytes))
+                    .unwrap(),
+            )
+        };
+        let wav = voice::fixture(15);
+        assert_eq!(
+            upload(0, "0", wav.clone()).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        for (at, data) in [
+            (0, vec![0; wav.len()]),
+            (0, wav[..44].to_vec()),
+            (30, wav.clone()),
+        ] {
+            assert_eq!(
+                upload(at, "1", data).await.unwrap().status(),
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        let mut next = wav.clone();
+        next[46] = 100;
+        for data in [wav.clone(), wav.clone(), next] {
+            assert_eq!(upload(3, "1", data).await.unwrap().status(), StatusCode::OK);
+        }
+        let Json(options) = sound::options(State(studio.clone()), Path("demo".into()))
+            .await
+            .unwrap();
+        assert_eq!(options["takes"].as_array().unwrap().len(), 2);
+        let take = voice::store(dir.path(), "demo", 3, &wav).unwrap();
+        let path = format!("/api/voice/demo/{}", take.id);
+        let res = app
+            .oneshot(req(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        assert_eq!(
+            axum::body::to_bytes(res.into_body(), wav.len())
+                .await
+                .unwrap(),
+            wav
+        );
+        for (source, at, start, len, gain) in [
+            ("demo", 22, 0, 10, 0),
+            ("demo", 0, 10, 6, 0),
+            ("demo", 0, 0, 1, 7),
+            ("demo", 0, 0, 0, 0),
+            ("other", 0, 0, 1, 0),
+        ] {
+            let request = json!({"source":"demo","sound":{"voice":{"source":source,
+                "take":take.id,"at_frame":at,"start_frame":start,"frames":len,"gain_db":gain}}});
+            let result = music::score(
+                State(studio.clone()),
+                Json(serde_json::from_value(request).unwrap()),
+            )
+            .await;
+            assert_eq!(result.unwrap_err(), StatusCode::BAD_REQUEST);
+        }
+        assert!(voice::read(dir.path(), "../demo", &take.id).is_err());
+        assert!(voice::read(dir.path(), "demo", "../other").is_err());
+        let path = dir
+            .path()
+            .join("voice/demo")
+            .join(format!("{}.wav", take.id));
+        fs::write(path, voice::fixture(14)).unwrap();
+        assert!(voice::read(dir.path(), "demo", &take.id).is_err());
+        assert_eq!(
+            fs::read_to_string(edit.join("edit.json")).unwrap(),
+            plan.to_string()
+        );
+    }
+
+    #[tokio::test]
     async fn sound_requests_validate_handles_and_reuse_only_matching_mixes() {
         use std::fs;
         let (dir, app) = test_studio();
@@ -1038,13 +1140,32 @@ mod tests {
         assert_eq!(score(missing).await.unwrap_err(), StatusCode::BAD_REQUEST);
         let request = json!({"source":"vlog-test","sound":{"target_lufs":-20},
             "handles":{"event":0,"lead":15,"tail":0}});
+        fs::write(ready.join("edit.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+        fs::write(
+            ready.join("music.json"),
+            json!({
+                "source":"vlog-test","track":"bed.wav","bpm":null,"aligned":0,"ducked":true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let take =
+            crate::sound::voice::store(cache, "vlog-test", 2, &crate::sound::voice::fixture(6))
+                .unwrap();
+        let remix = json!({"source":legacy,"sound":{"voice":{"source":"vlog-test",
+            "take":take.id,"at_frame":2,"start_frame":1,"frames":5,"gain_db":0}}});
         fs::remove_file(track).unwrap();
+        assert_eq!(
+            score(remix.clone()).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
         assert_eq!(
             score(request.clone()).await.unwrap_err(),
             StatusCode::BAD_REQUEST
         );
         app.jobs.lock().unwrap().directing = Some("busy".into());
         fs::write(cache.join("music/bed.wav"), [1]).unwrap();
+        assert_eq!(score(remix).await.unwrap_err(), StatusCode::CONFLICT);
         assert_eq!(score(request).await.unwrap_err(), StatusCode::CONFLICT);
     }
 

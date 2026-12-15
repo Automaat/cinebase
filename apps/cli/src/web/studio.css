@@ -1780,6 +1780,20 @@ body:has(dialog[open]) {
   gap: 16px;
   margin: 8px 0;
 }
+#voiceTools, #voiceEdit {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+#voiceTools button, #voiceFile {
+  min-height: 44px;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+#voiceRecord, #voiceStatus {
+  color: var(--gold);
+}
 #soundForm select, #soundForm input[type="number"] {
   width: 100%;
   min-width: 0;
