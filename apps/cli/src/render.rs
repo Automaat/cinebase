@@ -135,14 +135,14 @@ fn chapters(plan: &Plan) -> Option<String> {
     Some(meta)
 }
 
-struct Resources<'a> {
-    font: Option<&'a FontArc>,
-    stills: &'a Path,
-    short_cuts: bool,
+pub(crate) struct Resources<'a> {
+    pub(crate) font: Option<&'a FontArc>,
+    pub(crate) stills: &'a Path,
+    pub(crate) short_cuts: bool,
 }
 
 // Concat stores whole microseconds. Round absolute cut points to avoid cumulative drift.
-fn concat_entry(file: &str, at: u32, frames: u32) -> String {
+pub(crate) fn concat_entry(file: &str, at: u32, frames: u32) -> String {
     let micros = |frame| (u64::from(frame) * 1_000_000 + u64::from(FPS / 2)) / u64::from(FPS);
     let duration = micros(at + frames) - micros(at);
     format!(
@@ -153,6 +153,13 @@ fn concat_entry(file: &str, at: u32, frames: u32) -> String {
 }
 
 impl Render {
+    pub(crate) fn viewfinder(plan: &Plan, i: usize) -> bool {
+        plan.shots
+            .get(i + 1)
+            .and_then(|next| next.reveal.as_ref())
+            .is_some_and(|r| r.viewfinder)
+    }
+
     fn source(&self, id: i64) -> PathBuf {
         self.masters
             .as_ref()
@@ -160,7 +167,7 @@ impl Render {
             .join(format!("{id}.mp4"))
     }
 
-    fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
+    pub(crate) fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
         let mut checked = std::collections::HashSet::new();
         for id in plan
             .shots
@@ -198,7 +205,7 @@ impl Render {
         Ok(())
     }
 
-    fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
+    pub(crate) fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
         let mut cmd = ffmpeg();
         let mut filters = Vec::new();
         let mut pads = String::new();
@@ -296,7 +303,7 @@ impl Render {
         Ok(())
     }
 
-    fn segment(
+    pub(crate) fn segment(
         &self,
         db: &Catalog,
         s: &Shot,
@@ -446,11 +453,7 @@ impl Render {
         let mut at = 0;
         for (i, s) in plan.shots.iter().enumerate() {
             let file = format!("{i:03}.mp4");
-            let viewfinder = plan
-                .shots
-                .get(i + 1)
-                .and_then(|next| next.reveal.as_ref())
-                .is_some_and(|r| r.viewfinder);
+            let viewfinder = Self::viewfinder(plan, i);
             self.segment(db, s, &shots.join(&file), dimensions, resources, viewfinder)
                 .with_context(|| format!("render {name} shot {i}, capture {}", s.asset))?;
             list.push_str(&concat_entry(&file, at, s.play_frames()));

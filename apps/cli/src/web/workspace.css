@@ -652,6 +652,50 @@ main,
   min-height: 44px;
   max-width: 100%;
 }
+.timelineReview {
+  margin: 10px 0;
+  min-width: 0;
+}
+.timelineReview :is(textarea, input, select, pre) {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid #ffffff24;
+  border-radius: 8px;
+  background: #141518;
+  color: inherit;
+  font-size: 16px;
+}
+.timelineReview :is(textarea, input[type="range"]) {
+  display: block;
+  width: 100%;
+}
+.timelineReview :is(pre, button) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.timelineReview button {
+  background: #ffffff0d;
+}
+.timelineReview .reviewPair {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+.reviewPair figure {
+  margin: 0;
+}
+.reviewPair video {
+  display: block;
+  width: 100%;
+  max-height: 45vh;
+  background: #080808;
+}
+.timelineReview output {
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+}
 .timing {
   padding: 8px 0;
 }
