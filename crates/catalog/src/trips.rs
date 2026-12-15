@@ -80,6 +80,15 @@ impl Catalog {
             ensure!(updated == 1, "trip changed");
             trip.id
         };
+        let linked: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM lightroom_links WHERE trip=?)",
+            [id],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            !linked || trip.collections.contains(&format!("lightroom-mcp-{id}")),
+            "managed Lightroom source"
+        );
         for source in &trip.collections {
             if Some(source.as_str()) != watch {
                 let known = tx.query_row(

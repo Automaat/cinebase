@@ -15,7 +15,7 @@ tempfile.workspace = true
 jpeg-encoder = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ab_glyph = "0.2"
-rmcp = { version = "3", features = ["transport-io"] }
+rmcp = { version = "3", features = ["transport-io", "transport-child-process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 axum = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }

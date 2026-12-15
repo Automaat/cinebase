@@ -1,6 +1,7 @@
 mod direction;
 mod graphics;
 mod ideas;
+mod lightroom_sync;
 mod music;
 mod photos;
 mod projects;
@@ -47,6 +48,9 @@ pub struct Options {
     exports: Option<PathBuf>,
     #[arg(long, default_value = "lightroom")]
     collection: String,
+    /// Absolute path to a trusted Lightroom MCP stdio launcher
+    #[arg(long, requires = "cache")]
+    lightroom_mcp: Option<PathBuf>,
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
@@ -57,6 +61,7 @@ struct Studio {
     tracks: crate::visuals::tracking::Tracks,
     fonts: Vec<crate::typography::Typeface>,
     study: crate::study::Report,
+    lightroom_busy: Mutex<Option<i64>>,
     styling: Mutex<()>,
     photography: Mutex<()>,
     path: PathBuf,
@@ -197,7 +202,7 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
             .filter_map(|i| Some((i.id, sources.get(&i.collection)?.day(i)?)))
             .collect::<std::collections::BTreeMap<_, _>>();
         Ok(Json(json!({
-            "trips":trips,"days":days,"watch":watch_source(&app),"items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
+            "lightroomAvailable":app.options.lightroom_mcp.is_some(),"trips":trips,"days":days,"watch":watch_source(&app),"items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
             "sync":report, "semantic":app.options.model.is_some(),"typography":!app.fonts.is_empty()
         })))
     })
@@ -595,6 +600,13 @@ fn router(app: App) -> Router {
                 )
             }),
         )
+        .route("/api/lightroom/{trip}", get(lightroom_sync::status))
+        .route(
+            "/api/lightroom/collections",
+            post(lightroom_sync::collections),
+        )
+        .route("/api/lightroom/save", post(lightroom_sync::save))
+        .route("/api/lightroom/sync", post(lightroom_sync::start))
         .route("/api/culls/{trip}", get(culls))
         .route("/api/culls", post(decide_cull))
         .route(
@@ -649,6 +661,16 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             && options.peer.iter().copied().all(allowed),
         "expected a fixed port and Tailscale IPv4 addresses"
     );
+    ensure!(
+        !options.collection.starts_with("lightroom-mcp-"),
+        "reserved Lightroom source"
+    );
+    if let Some(exe) = &options.lightroom_mcp {
+        ensure!(
+            exe.is_absolute() && exe.is_file(),
+            "expected an absolute Lightroom MCP launcher path"
+        );
+    }
     let fonts = options
         .cache
         .as_ref()
@@ -692,6 +714,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         }
     }
     let app = Arc::new(Studio {
+        lightroom_busy: Mutex::default(),
         visuals,
         tracks,
         study,
@@ -718,6 +741,9 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .block_on(async {
             let routes = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
             let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+            if options.lightroom_mcp.is_some() {
+                tokio::spawn(lightroom_sync::schedule(app.clone()));
+            }
             if let Some(ip) = options.tail_ip {
                 let remote = routes.clone();
                 let port = options.port;
@@ -805,6 +831,7 @@ mod tests {
         )
         .unwrap();
         let app = router(Arc::new(Studio {
+            lightroom_busy: Mutex::default(),
             fonts: vec![],
             study: Default::default(),
             visuals: Default::default(),
@@ -823,6 +850,7 @@ mod tests {
                 model: None,
                 exports: None,
                 collection: "edits".into(),
+                lightroom_mcp: None,
                 cache: Some(dir.path().to_owned()),
             },
         }));

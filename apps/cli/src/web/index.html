@@ -269,8 +269,35 @@
         Nowe pliki z tych źródeł trafią do wyjazdu automatycznie. Odznaczenie
         źródła pozostawi pliki w bibliotece.
       </p>
+      <button id="lrOpen" type="button" hidden>Lightroom Classic</button>
       <p id="tripProblem" role="status"></p>
       <button id="tripSave" class="accent">Zapisz wyjazd</button>
+    </form>
+  </dialog>
+  <dialog id="lrDialog" aria-label="Lightroom Classic">
+    <form id="lrForm">
+      <div class="viewerTop">
+        <strong>Lightroom Classic</strong>
+        <button
+          type="button"
+          id="lrClose"
+          data-icon="close"
+          aria-label="Zamknij"
+        ></button>
+      </div>
+      <p id="lrTrip"></p>
+      <button type="button" id="lrFetch">Pobierz kolekcje z Maca</button>
+      <label>Kolekcja<select required id="lrAlbum"></select></label>
+      <label>Minimalna ocena<select id="lrStars"></select></label>
+      <label>Jakość JPEG<select id="lrQuality"></select></label>
+      <label>Synchronizacja<select id="lrMinutes"></select></label>
+      <p>
+        Otwórz Classic na Macu i poczekaj na synchronizację z telefonu. Zdjęcia
+        usunięte z kolekcji lub ocenione niżej zostaną w wyjeździe.
+      </p>
+      <div id="lrStatus" role="status"></div>
+      <button id="lrRun" class="accent">Zapisz i synchronizuj</button>
+      <button id="lrSave">Zapisz ustawienia</button>
     </form>
   </dialog>
   <dialog id="viewer">

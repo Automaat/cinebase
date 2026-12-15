@@ -34,7 +34,15 @@ pub fn sync(
             report.unchanged += 1;
             continue;
         }
-        match import(db, collection, &root, file.path(), model, &mut encoder) {
+        match import(
+            db,
+            collection,
+            &root,
+            file.path(),
+            model,
+            &mut encoder,
+            None,
+        ) {
             Ok(changed) => {
                 previous.insert(file.path().to_string(), stamp);
                 if changed {
@@ -70,13 +78,14 @@ fn embedded_xmp(mut data: &[u8], meta: &mut Metadata) {
     }
 }
 
-fn import(
+pub(super) fn import(
     db: &mut Catalog,
     collection: &str,
     root: &Path,
     name: &str,
     model: Option<&Path>,
     encoder: &mut Option<Encoder>,
+    stars: Option<u8>,
 ) -> Result<bool> {
     let path = root.join(name);
     ensure!(
@@ -96,7 +105,7 @@ fn import(
     } else {
         "rgb-grid-v1"
     };
-    if db.export_current(collection, name, &digest, backend)? {
+    if stars.is_none() && db.export_current(collection, name, &digest, backend)? {
         return Ok(false);
     }
     // Decode an immutable snapshot, including during an in-place Lightroom export.
@@ -105,6 +114,9 @@ fn import(
     fs::write(&snapshot, &bytes)?;
     let mut metadata = probe(&snapshot, "photo")?;
     embedded_xmp(&bytes, &mut metadata);
+    if let Some(value) = stars {
+        metadata.rating = Some(i32::from(value));
+    }
     let output = Command::new("ffmpeg")
         .args([
             "-nostdin",

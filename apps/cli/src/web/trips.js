@@ -233,6 +233,8 @@ function editTrip(trip, source) {
   $("tripDialogTitle").textContent = trip
     ? "Ustawienia wyjazdu"
     : "Nowy wyjazd";
+  $("lrOpen").hidden = !trip || !state.lightroomAvailable;
+  $("lrOpen").onclick = () => openLightroom(trip);
   $("tripName").value = trip?.name || "";
   $("tripProblem").textContent = "";
   const assigned = new Set(
@@ -253,10 +255,11 @@ function editTrip(trip, source) {
       input.type = "checkbox";
       input.checked = trip ? trip.collections.includes(name) : name === source;
       input.value = name;
+      input.disabled = input.checked && name === "lightroom-mcp-" + trip?.id;
       const count = state.archive.filter((i) => i.collection === name).length;
       row.append(
         input,
-        element("span", name),
+        element("span", input.disabled ? "Lightroom Classic" : name),
         element("small", count || "Czeka na pliki"),
       );
       return row;
@@ -318,4 +321,169 @@ function initTrips() {
   $("tripEdit").onclick = () => editTrip(state.trip);
   $("tripCancel").onclick = () => $("tripDialog").close();
   window.addEventListener("hashchange", navigateTrips);
+}
+
+function openLightroom(trip) {
+  const dialog = $("lrDialog"),
+    form = $("lrForm"),
+    message = $("lrStatus"),
+    album = $("lrAlbum"),
+    fetchAlbums = $("lrFetch");
+  let link,
+    catalog,
+    timer,
+    closed = false,
+    saving = false;
+  function choices(select, values, format, selected) {
+    select.replaceChildren(...values.map((v) => new Option(format(v), v)));
+    if (!values.includes(selected))
+      select.add(new Option(format(selected), selected));
+    select.value = selected;
+  }
+  function lock(busy) {
+    fetchAlbums.disabled = busy;
+    $("lrRun").disabled = $("lrSave").disabled = busy || !album.value;
+    for (const select of form.querySelectorAll("select"))
+      select.disabled = busy;
+  }
+  function problem(error) {
+    message.textContent =
+      error.status === 409
+        ? "Import trwa lub ustawienia się zmieniły. Otwórz panel ponownie."
+        : "Sprawdź połączenie z komputerem, otwórz Lightroom Classic i włącz aktualną wtyczkę MCP.";
+  }
+  async function refresh(initial = false) {
+    try {
+      const data = await api("lightroom/" + trip.id);
+      if (closed) return;
+      if (initial) {
+        link = data.link;
+        catalog = link?.catalog;
+        if (link) album.replaceChildren(new Option(link.album, link.album));
+        choices(
+          $("lrStars"),
+          [0, 1, 2, 3, 4, 5],
+          (v) => (v ? "★".repeat(v) : "Wszystkie"),
+          link?.stars ?? 3,
+        );
+        choices(
+          $("lrQuality"),
+          [85, 90, 95, 100],
+          (v) => v + "%",
+          link?.quality ?? 95,
+        );
+        choices(
+          $("lrMinutes"),
+          [0, 5, 15, 30, 60],
+          (v) => (v ? "Co " + v + " min" : "Tylko ręcznie"),
+          link?.minutes ?? 5,
+        );
+      }
+      if (data.busy) {
+        message.textContent = data.running
+          ? "Importuję zdjęcia…"
+          : "Lightroom jest zajęty…";
+        timer = setTimeout(() => refresh(), 1500);
+        return;
+      }
+      if (link?.version !== data.link?.version) throw { status: 409 };
+      message.textContent =
+        data.link?.report ||
+        (link
+          ? "Ustawienia zapisane."
+          : "Wybierz kolekcję z otwartego katalogu.");
+      if (data.link?.success)
+        message.textContent +=
+          " · Ostatni udany import " +
+          new Date(data.link.success * 1000).toLocaleString("pl-PL");
+      lock(false);
+    } catch (error) {
+      if (!closed) problem(error);
+    }
+  }
+  $("lrTrip").textContent = trip.name;
+  album.replaceChildren();
+  message.textContent = "Wczytuję…";
+  lock(true);
+  dialog.oncancel = (e) => {
+    if (saving) e.preventDefault();
+  };
+  $("lrClose").onclick = () => {
+    if (!saving) dialog.close();
+  };
+  dialog.onclose = () => {
+    closed = true;
+    clearTimeout(timer);
+  };
+  fetchAlbums.onclick = async () => {
+    lock(true);
+    message.textContent = "Pobieram kolekcje…";
+    try {
+      const data = await api("lightroom/collections", {});
+      if (closed) return;
+      const selected =
+        catalog === data.catalog && data.albums.includes(album.value)
+          ? album.value
+          : "";
+      catalog = data.catalog;
+      choices(
+        album,
+        ["", ...data.albums],
+        (v) => v || "Wybierz kolekcję",
+        selected,
+      );
+      message.textContent = !data.albums.length
+        ? "Brak kolekcji w tym katalogu."
+        : link && link.catalog !== catalog
+          ? "W Classic otwarto inny katalog. Wybór kolekcji zmieni powiązanie."
+          : "";
+    } catch (error) {
+      if (!closed) problem(error);
+    } finally {
+      if (!closed) lock(false);
+    }
+  };
+  album.onchange = () => lock(false);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const settings = {
+      trip: trip.id,
+      version: link?.version ?? 0,
+      catalog,
+      album: album.value,
+      minutes: Number($("lrMinutes").value),
+      stars: Number($("lrStars").value),
+      quality: Number($("lrQuality").value),
+    };
+    lock(true);
+    saving = true;
+    try {
+      if (Object.keys(settings).some((k) => settings[k] !== link?.[k])) {
+        link = await api("lightroom/save", settings);
+        if (!settings.version) {
+          trip.version++;
+          const name = "lightroom-mcp-" + trip.id;
+          trip.collections.push(name);
+          const input = document.createElement("input"),
+            row = element("label", "");
+          input.type = "checkbox";
+          input.checked = input.disabled = true;
+          input.value = name;
+          row.append(input, element("span", "Lightroom Classic"));
+          $("tripSources").append(row);
+          $("tripProblem").textContent = "";
+        }
+      }
+      if (e.submitter === $("lrRun"))
+        await api("lightroom/sync", { trip: trip.id, version: link.version });
+      await refresh();
+    } catch (error) {
+      problem(error);
+      lock(false);
+    } finally {
+      saving = false;
+    }
+  };
+  dialog.showModal();
+  refresh(true);
 }
