@@ -94,6 +94,8 @@ impl Catalog {
     pub fn read_view(path: &Path) -> Result<Self> {
         let db = Self::read_only(path)?;
         db.0.execute_batch("BEGIN DEFERRED")?;
+        // BEGIN alone leaves the snapshot unpinned between online backup steps.
+        db.0.query_row("SELECT 1 FROM sqlite_schema LIMIT 1", [], |_| Ok(()))?;
         Ok(db)
     }
 

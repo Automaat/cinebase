@@ -117,6 +117,8 @@ cinebase --db /private/catalog.sqlite studio --cache /private/cache --backup-dir
 
 ### Recover into a separate directory
 
+Relative font and LUT paths are preserved. Start Studio from the original working directory or adjust those paths before rendering. If a process was killed, inspect the backup directory and restore parent for private `.cinebase-stage-*` directories and the backup directory for `.cinebase-partial-*` files. Retention excludes these. Remove only confirmed leftovers when no backup or restore is running.
+
 Use only a trusted archive. Checksums detect corruption and do not authenticate the sender. Set `ARCHIVE` to the complete path printed by the backup command, without JSON quotes. Choose a new directory under a trusted local parent.
 
 ```sh

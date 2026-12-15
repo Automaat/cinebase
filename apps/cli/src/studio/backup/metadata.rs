@@ -60,19 +60,23 @@ fn private_fields(value: &Value) -> bool {
 }
 
 fn validate(name: &str, bytes: &[u8]) -> Result<()> {
+    if name == "cache/director.json" {
+        // Config rejects unknown fields. LUT keys are user labels, not field names.
+        let config: super::super::ideas::Config = serde_json::from_slice(bytes)?;
+        ensure!(
+            std::iter::once(&config.caption_font)
+                .chain(config.luts.values())
+                .all(|p| !p.to_string_lossy().contains("://")),
+            "expected local font and LUT paths"
+        );
+        return Ok(());
+    }
     let value: Value = serde_json::from_slice(bytes)?;
     ensure!(
         !private_fields(&value),
         "unexpected credential field in Studio metadata"
     );
     match name {
-        "cache/director.json" => {
-            let config: super::super::ideas::Config = serde_json::from_value(value)?;
-            ensure!(
-                config.caption_font.is_absolute() && config.luts.values().all(|p| p.is_absolute()),
-                "expected local font and LUT paths"
-            );
-        }
         "cache/typefaces.json" => {
             for font in value
                 .as_array()
@@ -82,9 +86,7 @@ fn validate(name: &str, bytes: &[u8]) -> Result<()> {
                     font.as_object().is_some_and(|o| o
                         .keys()
                         .all(|k| matches!(k.as_str(), "name" | "path" | "face")))
-                        && font["path"]
-                            .as_str()
-                            .is_some_and(|p| Path::new(p).is_absolute()),
+                        && font["path"].as_str().is_some_and(|p| !p.contains("://")),
                     "invalid typeface settings"
                 );
             }

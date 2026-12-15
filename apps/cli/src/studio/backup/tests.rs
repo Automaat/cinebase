@@ -17,6 +17,42 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Create) {
 }
 
 #[test]
+fn studio_labels_and_relative_paths_round_trip_without_credentials() -> Result<()> {
+    let (dir, path, job) = fixture();
+    let cache = job.cache.as_ref().unwrap();
+    let config = br#"{"caption_font":"fonts/a.ttf","luts":{"Secret Lagoon":"luts/a.cube"}}"#;
+    let fonts = br#"[{"name":"A","path":"fonts/a.ttf"}]"#;
+    fs::write(cache.join("director.json"), config)?;
+    fs::write(cache.join("typefaces.json"), fonts)?;
+    let archive = job.run(&path)?;
+    let dest = dir.path().join("restore");
+    restore(&archive, &dest)?;
+    assert_eq!(fs::read(dest.join("cache/director.json"))?, config);
+    assert_eq!(fs::read(dest.join("cache/typefaces.json"))?, fonts);
+    fs::write(
+        cache.join("director.json"),
+        br#"{"caption_font":"https://user:pass@example.invalid/a.ttf"}"#,
+    )?;
+    assert!(job.run(&path).is_err());
+    assert!(archive.is_file());
+    Ok(())
+}
+
+#[test]
+fn snapshot_is_pinned_before_another_connection_commits() -> Result<()> {
+    let (dir, path, _) = fixture();
+    let mut writer = Catalog::open(&path)?;
+    let view = Catalog::read_view(&path)?;
+    let trip = serde_json::from_value(json!({"name":"New trip","offset":0,"collections":[]}))?;
+    writer.save_trip(&trip, None)?;
+    let copy = dir.path().join("snapshot.sqlite");
+    view.snapshot(&copy)?;
+    assert!(Catalog::read_only(&copy)?.trips()?.is_empty());
+    assert_eq!(writer.trips()?.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     let (dir, path, job) = fixture();
     let cache = job.cache.as_ref().unwrap();

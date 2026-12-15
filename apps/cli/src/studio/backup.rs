@@ -103,6 +103,7 @@ fn private_directory(path: &Path) -> Result<()> {
 
 fn private_stage(parent: &Path) -> Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
+    builder.prefix(".cinebase-stage-");
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     Ok(builder.tempdir_in(parent)?)
@@ -266,13 +267,15 @@ impl Create {
         let stage = private_stage(root)?;
         let snapshot = stage.path().join(DATABASE);
         let files = metadata::collect(cache)?;
-        Catalog::read_only(db)?.snapshot(&snapshot)?;
+        Catalog::read_view(db)?.snapshot(&snapshot)?;
         ensure!(
             files == metadata::collect(cache)?,
             "project files changed during backup, retry"
         );
         Catalog::verify_snapshot(&snapshot)?;
-        let mut temp = tempfile::NamedTempFile::new_in(root)?;
+        let mut temp = tempfile::Builder::new()
+            .prefix(".cinebase-partial-")
+            .tempfile_in(root)?;
         let mut zip = ZipWriter::new(temp.as_file_mut());
         let opts = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored)
