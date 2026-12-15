@@ -9,14 +9,42 @@ fn preview(db: &Catalog, moment: i64) -> Option<GrayImage> {
     Some(image.thumbnail(160, 160).into_luma8())
 }
 
+// Indexed frames are stretched to a square. Preserve the proxy's geometry at the cut.
+fn proxy_frame(path: &FsPath, ms: i64) -> Option<GrayImage> {
+    let mut cmd = crate::render::ffmpeg();
+    crate::render::input(&mut cmd, path, ms);
+    let output = cmd
+        .args([
+            "-map",
+            "0:V:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=160:160:force_original_aspect_ratio=decrease,format=gray",
+            "-c:v",
+            "png",
+            "-threads",
+            "1",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(image::load_from_memory(&output.stdout).ok()?.into_luma8())
+}
+
 // Compare the layout of light and dark regions, ignoring global exposure changes.
 fn focus(photo: &GrayImage, frame: &GrayImage) -> u32 {
     let width = (frame.height() * 9 / 16).clamp(1, frame.width());
     let height = (frame.width() * 16 / 9).clamp(1, frame.height());
     let target = resize(photo, 9, 16, FilterType::Triangle);
     let mut best = (i64::MAX, 50);
-    for step in 0..=16 {
-        let x = (frame.width() - width) * step / 16;
+    for step in 0..=32 {
+        let x = (frame.width() - width) * step / 32;
         let region =
             image::imageops::crop_imm(frame, x, (frame.height() - height) / 2, width, height);
         let sample = resize(&region.to_image(), 9, 16, FilterType::Triangle);
@@ -45,6 +73,39 @@ fn composition_follows_a_subject_left_of_center() {
     image::imageops::overlay(&mut frame, &target, 0, 0);
     assert_eq!(focus(&target, &frame), 18);
     assert_eq!(focus(&target, &GrayImage::new(25, 16)), 50);
+}
+
+#[test]
+fn square_index_targets_match_real_portrait_windows_at_the_right_edge() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proxy.mp4");
+    let mut cmd = crate::render::ffmpeg();
+    cmd.args(["-f", "lavfi", "-i",
+        "color=c=0x204080:size=1280x720:rate=30:duration=1,drawbox=x=880:y=150:w=300:h=450:c=yellow:t=fill",
+        "-c:v", "libx264", "-pix_fmt","yuv420p"]).arg(&path);
+    crate::render::run(&mut cmd).unwrap();
+    let frame = proxy_frame(&path, 500).unwrap();
+    assert_eq!(frame.dimensions(), (160, 90));
+    for (x, expected) in [(826, 80), (874, 84)] {
+        let crop = GrayImage::from_fn(406, 720, |i, j| {
+            image::Luma([
+                if (880..1180).contains(&(x + i)) && (150..600).contains(&j) {
+                    226
+                } else {
+                    60
+                },
+            ])
+        });
+        let square = resize(&crop, 224, 224, FilterType::Triangle);
+        assert!(focus(&square, &frame).abs_diff(expected) <= 2);
+    }
 }
 
 pub(super) fn suggest(
@@ -112,10 +173,6 @@ pub(super) fn suggest(
     let mut candidates = vec![];
     for (_, item, gap, visual, center, exact) in clips.into_iter().take(12) {
         let moment = db.closest_moment(item.id, center)?;
-        let focus = target
-            .as_ref()
-            .zip(preview(db, moment))
-            .map_or(50, |(a, b)| focus(a, &b));
         // Keep enough context to review a match near the first frame.
         let end = if exact {
             (center + 34).max(1000)
@@ -125,6 +182,17 @@ pub(super) fn suggest(
         .min(item.duration);
         let frames = (end * i64::from(FPS) / 1000).min(90);
         let start = end - (frames * 1000 + 15) / 30;
+        let focus = target
+            .as_ref()
+            .and_then(|photo| {
+                let path = app.cache(item.id, "mp4")?;
+                let last = start + (frames - 1) * 1000 / i64::from(FPS);
+                Some(focus(
+                    photo,
+                    &proxy_frame(&path, last.min(item.duration - 70))?,
+                ))
+            })
+            .unwrap_or(50);
         let mut lines = phrases(item.id, &db.speech(item.id)?, &[]);
         lines.retain(|l| l.frames <= 12 * FPS);
         lines.sort_by_key(|l| l.start_ms.abs_diff(center));

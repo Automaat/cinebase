@@ -258,7 +258,13 @@ fn finish_uses_verified_export_and_keeps_source_out_of_bundle() {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let request = json!({"source":result.0["slug"], "sound":{"target_lufs":-18}});
+            let slug = result.0["slug"].as_str().unwrap();
+            let voice =
+                crate::sound::voice::store(dir.path(), slug, 0, &crate::sound::voice::fixture(30))
+                    .unwrap();
+            let request = json!({"source":slug, "sound":{"target_lufs":-18,"voice":{
+                "source":slug,"take":voice.id,"start_frame":0,"at_frame":0,"frames":30,"gain_db":0
+            }}});
             let Json(job) = crate::studio::music::score(
                 State(app.clone()),
                 Json(serde_json::from_value(request).unwrap()),
