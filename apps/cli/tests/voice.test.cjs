@@ -13,8 +13,9 @@ function studio(secure, getUserMedia) {
     add() {}, replaceChildren() {}, reportValidity() { return true; },
   };
   const uploads = [];
-  const preview = { currentTime: 1.25, pause() {}, muted: false, play: async () => {},
-    addEventListener() {}, removeEventListener() {} };
+  const preview = Object.assign(new EventTarget(), {
+    currentTime: 1.25, pause() {}, muted: false, play: async () => {},
+  });
   const context = {
     $, musicJob: null, preview, Blob, setTimeout, clearTimeout,
     navigator: { mediaDevices: { getUserMedia } },
@@ -144,6 +145,52 @@ test("a completed mix cannot interrupt a new recording", async () => {
   $("voiceRecord").onclick();
   await new Promise(setImmediate);
   assert.equal(uploads.length, 1);
+});
+
+test("graphics completion leaves the recorder and review playhead alone", async () => {
+  const { $, desk, context, uploads, preview } = studio(true, async () => ({ getTracks: () => [] }));
+  $("revision").value = "demo";
+  $("artTitle").value = "Title";
+  $("artKicker").value = "";
+  $("artLab").close = () => {};
+  let finish, switches = 0;
+  const job = new Promise(resolve => finish = resolve);
+  Object.assign(context, {
+    narration: desk, musicCuts: [], api: () => job,
+    waitForEdit: async () => [{ slug: "graphics-test" }],
+    switchCut: () => switches++,
+  });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/web/graphics.js"), "utf8"), context);
+  const render = $("artForm").onsubmit({ preventDefault() {} });
+  await $("voiceRecord").onclick();
+  const position = preview.currentTime;
+  finish({ id: "graphics-test" });
+  await render;
+  assert.match($("artStatus").textContent, /Gotowe/);
+  assert.equal(switches, 0);
+  assert.equal(preview.currentTime, position);
+  assert.equal(desk.busy(), true);
+  $("voiceRecord").onclick();
+  await new Promise(setImmediate);
+  assert.equal(uploads.length, 1);
+});
+
+test("picture interruptions finish the take at the original position", async () => {
+  for (const event of ["seeking", "pause", "emptied", "waiting", "ended"]) {
+    let stops = 0;
+    const { $, preview, desk, uploads } = studio(true, async () => ({
+      getTracks: () => [{ stop() { stops++; } }],
+    }));
+    await $("voiceRecord").onclick();
+    preview.currentTime = 0;
+    preview.dispatchEvent(new Event(event));
+    preview.dispatchEvent(new Event("pause"));
+    await new Promise(setImmediate);
+    assert.equal(stops, 1);
+    assert.equal(desk.busy(), false);
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].url, "/api/voice/demo?at_frame=38");
+  }
 });
 
 test("recording waits for playback and a cancelled start releases the microphone", async () => {

@@ -167,12 +167,13 @@ const narration = (() => {
       const recorder = new MediaRecorder(stream);
       const chunks = [];
       const muted = preview.muted;
+      const interruptions = ["ended", "pause", "seeking", "emptied", "waiting"];
       let timer, started = false;
       function stop() {
         if (recording?.stop !== stop) return;
         recording = null;
         clearTimeout(timer);
-        preview.removeEventListener("ended", stop);
+        for (const event of interruptions) preview.removeEventListener(event, stop);
         preview.pause();
         preview.muted = muted;
         if (started && recorder.state !== "inactive") recorder.stop();
@@ -192,7 +193,6 @@ const narration = (() => {
       permission = null;
       recording = { stop };
       preview.muted = true;
-      preview.addEventListener("ended", stop);
       status.textContent = "Uruchamianie podglądu…";
       controls();
       try {
@@ -200,6 +200,7 @@ const narration = (() => {
         if (recording?.stop !== stop) return;
         recorder.start();
         started = true;
+        for (const event of interruptions) preview.addEventListener(event, stop);
       } catch {
         if (recording?.stop !== stop) return;
         stop();
