@@ -1065,13 +1065,32 @@ mod tests {
         assert_eq!(score(missing).await.unwrap_err(), StatusCode::BAD_REQUEST);
         let request = json!({"source":"vlog-test","sound":{"target_lufs":-20},
             "handles":{"event":0,"lead":15,"tail":0}});
+        fs::write(ready.join("edit.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+        fs::write(
+            ready.join("music.json"),
+            json!({
+                "source":"vlog-test","track":"bed.wav","bpm":null,"aligned":0,"ducked":true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let take =
+            crate::sound::voice::store(cache, "vlog-test", 2, &crate::sound::voice::fixture(6))
+                .unwrap();
+        let remix = json!({"source":legacy,"sound":{"voice":{"source":"vlog-test",
+            "take":take.id,"at_frame":2,"start_frame":1,"frames":5,"gain_db":0}}});
         fs::remove_file(track).unwrap();
+        assert_eq!(
+            score(remix.clone()).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
         assert_eq!(
             score(request.clone()).await.unwrap_err(),
             StatusCode::BAD_REQUEST
         );
         app.jobs.lock().unwrap().directing = Some("busy".into());
         fs::write(cache.join("music/bed.wav"), [1]).unwrap();
+        assert_eq!(score(remix).await.unwrap_err(), StatusCode::CONFLICT);
         assert_eq!(score(request).await.unwrap_err(), StatusCode::CONFLICT);
     }
 

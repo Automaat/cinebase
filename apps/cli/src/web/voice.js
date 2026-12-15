@@ -55,11 +55,12 @@ const narration = (() => {
     play.textContent = "Odsłuchaj głos";
   }
   function reset() {
+    recording?.stop();
     data = null;
     permission = null;
     stopPlay();
-    recording?.stop();
     pending = false;
+    status.textContent = "";
   }
   function edit() {
     if (!take.value) return null;
@@ -95,10 +96,12 @@ const narration = (() => {
     gain.value = settings.gain_db ?? 0;
     bounds();
   }
+  function addChoice(item, index) {
+    take.add(new Option("Próba " + (index + 1) + " · " + seconds(item.frames) + " s", item.id));
+  }
   function choices(id) {
     take.replaceChildren(new Option("Bez narracji", ""));
-    data.takes.forEach((item, index) =>
-      take.add(new Option("Próba " + (index + 1) + " · " + seconds(item.frames) + " s", item.id)));
+    data.takes.forEach(addChoice);
     select(id);
   }
   function load(options) {
@@ -114,25 +117,33 @@ const narration = (() => {
     return fields.every((field) => field.reportValidity());
   }
   async function save(session, blob, frame) {
-    if (data !== session) return;
-    pending = true;
-    controls();
-    status.textContent = "Zapisywanie próby…";
+    // A cut switch ends the recording, but the take belongs to its original cut.
+    if (data === session) {
+      pending = true;
+      controls();
+      status.textContent = "Zapisywanie próby…";
+    }
     try {
       const body = await voiceWave(blob);
-      if (data !== session) return;
       const response = await fetch("/api/voice/" + session.source + "?at_frame=" + frame, {
         method: "POST", headers: { "Content-Type": "audio/wav", "X-Cinebase": "1" }, body,
       });
       if (!response.ok) throw Error();
       const item = await response.json();
-      if (data !== session) return;
+      if (data !== session) {
+        if (data?.source === session.source && !data.takes.some((v) => v.id === item.id)) {
+          data.takes.push(item);
+          addChoice(item, data.takes.length - 1);
+        }
+        return;
+      }
       if (!data.takes.some((v) => v.id === item.id)) data.takes.push(item);
       choices(item.id);
       status.textContent = "Próba zapisana. Sprawdź początek i długość.";
     } catch {
       if (data === session)
         status.textContent = "Nie zapisano próby. Sprawdź połączenie i plik audio (mono lub stereo, do 10 min i 64 MB).";
+      else toast("Nie udało się zapisać próby narracji.");
     } finally {
       if (data === session) {
         pending = false;
@@ -156,7 +167,7 @@ const narration = (() => {
       const recorder = new MediaRecorder(stream);
       const chunks = [];
       const muted = preview.muted;
-      let timer;
+      let timer, started = false;
       function stop() {
         if (recording?.stop !== stop) return;
         recording = null;
@@ -164,7 +175,11 @@ const narration = (() => {
         preview.removeEventListener("ended", stop);
         preview.pause();
         preview.muted = muted;
-        if (recorder.state !== "inactive") recorder.stop();
+        if (started && recorder.state !== "inactive") recorder.stop();
+        if (!started) {
+          pending = false;
+          status.textContent = "";
+        }
         release();
         controls();
       }
@@ -174,15 +189,25 @@ const narration = (() => {
         save(session, new Blob(chunks, { type: recorder.mimeType }), frame);
       };
       preview.currentTime = frame / 30;
-      recorder.start();
       permission = null;
       recording = { stop };
       preview.muted = true;
       preview.addEventListener("ended", stop);
+      status.textContent = "Uruchamianie podglądu…";
+      controls();
+      try {
+        await preview.play();
+        if (recording?.stop !== stop) return;
+        recorder.start();
+        started = true;
+      } catch {
+        if (recording?.stop !== stop) return;
+        stop();
+        status.textContent = "Nie można rozpocząć nagrywania. Sprawdź film lub wczytaj plik.";
+        return;
+      }
       timer = setTimeout(stop, (session.frames - frame) * 1000 / 30);
       status.textContent = "Nagrywanie… Zatrzymaj, aby zachować próbę.";
-      controls();
-      preview.play().catch(() => {});
     } catch {
       release();
       if (session !== data || permission !== request) return;

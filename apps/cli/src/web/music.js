@@ -97,7 +97,7 @@ async function makeMix(options) {
   try {
     const job = await api("music", { source, track, ...options });
     musicCuts = await waitForEdit(job);
-    if ($("screening").open && $("revision").value === source)
+    if ($("screening").open && $("revision").value === source && !narration.busy())
       switchCut(musicCuts.find((c) => c.slug === job.id));
   } catch (e) {
     error =

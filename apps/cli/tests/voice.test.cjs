@@ -21,7 +21,7 @@ function studio(secure, getUserMedia) {
     Option: class {},
     window: { isSecureContext: secure, MediaRecorder: true, addEventListener() {} },
     MediaRecorder: class {
-      start() { this.state = "recording"; }
+      start() { preview.started = true; this.state = "recording"; }
       stop() {
         this.state = "inactive";
         this.ondataavailable({ data: new Blob(["simulated"]) });
@@ -41,7 +41,7 @@ function studio(secure, getUserMedia) {
   };
   const desk = vm.runInNewContext(script + "\nnarration", context);
   desk.load({ source: "demo", frames: 60, takes: [], sound: {} });
-  return { $, desk, uploads, preview };
+  return { $, desk, uploads, preview, context };
 }
 
 test("HTTP import uses the playhead, mono PCM and the remaining picture duration", async () => {
@@ -106,4 +106,64 @@ test("late permission after leaving review stops the stream without recording", 
   await pending;
   assert.equal(stopped, true);
   assert.equal(uploads.length, 0);
+});
+
+test("switching cuts saves the take against the old cut without changing the new desk", async () => {
+  const { $, desk, uploads } = studio(true, async () => ({ getTracks: () => [] }));
+  await $("voiceRecord").onclick();
+  desk.reset();
+  desk.load({ source: "other", frames: 60, takes: [], sound: {} });
+  await new Promise(setImmediate);
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].url, "/api/voice/demo?at_frame=38");
+  assert.equal(desk.edit(), null);
+  assert.equal($("voiceStatus").textContent, "");
+});
+
+test("a completed mix cannot interrupt a new recording", async () => {
+  const { $, desk, context, uploads } = studio(true, async () => ({ getTracks: () => [] }));
+  const music = fs.readFileSync(path.join(__dirname, "../src/web/music.js"), "utf8");
+  $("revision").value = "demo";
+  $("scoreTrack").options = [];
+  $("soundDesk").open = false;
+  let finish;
+  const job = new Promise(resolve => finish = resolve);
+  Object.assign(context, {
+    state: { items: [] }, narration: desk,
+    api: async (route) => route === "music" ? job : [{ slug: "music-test" }],
+  });
+  vm.runInNewContext(music + '\nsoundSlug = "demo";', context);
+  let switches = 0;
+  context.switchCut = () => switches++;
+  const mix = context.makeMix({});
+  await $("voiceRecord").onclick();
+  finish({ id: "music-test", status: "ready" });
+  await mix;
+  assert.equal(switches, 0);
+  assert.equal(desk.busy(), true);
+  $("voiceRecord").onclick();
+  await new Promise(setImmediate);
+  assert.equal(uploads.length, 1);
+});
+
+test("recording waits for playback and a cancelled start releases the microphone", async () => {
+  for (const cancel of [false, true]) {
+    let begin, stopped = 0;
+    const { $, desk, preview, uploads } = studio(true, async () => ({
+      getTracks: () => [{ stop() { stopped++; } }],
+    }));
+    preview.play = () => new Promise(resolve => begin = resolve);
+    const ready = $("voiceRecord").onclick();
+    await new Promise(setImmediate);
+    assert.ok(!preview.started);
+    if (cancel) desk.reset();
+    begin();
+    await ready;
+    assert.equal(!!preview.started, !cancel);
+    if (!cancel) $("voiceRecord").onclick();
+    await new Promise(setImmediate);
+    assert.equal(stopped, 1);
+    assert.equal(preview.muted, false);
+    assert.equal(uploads.length, cancel ? 0 : 1);
+  }
 });
