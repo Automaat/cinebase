@@ -221,10 +221,32 @@ Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts
 ```
 
 - The order above sets the initial roles for **Reportaż**, **Dziennik** and **Plakat**. Missing slots use the first entry. The selector lists every configured face. Invalid configuration disables typography and logs the error. Studio loads the fonts on startup and exposes only labels and version keys to the browser.
-- In **Projekty**, select a portrait cut with existing captions, then **Typografia**. Compare three treatments on one frame. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
+- In **Projekty**, open a finished cut, then **Typografia**. Compare three treatments on one frame. Studio supplies a sample phrase when the cut has no captions. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
 - Pick a representative quote. The comparison holds it and the opening title on screen for legibility checks. Export uses the reviewed cues and shows the optional heading for the first three seconds. Clear the heading to omit it. A title or subtitle already baked into any opening shot disables the extra heading.
-- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. **Zapamiętaj styl** saves the two styles without the heading in the current browser and origin. **Przywróć** restores a preset.
-- **Eksportuj nową wersję 9:16** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design while the same font versions remain installed. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping, colors and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. Shorten text that needs a size below 24 px. **Zapisz styl na urządzeniu** saves both treatments under a name in this browser and origin. Reusing the name updates the preset. The heading and dialogue text stay out of presets. Reuse a preset on another cut under **Zapisane style** with the same font versions installed.
+- **Eksportuj 9:16 z oryginalnymi napisami** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+
+## Bilingual captions and cover frames
+
+Open **Projekty → Napisy PL / EN i okładki** on a finished cut. Studio reads the rendered plan at 30 fps. A new render has its own tracks. Editing these captions leaves the project timeline, original cues and videos intact.
+
+1. Choose **Polski** or **Angielski**. Existing `captions/cues.json` initializes Polish. On a clean cut, pause playback and use **+ Napis w tym miejscu**. Adjust text and the inclusive start and exclusive end frames. Keep cues in order, within the cut and free of overlaps. Each line accepts up to 512 UTF-8 bytes.
+2. Use **Zapisz ścieżkę** for each edited language. Saving or translating with a preset checks glyphs and portrait fit. Choose **Bez stylu** for text-only work. [Private backups](README.md#private-studio-backups) with `--cache` include `edits/SLUG/tracks.json`. Keep rendered videos and browser presets separately. A stale save fails. Download your pending work with **Pobierz SRT** before reopening. SRT uses the selected language and current edits. Playback uses the browser's subtitle styling. For a burned-in portrait copy choose a saved brand and **Eksportuj MP4 · 9:16**.
+3. Switch between **Pion** and **Poziom**, seek to the desired frame and open **Okładka z bieżącego kadru**. Download a clean PNG or add a title with the selected brand. Repeat for more variants. Output is 1080 × 1920 or 1920 × 1080, upscaled for 720p cuts. Caption editing, SRT and clean covers work without fonts.
+
+### Optional offline translation
+
+By default **Kopiuj do EN** or **Kopiuj do PL** copies timings and text for manual translation. To enable **Tłumacz**, start Studio with a trusted local executable that runs offline and keeps no logs of input text.
+
+```sh
+cinebase --db /private/catalog.sqlite studio --cache /private/cache --caption-translator /private/bin/translate
+```
+
+The program receives one UTF-8 JSON object on standard input, for example `{"from":"pl","to":"en","texts":["Łódź na wodzie"]}`. Write a JSON string array such as `["Boat on the water"]` to standard output in the same order. Return zero within 60 seconds and keep output within 1 MiB. On macOS and Linux, Studio starts a separate process group and stops its remaining workers when the request finishes or reaches either limit. Keep helpers in that group. Other platforms use manual copying.
+
+The provider receives only language codes and text. Studio preserves frame times and asks before replacing an existing target track. Review the translation before saving. A failed provider leaves both tracks intact and enables manual copying. Only use a provider you trust with private captions.
+
+Run `mise exec -- cargo test --locked -p cinebase studio::styles` with synthetic fixtures. Set `CINEBASE_TEST_FONT` to a local Polish-capable font and run `mise exec -- cargo test --locked -p cinebase font_versions_and_safe_edges` for glyphs, colors and overflow.
 
 ## Photography
 
