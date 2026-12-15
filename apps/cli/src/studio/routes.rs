@@ -129,6 +129,14 @@ impl Fix {
     }
 }
 
+// A stationary pause can outlast the time trim. Mask return visits as well.
+fn near_endpoint((lat, lon): (f64, f64), (y, x): (f64, f64)) -> bool {
+    let dy = ((lat - y).to_radians() / 2.).sin();
+    let dx = ((lon - x).to_radians() / 2.).sin();
+    let haversine = dy * dy + y.to_radians().cos() * lat.to_radians().cos() * dx * dx;
+    haversine <= (100.0_f64 / (2. * 6_371_000.)).sin().powi(2)
+}
+
 impl Import {
     fn parse(&self) -> Result<Route> {
         ensure!(
@@ -141,7 +149,7 @@ impl Import {
         let doc = Document::parse_with_options(
             &self.xml,
             ParsingOptions {
-                nodes_limit: 600_000,
+                nodes_limit: 1_500_000,
                 allow_dtd: false,
                 ..Default::default()
             },
@@ -155,6 +163,7 @@ impl Import {
             ("trkseg", "trkpt")
         };
         let mut fixes = Vec::new();
+        let mut previous_lap = None;
         for seg in root.descendants().filter(|n| n.has_tag_name(track)) {
             let Some(parent) = seg.parent_element() else {
                 continue;
@@ -166,13 +175,25 @@ impl Import {
             }) {
                 continue;
             }
+            // Watch auto-laps split one continuous activity into separate Track elements.
+            let lap = parent.has_tag_name("Lap").then_some(parent);
+            let joins_lap = lap
+                .zip(previous_lap)
+                .is_some_and(|(current, prior): (Node, Node)| {
+                    current != prior
+                        && current.parent_element() == prior.parent_element()
+                        && current
+                            .parent_element()
+                            .is_some_and(|n| n.has_tag_name("Activity"))
+                });
+            previous_lap = lap;
             for (i, n) in seg
                 .children()
                 .filter(|n| n.has_tag_name(sample))
                 .enumerate()
             {
                 ensure!(fixes.len() < 100_000, "too many fixes");
-                let fix = Fix::read(n, watch, i == 0)?;
+                let fix = Fix::read(n, watch, i == 0 && !joins_lap)?;
                 ensure!(
                     fixes.last().is_none_or(|p: &Fix| p.ms < fix.ms),
                     "unordered samples"
@@ -181,7 +202,9 @@ impl Import {
             }
         }
         let first = fixes.first().context("empty track")?.ms;
-        let last = fixes.last().unwrap().ms;
+        let positioned = || fixes.iter().filter_map(|f| Some((f.ms, f.location?)));
+        let (start_ms, start) = positioned().next().context("missing positions")?;
+        let (end_ms, end) = positioned().next_back().unwrap();
         let seconds = |s: u32| i64::from(s) * 1000;
         let hidden = self
             .hide_s
@@ -193,14 +216,17 @@ impl Import {
         let mut origin = None;
         let mut prev = first;
         for fix in fixes {
-            let visible = fix.ms >= first + seconds(self.trim_start_s)
-                && fix.ms <= last - seconds(self.trim_end_s)
+            let visible = fix.ms >= start_ms + seconds(self.trim_start_s)
+                && fix.ms <= end_ms - seconds(self.trim_end_s)
+                && fix.location.is_some_and(|p| {
+                    (self.trim_start_s == 0 || !near_endpoint(p, start))
+                        && (self.trim_end_s == 0 || !near_endpoint(p, end))
+                })
                 && !hidden.iter().any(|&(a, b)| (a..=b).contains(&fix.ms));
             // A hidden interval between two samples must break the line too.
             if fix.start
                 || fix.ms - prev > GAP_MS
                 || !visible
-                || fix.location.is_none()
                 || hidden.iter().any(|&(a, b)| prev < a && b < fix.ms)
             {
                 if points.len() >= 2 {

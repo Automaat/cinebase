@@ -92,7 +92,14 @@ function routeEditor(timeline, save) {
     timeline.stale ||
     timeline.draft.locks.some((l) => l === "editor" || l === "shots")
   ) {
-    panel.append(element("p", "Edycja trasy jest zablokowana."));
+    panel.append(
+      element(
+        "p",
+        timeline.stale
+          ? "Źródła zmienione. Film powstanie bez animacji trasy."
+          : "Edycja trasy jest zablokowana.",
+      ),
+    );
     return panel;
   }
 
@@ -233,7 +240,7 @@ function routeEditor(timeline, save) {
   panel.append(
     element(
       "p",
-      "Plik trafia tylko do Twojego Studio. Historia zachowuje przybliżony kształt i czas trasy. Aby zmienić przycięcie, wczytaj plik ponownie.",
+      "Plik trafia tylko do Twojego Studio. Przycięcie liczy się od pierwszej i ostatniej pozycji GPS. Dla każdego przyciętego końca ukrywamy też punkty w promieniu 100 m. Historia zachowuje przybliżony kształt i czas trasy. Aby zmienić przycięcie, wczytaj plik ponownie.",
     ),
     fields,
     preview,

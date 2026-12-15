@@ -110,6 +110,94 @@ fn watch_export_splits_missing_positions_and_wraps_seam() -> Result<()> {
 }
 
 #[test]
+fn indented_day_track_fits_xml_budget() -> Result<()> {
+    use std::fmt::Write;
+    let mut xml = String::from("<gpx><trk><trkseg>");
+    for t in 0..70_000 {
+        write!(
+            xml,
+            "\n  <trkpt lat=\"50\" lon=\"{}\">\n    <ele>100</ele>\n    <time>2025-01-01T{:02}:{:02}:{:02}Z</time>\n  </trkpt>",
+            f64::from(t) / 100_000.,
+            t / 3600,
+            t / 60 % 60,
+            t % 60
+        )?;
+    }
+    xml.push_str("</trkseg></trk></gpx>");
+    let route = Import { xml, ..gpx(&[]) }.parse()?;
+    assert_eq!(route.segments[0].len(), 2);
+    Ok(())
+}
+
+#[test]
+fn endpoint_mask_survives_pauses_and_revisits() -> Result<()> {
+    let mut input = gpx(&[0, 120, 130, 140, 150, 160, 170, 180, 300]);
+    input.trim_start_s = 60;
+    input.trim_end_s = 60;
+    input.xml = input
+        .xml
+        .replace("lon=\"12.01\"", "lon=\"12\"")
+        .replace("lon=\"12.04\"", "lon=\"12.0002\"")
+        .replace("lon=\"12.07\"", "lon=\"12.08\"");
+    let route = input.parse()?;
+    let times = route
+        .segments
+        .iter()
+        .flatten()
+        .map(|p| p.utc_ms / 1000 - 1735689600)
+        .collect::<Vec<_>>();
+    assert_eq!(times, [130, 140, 160, 170]);
+    assert_eq!(route.segments.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn watch_trims_positioned_fixes_and_joins_auto_laps_within_activity() -> Result<()> {
+    use std::fmt::Write;
+    let mut xml = String::from("<TrainingCenterDatabase><Activities><Activity>");
+    for lap in 0..300 {
+        if lap == 150 {
+            xml.push_str("</Activity><Activity>");
+        }
+        xml.push_str("<Lap><Track>");
+        for t in (lap * 3)..(lap * 3 + 3) {
+            write!(
+                xml,
+                "<Trackpoint><Time>2025-01-01T00:{:02}:{:02}Z</Time>",
+                t / 60,
+                t % 60
+            )?;
+            if (90..810).contains(&t) {
+                write!(
+                    xml,
+                    "<Position><LatitudeDegrees>{}</LatitudeDegrees><LongitudeDegrees>0</LongitudeDegrees></Position>",
+                    f64::from(t) / 1000.
+                )?;
+            }
+            xml.push_str("</Trackpoint>");
+        }
+        xml.push_str("</Track></Lap>");
+    }
+    xml.push_str("</Activity></Activities></TrainingCenterDatabase>");
+    let route = Import {
+        xml,
+        trim_start_s: 60,
+        trim_end_s: 60,
+        ..gpx(&[])
+    }
+    .parse()?;
+    assert_eq!(route.segments.len(), 2);
+    let times = route
+        .segments
+        .iter()
+        .flatten()
+        .map(|p| p.utc_ms / 1000 - 1735689600)
+        .collect::<Vec<_>>();
+    assert_eq!(times, [150, 449, 450, 749]);
+    Ok(())
+}
+
+#[test]
 fn animation_is_visible_only_inside_selected_frames() -> Result<()> {
     if ffmpeg().arg("-version").output().is_err() {
         return Ok(());

@@ -264,9 +264,10 @@ pub(super) fn animation(db: &Catalog, project: Option<i64>) -> Web<Option<Route>
         return Ok(None);
     };
     let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
-    if doc.source != digest(&scope.sources)? || route.validate().is_err() {
-        return Err(StatusCode::CONFLICT);
+    if doc.source != digest(&scope.sources)? {
+        return Ok(None);
     }
+    route.validate().map_err(|_| StatusCode::CONFLICT)?;
     Ok(Some(route))
 }
 

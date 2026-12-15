@@ -125,6 +125,12 @@ fn route_is_locked_versioned_and_restored_from_backup() {
     let copy = Catalog::read_only(&dest.join("cinebase.sqlite")).unwrap();
     assert_eq!(inspect(&copy, id, None).unwrap()["draft"]["route"], route);
     assert!(inspect(&copy, id, Some(2)).unwrap()["draft"]["route"].is_null());
+    photo(&mut db, "a.jpg", "new-export");
+    let stale = inspect(&db, id, None).unwrap();
+    assert_eq!(stale["stale"], true);
+    assert_eq!(stale["draft"]["route"], route);
+    assert_eq!(stale["draft"]["plan"], prior["plan"]);
+    assert!(animation(&db, Some(id)).unwrap().is_none());
 }
 
 fn album(a: i64, b: i64) -> Value {
