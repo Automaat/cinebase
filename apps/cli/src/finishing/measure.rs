@@ -109,6 +109,7 @@ fn reference(
     shots: &[Shot],
     index: usize,
     target: &Target,
+    source: [f32; 3],
     cache: &Path,
     luts: Option<&Path>,
 ) -> Result<Option<[f32; 3]>> {
@@ -123,7 +124,17 @@ fn reference(
                 if let Some(s) = shots.get(j)
                     && db.get(s.asset)?.kind == "video"
                 {
-                    return Ok(Some(means(&sample(s, cache, luts)?)));
+                    let neighbor = means(&sample(s, cache, luts)?);
+                    // A leading mutual pair shares a midpoint. Later shots follow the corrected frame.
+                    if s.finish
+                        .as_ref()
+                        .is_some_and(|f| f.gains.is_none() && f.settings.target == Target::Adjacent)
+                    {
+                        return Ok(Some(std::array::from_fn(|i| {
+                            (source[i] + neighbor[i]) * 0.5
+                        })));
+                    }
+                    return Ok(Some(neighbor));
                 }
             }
             Ok(None)
@@ -131,19 +142,9 @@ fn reference(
     }
 }
 
-pub fn resolve(db: &Catalog, plan: &mut Plan, cache: &Path, luts: Option<&Path>) -> Result<()> {
-    // All neighbors use the same pre-match timeline, independent of traversal order.
-    let needs_motion = plan.shots.iter().any(|s| {
-        s.finish
-            .as_ref()
-            .is_some_and(|f| f.gains.is_none() && f.settings.stabilize)
-    });
-    let unavailable = needs_motion
-        && !String::from_utf8_lossy(&ffmpeg().args(["-filters"]).output()?.stdout)
-            .split_whitespace()
-            .any(|word| word == "deshake");
-    if unavailable {
-        for shot in &mut plan.shots {
+fn check_motion(shots: &mut [Shot], filters: &str) {
+    if !filters.split_whitespace().any(|word| word == "deshake") {
+        for shot in shots {
             if let Some(f) = &mut shot.finish
                 && f.gains.is_none()
                 && f.settings.stabilize
@@ -153,16 +154,48 @@ pub fn resolve(db: &Catalog, plan: &mut Plan, cache: &Path, luts: Option<&Path>)
             }
         }
     }
-    let mut updates = vec![];
-    for (index, s) in plan.shots.iter().enumerate() {
-        let Some(f) = &s.finish else { continue };
-        if f.gains.is_some() {
-            continue;
-        }
+}
+
+pub fn resolve(db: &Catalog, plan: &mut Plan, cache: &Path, luts: Option<&Path>) -> Result<()> {
+    if plan.shots.iter().any(|s| {
+        s.finish
+            .as_ref()
+            .is_some_and(|f| f.gains.is_none() && f.settings.stabilize)
+    }) {
+        check_motion(
+            &mut plan.shots,
+            &String::from_utf8_lossy(&ffmpeg().args(["-filters"]).output()?.stdout),
+        );
+    }
+    // Resolve fixed references first, then propagate matches in timeline order.
+    let mut pending = plan
+        .shots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            let f = s.finish.as_ref()?;
+            f.gains
+                .is_none()
+                .then_some((f.settings.target == Target::Adjacent, i))
+        })
+        .collect::<Vec<_>>();
+    pending.sort_unstable();
+    for (_, index) in pending {
+        let s = &plan.shots[index];
+        let f = s.finish.as_ref().unwrap();
         let mut shot = s.clone();
-        let target = reference(db, &plan.shots, index, &f.settings.target, cache, luts)?;
         let before = sample(s, cache, luts)?;
-        let adjustment = target.and_then(|rgb| gains(means(&before), rgb));
+        let source = means(&before);
+        let target = reference(
+            db,
+            &plan.shots,
+            index,
+            &f.settings.target,
+            source,
+            cache,
+            luts,
+        )?;
+        let adjustment = target.and_then(|rgb| gains(source, rgb));
         let applied = adjustment.unwrap_or([1.; 3]);
         shot.finish.as_mut().unwrap().gains = Some(applied);
         let after = if applied == [1.; 3] {
@@ -175,10 +208,7 @@ pub fn resolve(db: &Catalog, plan: &mut Plan, cache: &Path, luts: Option<&Path>)
             checks.push("no_match".into());
         }
         shot.finish.as_mut().unwrap().warnings.extend(checks);
-        updates.push((index, shot));
-    }
-    for (i, s) in updates {
-        plan.shots[i] = s
+        plan.shots[index] = shot;
     }
     Ok(())
 }
@@ -194,6 +224,17 @@ pub fn compare(shot: &Shot, cache: &Path, luts: Option<&Path>) -> Result<[RgbIma
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_stabilizer_keeps_original_motion() {
+        let mut shot:Shot=serde_json::from_value(serde_json::json!({
+            "asset":1,"start_ms":0,"frames":30,
+            "finish":{"curve":[],"settings":{"profile":"unknown","gamut":"unknown","look":"native","target":"off","stabilize":true,"portrait":false}}
+        })).unwrap();
+        check_motion(std::slice::from_mut(&mut shot), "scale crop");
+        let finish = shot.finish.unwrap();
+        assert!(!finish.settings.stabilize);
+        assert_eq!(finish.warnings, ["no_stabilizer"]);
+    }
     #[test]
     fn flag_clipping_and_soft_frames_and_bound_matching() {
         let s: Shot = serde_json::from_str(r#"{"asset":1,"frames":30,"start_ms":0}"#).unwrap();

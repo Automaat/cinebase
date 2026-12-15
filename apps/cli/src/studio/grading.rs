@@ -127,6 +127,19 @@ fn preview(db: &Catalog, cache: &Dir, id: i64, req: Request) -> Result<Value> {
     finishing::attach(db, cache, &mut plan, &saved)?;
     plan.validate(db)?;
     finishing::resolve(db, &mut plan, cache, lut_root.as_deref())?;
+    if plan
+        .shots
+        .get(1)
+        .and_then(|s| s.finish.as_ref())
+        .is_some_and(|f| f.warnings.iter().any(|w| w == "stale_source"))
+    {
+        plan.shots[0]
+            .finish
+            .as_mut()
+            .unwrap()
+            .warnings
+            .push("stale_neighbor".into());
+    }
     let s = &plan.shots[0];
     let images = finishing::compare(s, cache, None)?.map(|img| STANDARD.encode(img.as_raw()));
     if req.save {
@@ -361,6 +374,74 @@ mod tests {
         reset.settings = None;
         preview(&db, cache, 1, reset)?;
         assert!(finishing::load(cache)?.is_empty());
+        for (id, gray) in [(1, "646464"), (2, "787878")] {
+            assert!(
+                Command::new("ffmpeg")
+                    .current_dir(cache)
+                    .args([
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &format!("color=c=0x{gray}:s=320x180:r=30:d=1"),
+                        "-c:v",
+                        "libx264",
+                        &format!("{id}.mp4")
+                    ])
+                    .status()?
+                    .success()
+            );
+        }
+        let mut saved = finishing::Overrides::new();
+        for id in [1, 2] {
+            saved.insert(
+                id,
+                Saved {
+                    source: signature(cache, &source(&db, id)?)?,
+                    settings: Settings {
+                        target: Target::Adjacent,
+                        ..settings()
+                    },
+                },
+            );
+        }
+        let mut plan = Plan {
+            version: 1,
+            name: "chain".into(),
+            audio: vec![],
+            shots: [1, 2, 1].map(|id| shot(id, 0, 30, Look::Native)).to_vec(),
+        };
+        finishing::attach(&db, cache, &mut plan, &saved)?;
+        finishing::resolve(&db, &mut plan, cache, None)?;
+        for s in &plan.shots {
+            let [_, after] = finishing::compare(s, cache, None)?;
+            assert!(
+                after
+                    .get_pixel(90, 160)
+                    .0
+                    .into_iter()
+                    .all(|v| v.abs_diff(110) <= 3)
+            );
+        }
+        saved.get_mut(&2).unwrap().source = "old proxy".into();
+        persist(cache, &saved)?;
+        let mut req = request(Target::Adjacent, false);
+        req.source = saved[&1].source.clone();
+        let p = preview(&db, cache, 1, req)?;
+        assert!(
+            p["finish"]["warnings"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("stale_neighbor"))
+        );
+        plan.shots[1].look = Look::LogPreview;
+        finishing::attach(&db, cache, &mut plan, &saved)?;
+        let fallback = plan.shots[1].finish.as_ref().unwrap();
+        assert_eq!(fallback.warnings, ["stale_source"]);
+        assert_eq!(fallback.settings.target, Target::Off);
+        assert_eq!(plan.shots[1].look, Look::Native);
         Ok(())
     }
 }

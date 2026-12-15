@@ -73,6 +73,8 @@ Open a playable video in Studio and expand **Kolor i kadr**. Camera declarations
 
 The override replaces the shot look, including any collection LUT or Log preview. The renderer verifies the selected LUT by SHA-256. It applies the existing exposure trim, then matches brightness and channel balance with bounded RGB gains. A very dark, bright or absent neighbor leaves the match neutral. Use similar compositions. The estimate uses the mean color of one portrait sample and can pick up a strong color cast from the scene. The same gains apply to landscape and portrait.
 
+When both opening shots match each other, they aim for a shared midpoint. Later shots follow the corrected preceding frame. If the proxy signature changes, Studio skips the old override and collection conversion, keeps native color and flags the shot. Reopen the video and save the correct settings again.
+
 Open **Kontrola obrazu · 9:16** in the project player for timed warnings on processed shots. Check highlight or shadow clipping, low edge detail, a subject close to the side or missing tracking. These sample-based hints can flag intentional silhouettes or flat backgrounds. Review motion in the finished MP4.
 
 Keep `CACHE/finishing.json`, the catalog, proxies, LUTs and edit bundles private. The source settings are bound to the indexed clip and proxy signature. Existing plans and deployments require no configuration change. To apply current overrides from the CLI, run the first command. To reproduce the saved decisions, use the resulting plan without `--finish`. It retains the portrait curve, measured gains and warnings. Keep the same input encoding when switching to `--masters`. A proxy with a baked-in conversion needs separate treatment.

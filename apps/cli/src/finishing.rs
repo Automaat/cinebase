@@ -126,12 +126,17 @@ pub fn attach(db: &Catalog, cache: &Path, plan: &mut Plan, overrides: &Overrides
             .iter()
             .find(|i| i.id == shot.asset && i.kind == "video")
             .context("missing source")?;
-        ensure!(
-            signature(cache, item)? == saved.source,
-            "stale source override for {}",
-            shot.asset
-        );
-        let settings = saved.settings.clone();
+        let stale = signature(cache, item)? != saved.source;
+        // A replacement proxy can already have a baked-in conversion.
+        let settings = if stale {
+            Settings {
+                profile: "unknown".into(),
+                gamut: "unknown".into(),
+                ..Default::default()
+            }
+        } else {
+            saved.settings.clone()
+        };
         settings.validate()?;
         let curve = if settings.portrait && shot.pan.is_empty() {
             tracks
@@ -146,7 +151,11 @@ pub fn attach(db: &Catalog, cache: &Path, plan: &mut Plan, overrides: &Overrides
             settings,
             curve,
             gains: None,
-            warnings: vec![],
+            warnings: if stale {
+                vec!["stale_source".into()]
+            } else {
+                vec![]
+            },
         });
     }
     Ok(())

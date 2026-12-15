@@ -1,6 +1,8 @@
 "use strict";
 
 const gradeWarnings = {
+  stale_source: "Zmieniono proxy. Pominięto ustawienia koloru i ruchu.",
+  stale_neighbor: "Zmieniono sąsiednie proxy. Użyto jego oryginalnego koloru.",
   clipping: "Sprawdź światła i cienie.",
   no_stabilizer: "Brak filtra stabilizacji. Zachowano oryginalny ruch.",
   blur: "Możliwe rozmycie.",
