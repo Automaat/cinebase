@@ -169,6 +169,35 @@ Preserve the entire output folder. Each OTIO file links to individual rendered s
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
 
+### Private Resolve Studio handoff
+
+Open **Montaż w DaVinci Resolve Studio** below the player to see the command for the selected cut. Run it on the machine with the catalog, cache, FFmpeg and mounted originals. Use a new private destination outside the edit, repository and any served directory.
+
+```sh
+cinebase --db /private/catalog.sqlite resolve /private/cache/edits/v02 /private/cache /private/finish-v02 --trip 1 --source demo=/Volumes/NAS/demo --luts /private/luts
+python3 /private/finish-v02/resolve.py
+```
+
+- Repeat `--source COLLECTION=ROOT` for each video collection, including audio-only sources. The root must reproduce the scanned relative paths. Re-export to a new folder to change mounts. Keep the NAS online for preflight and delivery. The exporter checks file sizes, duration and frame rate, refuses suspected variable-rate media and validates any `CACHE/ID.mp4` proxy. Verify original checksums before export. The bundle records SHA-256 from export time onward.
+- Export the underlying edit before compositing a map, route or title. Cuts containing `graphics.json` or `route.json` are rejected because their source plan alone cannot reproduce the overlay and soundtrack. Keep the composited MP4 as the visual reference.
+- OTIO source ranges and markers include the embedded camera timecode when present. Drop-frame timecode is supported at 30000/1001 and 60000/1001 fps. The scripting bridge uses media-relative offsets. Verify the source in and out frames in Resolve.
+- Shots with a speed curve use a private source-resolution ProRes 422 HQ intermediate at 30 fps. Allow extra space for these files. Only timing is baked. Framing and grading remain editable. To extend a retimed shot or change its curve, return to its original in the same bin and the source spans in `handoff.json`. Camera audio follows the speed curve. Voice-over stays on the playback clock. FX layer placement uses whole source frames, so at half speed an odd playback frame can map to the next frame in both the mix and stems.
+- Use `--trip` for corrected day and event bins. Unmatched assets go into Undated / Unassigned. Full photo reveals require the exact `CACHE/finishes/ID.jpg` and plan digest. Other photos use the render cache or indexed preview. The bundle contains metadata-free PNGs. It never needs a RAW file. Keep the whole bundle private, including its NAS paths, proxy paths, titles, audio, subtitles and LUTs.
+- Supply the same `--music` file used for a CLI render. The plan does not record that argument. Studio music and vlog revisions use the track named in their sidecar. Check the returned `music` flag. The four stereo 48 kHz stems start at frame zero and run for the whole cut, including silent tracks. Dialogue includes speech and voice-over. Ambience includes other camera audio and looping beds. FX includes one-shots and shutter sounds. Each stem uses its own limiter. Recheck master loudness against the original `mix.wav`.
+- Both new OTIO files use 30 fps, source trims with the remaining media available as handles, shot markers and four audio tracks. The original cut still contains the baked reference OTIOs and mix. Use these if the editor cannot import source trims, effects or metadata. Keep relative files beside their timeline.
+
+Running `resolve.py` without arguments checks the bundle and exact sample counts offline. To try the bridge, install Resolve Studio and Python 3.11 or newer. In Resolve preferences, enable local external scripting only. Follow the installed Developer/Scripting README for `RESOLVE_SCRIPT_API`, `RESOLVE_SCRIPT_LIB` and the Modules directory on `PYTHONPATH`. Use a separate test library and synthetic media first. Close every project and stay in Project Manager. Run one command, inspect the new project, then close it before starting the other orientation.
+
+```sh
+python3 /private/finish-v02/resolve.py --create-new landscape
+python3 /private/finish-v02/resolve.py --create-new vertical
+```
+
+- Each invocation creates a uniquely named project and checks its identity before changes. Avoid switching projects during import. A rejected operation stops the script and can leave an incomplete new project. It never loads, deletes or retries an existing project.
+- Compare the 3840 × 2160 or 2160 × 3840 timeline with the corresponding preview. Check frame zero, every cut, final frame, source handles, proxy links, audio sync and visible crop. Disable proxies for 4K output and confirm Resolve uses the NAS originals. Source and still resolution limit detail.
+- The bridge sets editable fit or fill, initial focus and a first-node CDL approximation of exposure and RGB gains. Use the markers and `handoff.json` to recreate animated pans, zooms, stabilization, titles, fades, viewfinder and Log preview. Apply the verified grade cubes manually before the CDL. Place imported `speech.srt` at the timeline start on a subtitle track. Compare the grade on a calibrated display.
+- `cargo test --locked -p cinebase resolve::tests` with FFmpeg and Python exercises synthetic timings, missing media, both orientations and a simulated Resolve API. A live import still requires Resolve Studio. The offline checks do not certify SDK behavior.
+
 ## Trip story slate
 
 1. Follow the [Studio setup](README.md#cinebase-studio). Probe and index the videos and import rendered JPEGs. Add the collections to a trip, check camera offsets in **Wydarzenia** and review takes under **Wybór**. Prepare local web proxies for playback. The planner runs entirely in Rust with no model, transcripts, font or network service required.

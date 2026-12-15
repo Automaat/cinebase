@@ -822,6 +822,20 @@
         ><a id="saveVlog" download hidden>Rozdziały i tekst</a>
         <a id="savePlan" download>Plan JSON</a>
       </div>
+      <details id="resolveHelp">
+        <summary>Montaż w DaVinci Resolve Studio</summary>
+        <p>Na komputerze z katalogiem Cinebase podłącz oryginały z NAS.
+          W poleceniu podmień ścieżki i dodaj osobne <code>--source</code>
+          dla każdej kolekcji filmów.</p>
+        <code id="resolveCommand"></code>
+        <p>Wersję z grafiką lub trasą zachowaj jako wzór MP4. Do montażu
+          wybierz wersję sprzed nałożenia grafiki. Zdjęcia w pełnej jakości
+          wymagają kopii dokładnie tego samego pliku JPEG z Lightrooma
+          w <code>CACHE/finishes/ID.jpg</code>. Zastąp ID numerem zdjęcia.</p>
+        <p>Pakiet zawiera prywatne ścieżki i dźwięk. Zachowaj go lokalnie.
+          Uruchom <code>python3 PAKIET/resolve.py</code>, aby sprawdzić pliki
+          bez otwierania projektu. Importuj tylko do nowego projektu.</p>
+      </details>
     </div>
   </dialog>
   <dialog id="artLab" aria-label="Grafika podróżnicza">
