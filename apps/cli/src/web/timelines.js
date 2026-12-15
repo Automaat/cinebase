@@ -109,8 +109,9 @@ function openTimeline(project, desk, data) {
     }
     const restore = (v) => write({ restore: v }, true);
     if (select.length && !timeline.stale) {
+      if (doc.undo && !locked)
+        controls.append(action("Cofnij", () => restore(doc.undo)));
       controls.append(
-        action("Cofnij", () => restore(timeline.history[1][0])),
         select,
         action("Porównaj", async () => {
           const v = select.value;
@@ -122,8 +123,26 @@ function openTimeline(project, desk, data) {
             comparison.textContent = "Nie udało się odczytać wersji.";
           }
         }),
-        action("Przywróć", () => restore(Number(select.value))),
       );
+      if (!locked)
+        controls.append(
+          action("Przywróć", async () => {
+            const version = Number(select.value);
+            try {
+              const prior = await api(path + "?version=" + version);
+              if (!select.isConnected || Number(select.value) !== version)
+                return;
+              if (prior.draft.source !== timeline.source) {
+                comparison.textContent =
+                  "Ta wersja używa innych źródeł. Możesz ją tylko porównać.";
+                return;
+              }
+              restore(version);
+            } catch {
+              comparison.textContent = "Nie udało się odczytać wersji.";
+            }
+          }),
+        );
       select.onchange = () => (comparison.textContent = "");
     }
     controls.append(

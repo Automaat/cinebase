@@ -4,10 +4,9 @@ use super::{
         digest,
         planner::{Brief, Scope},
     },
-    failed,
-    ideas::shot,
+    failed, photos,
 };
-use crate::edit::{FPS, Look, Plan, Sound};
+use crate::edit::Plan;
 use anyhow::{Result, ensure};
 use axum::{
     Json,
@@ -18,6 +17,7 @@ use cinebase_catalog::{Catalog, TimelineScope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path as FsPath;
 
 #[cfg(test)]
 mod tests;
@@ -70,7 +70,12 @@ enum Editor {
 }
 
 impl Editor {
-    fn validate(&self, project: &TimelineScope) -> Result<Option<Plan>> {
+    fn validate(
+        &self,
+        db: &Catalog,
+        project: &TimelineScope,
+        cache: Option<&FsPath>,
+    ) -> Result<Option<Plan>> {
         let media = |id: &i64, kind: &str| project.sources.get(id).is_some_and(|s| s.kind == kind);
         let collection = |name: &str, kind: &str| {
             project
@@ -115,46 +120,34 @@ impl Editor {
                         && clips.len() <= 6,
                     "invalid photo story"
                 );
-                let mut plan = Plan {
-                    version: 1,
-                    name: if name.trim().is_empty() {
-                        "JPEG".into()
-                    } else {
-                        name.clone()
-                    },
-                    shots: vec![],
-                    audio: vec![],
-                };
-                let mut at = 0;
-                for c in clips {
-                    ensure!(
-                        media(&c.asset, "video")
-                            && project.sources[&c.asset].collection == *videos
-                            && c.text.len() <= 2048
-                            && c.focus <= 100
-                            && c.frames <= 12 * FPS,
-                        "invalid clip"
-                    );
-                    let mut s = shot(c.asset, c.start_ms, c.frames, Look::Native);
-                    s.focus_x = f32::from(c.focus) / 100.;
-                    plan.shots.push(s);
-                    if c.speech {
-                        plan.audio.push(Sound {
+                ensure!(
+                    clips
+                        .iter()
+                        .all(|c| media(&c.asset, "video") && c.text.len() <= 2048),
+                    "invalid clip"
+                );
+                if !clips.is_empty() {
+                    let clips = clips
+                        .iter()
+                        .map(|c| photos::Clip {
                             asset: c.asset,
                             start_ms: c.start_ms,
-                            at_frame: at,
                             frames: c.frames,
-                            gain_db: 0.,
-                            speech: true,
-                        });
-                    }
-                    at += c.frames;
+                            speech: c.speech,
+                            focus: c.focus.into(),
+                        })
+                        .collect();
+                    let plan = photos::draft_plan(
+                        db,
+                        project.project,
+                        cache,
+                        *hero,
+                        if name.trim().is_empty() { "JPEG" } else { name },
+                        videos,
+                        clips,
+                    )?;
+                    return Ok(Some(plan));
                 }
-                let mut still = shot(*hero, 0, 4 * FPS, Look::Native);
-                still.fit = true;
-                still.fade_out = true;
-                plan.shots.push(still);
-                return Ok(Some(plan));
             }
             Self::Reel { brief: b } => {
                 ensure!(
@@ -220,6 +213,7 @@ enum Lock {
 #[serde(deny_unknown_fields)]
 struct Document {
     version: i64,
+    undo: Option<i64>,
     source: String,
     revisions: BTreeMap<i64, Option<String>>,
     editor: Option<Editor>,
@@ -260,16 +254,23 @@ fn load(db: &Catalog, id: i64, version: Option<i64>) -> Web<Document> {
 }
 
 fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
-    let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
     let document = load(db, id, version)?;
-    let source = digest(&scope.sources)?;
     let history = db.timeline_history(id).map_err(failed)?;
+    let Ok(scope) = db.timeline_scope(id) else {
+        if version.is_none() {
+            return Err(StatusCode::CONFLICT);
+        }
+        return Ok(
+            json!({"version":db.project_version(id).map_err(failed)?, "source":null, "stale":true, "history":history, "draft":document}),
+        );
+    };
+    let source = digest(&scope.sources)?;
     Ok(json!({"version":scope.version,"source":source,
         "stale":document.version!=0 && document.source!=source,
         "draft":document,"history":history}))
 }
 
-fn apply(db: &Catalog, id: i64, patch: Patch) -> Web<Value> {
+fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
     let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
     let source = digest(&scope.sources)?;
     if patch.version != scope.version || patch.source != source {
@@ -285,9 +286,10 @@ fn apply(db: &Catalog, id: i64, patch: Patch) -> Web<Value> {
     {
         return Err(StatusCode::CONFLICT);
     }
+    let mut undo = (doc.plan.is_some() || doc.editor.is_some()).then_some(doc.version);
     match patch.change {
         Change::Edit { editor, plan } => {
-            let generated = editor.validate(&scope).map_err(|_| invalid)?;
+            let generated = editor.validate(db, &scope, cache).map_err(|_| invalid)?;
             if plan.is_some() && matches!(editor, Editor::Album { .. } | Editor::Photo { .. }) {
                 return Err(invalid);
             }
@@ -301,16 +303,23 @@ fn apply(db: &Catalog, id: i64, patch: Patch) -> Web<Value> {
             if prior.source != source {
                 return Err(StatusCode::CONFLICT);
             }
+            if doc.undo == Some(version) {
+                undo = prior.undo;
+            }
             doc.plan = prior.plan;
             doc.editor = prior.editor;
         }
         Change::Reset => {
+            undo = None;
             doc.editor = None;
             doc.plan = None;
         }
     }
     if !unlock {
         let new = json!(doc);
+        if old["editor"] != new["editor"] || old["plan"] != new["plan"] || doc.source != source {
+            doc.undo = undo;
+        }
         for lock in &doc.locks {
             let changed = match lock {
                 Lock::Editor => old["editor"] != new["editor"],
@@ -391,7 +400,7 @@ pub(super) async fn patch(
 ) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         let db = app.db.lock().map_err(failed)?;
-        apply(&db, id, data).map(Json)
+        apply(&db, id, data, app.options.cache.as_deref()).map(Json)
     })
     .await
     .map_err(failed)?

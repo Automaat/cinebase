@@ -24,6 +24,14 @@ pub struct TimelineScope {
 }
 
 impl Catalog {
+    pub fn project_version(&self, id: i64) -> Result<i64> {
+        Ok(self
+            .0
+            .query_row("SELECT version FROM projects WHERE id=?", [id], |row| {
+                row.get(0)
+            })?)
+    }
+
     pub fn timeline_scope(&self, project: i64) -> Result<TimelineScope> {
         let (version, trip, kind, count) = self.0.query_row(
             "SELECT version,trip,kind,json_array_length(assets) FROM projects WHERE id=?",
