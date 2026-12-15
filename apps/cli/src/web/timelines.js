@@ -238,6 +238,7 @@ function openTimeline(project, desk, data) {
     busy = 0,
     conflict = false;
   let reopening = false;
+  const preferences = editorialPreferences(review, project, timeline);
   const player = timelineReview(
     review,
     path,
@@ -257,6 +258,7 @@ function openTimeline(project, desk, data) {
         return toast("Wersja zmieniona. Ponów podgląd.");
       write(patch.change, true, submitted);
     },
+    preferences,
   );
   function show() {
     const doc = timeline.draft;
@@ -388,6 +390,7 @@ function openTimeline(project, desk, data) {
       ),
     );
     player.update(select);
+    preferences.update();
     if (timeline.stale && !locked)
       controls.append(action("Zacznij nowy szkic", () => write("reset", true)));
   }
@@ -456,6 +459,7 @@ function openTimeline(project, desk, data) {
     "close",
     () => {
       player.close();
+      preferences.close();
       flush();
       bar.remove();
       route?.remove();

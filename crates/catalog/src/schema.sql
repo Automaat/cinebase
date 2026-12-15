@@ -138,6 +138,12 @@ CREATE VIEW IF NOT EXISTS trip_culls AS
     SELECT r.* FROM cull_rows r JOIN assets a ON r.asset=a.id
     JOIN trip_sources s ON s.collection=a.collection AND s.trip=r.trip WHERE r.valid=1;
 
+CREATE TABLE IF NOT EXISTS studio_identity(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    namespace TEXT NOT NULL
+);
+INSERT OR IGNORE INTO studio_identity VALUES(1,lower(hex(randomblob(16))));
+
 CREATE TABLE IF NOT EXISTS projects(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     trip INTEGER NOT NULL REFERENCES trips(id),

@@ -24,6 +24,14 @@ pub struct TimelineScope {
 }
 
 impl Catalog {
+    pub fn studio_namespace(&self) -> Result<String> {
+        Ok(self.0.query_row(
+            "SELECT namespace FROM studio_identity WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn add_timeline_note(
         &self,
         project: i64,
