@@ -41,15 +41,21 @@ pub fn build(db: &Catalog, collection: &str, root: &Path, output: &Path) -> Resu
             continue;
         };
         if item.kind == "video" {
-            encode(&src, &dir, item.id, "mp4")?;
+            encode(&src, &dir, item.id, "mp4", None)?;
         }
-        encode(&src, &dir, item.id, "jpg")?;
+        encode(&src, &dir, item.id, "jpg", None)?;
         report.prepared += 1;
     }
     Ok(report)
 }
 
-fn encode(source: &Path, dir: &Path, id: i64, ext: &str) -> Result<()> {
+pub(crate) fn encode(
+    source: &Path,
+    dir: &Path,
+    id: i64,
+    ext: &str,
+    format: Option<&str>,
+) -> Result<()> {
     let output = dir.join(format!("{id}.{ext}"));
     if output.is_file() && output.metadata()?.modified()? >= source.metadata()?.modified()? {
         return Ok(());
@@ -58,6 +64,9 @@ fn encode(source: &Path, dir: &Path, id: i64, ext: &str) -> Result<()> {
         .suffix(&format!(".{ext}"))
         .tempfile_in(dir)?;
     let mut cmd = Command::new("ffmpeg");
+    if let Some(format) = format {
+        cmd.args(["-xerror", "-f", format]);
+    }
     cmd.args([
         "-nostdin",
         "-y",

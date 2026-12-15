@@ -4,6 +4,7 @@ mod events;
 mod grading;
 mod graphics;
 mod ideas;
+mod inbox;
 mod lightroom_sync;
 mod music;
 mod photos;
@@ -62,6 +63,12 @@ pub struct Options {
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
+    /// Dedicated source COLLECTION=/absolute/path. Repeat for more inboxes
+    #[arg(long, requires = "cache")]
+    inbox: Vec<inbox::Inbox>,
+    /// Local whisper-cli, speech.bin and vad.bin directory for inbox videos
+    #[arg(long, requires = "inbox")]
+    inbox_speech: Option<PathBuf>,
 }
 
 struct Studio {
@@ -693,6 +700,8 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/library", get(library))
+        .route("/api/imports", get(inbox::list))
+        .route("/api/imports/{id}/{action}", post(inbox::control))
         .route("/api/search", get(search))
         .route("/api/pick", post(pick))
         .route("/image/{id}", get(image))
@@ -745,6 +754,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             "expected an absolute Lightroom MCP launcher path"
         );
     }
+    inbox::check_destinations(&path, &options)?;
     let fonts = options
         .cache
         .as_ref()
@@ -804,11 +814,6 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         report: Mutex::new(Value::Null),
     });
     let options = &app.options;
-    if let Some(root) = options.exports.clone() {
-        let db = Catalog::open(&path)?;
-        let worker = app.clone();
-        std::thread::spawn(move || watch(worker, db, root));
-    }
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -816,6 +821,16 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .block_on(async {
             let routes = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
             let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+            let exports = options
+                .exports
+                .clone()
+                .map(|root| Catalog::open(&path).map(|db| (root, db)))
+                .transpose()?;
+            inbox::start(&path, options)?;
+            if let Some((root, db)) = exports {
+                let worker = app.clone();
+                std::thread::spawn(move || watch(worker, db, root));
+            }
             if options.backups.backup_dir.is_some() {
                 let worker = app.clone();
                 std::thread::spawn(move || backup::schedule(worker));
@@ -921,6 +936,12 @@ mod tests {
             }],
         )
         .unwrap();
+        db.resume_inboxes(&[("card", "/private/card"), ("inactive", "/private/other")])
+            .unwrap();
+        for collection in ["card", "inactive"] {
+            db.queue_arrival(collection, "hidden-path/take.mp4", &"a".repeat(64))
+                .unwrap();
+        }
         let app = Arc::new(Studio {
             lightroom_busy: Mutex::default(),
             fonts: vec![],
@@ -943,11 +964,33 @@ mod tests {
                 model: None,
                 exports: None,
                 collection: "edits".into(),
+                inbox: vec!["card=/private/card".parse().unwrap()],
+                inbox_speech: None,
                 lightroom_mcp: None,
                 cache: Some(dir.path().to_owned()),
             },
         });
         (dir, app)
+    }
+
+    #[test]
+    fn inboxes_exclude_new_catalog_and_backup_destinations() {
+        let (dir, mut app) = test_studio();
+        let options = &mut Arc::get_mut(&mut app).unwrap().options;
+        let root = dir.path().join("card");
+        std::fs::create_dir(&root).unwrap();
+        options.inbox = vec![
+            format!("nas={}", root.canonicalize().unwrap().display())
+                .parse()
+                .unwrap(),
+        ];
+        let db = dir.path().join("local.sqlite");
+        assert!(inbox::check_destinations(&root.join("db.sqlite"), options).is_err());
+        options.backups.backup_dir = Some(root.join("private"));
+        assert!(inbox::check_destinations(&db, options).is_err());
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+        options.backups.backup_dir = Some(dir.path().join("private"));
+        inbox::check_destinations(&db, options).unwrap();
     }
 
     #[tokio::test]
@@ -1133,6 +1176,42 @@ mod tests {
         let local = "127.0.0.1:8787";
         let peer = "127.0.0.1:5000";
         let tail = "100.64.0.1:8787";
+        let response = app
+            .clone()
+            .oneshot(
+                request(local, peer, "/api/imports")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let data = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let sources: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(sources.as_array().unwrap().len(), 1);
+        assert_eq!(sources[0]["jobs"][0]["name"], "take.mp4");
+        assert!(!sources.to_string().contains("hidden-path"));
+        for (route, token, status) in [
+            ("/api/imports/1/cancel", "0", 403),
+            ("/api/imports/2/cancel", "1", 409),
+            ("/api/imports/1/cancel", "1", 200),
+            ("/api/imports/1/retry", "1", 200),
+            ("/api/imports/1/retry", "1", 409),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    request(local, peer, route)
+                        .method(Method::POST)
+                        .header("X-Cinebase", token)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
         let events = "/api/events/1";
         let res = app
             .clone()
