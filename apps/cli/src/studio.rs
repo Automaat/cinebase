@@ -39,6 +39,22 @@ use std::{
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
+struct FileLock(std::fs::File);
+
+impl FileLock {
+    fn acquire(file: std::fs::File) -> Result<Self> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // A concurrent fork can retain a duplicate until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(clap::Args)]
 pub struct Options {
     #[command(flatten)]

@@ -17,6 +17,19 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Create) {
 }
 
 #[test]
+fn completed_backup_releases_lock_even_with_a_duplicated_descriptor() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let acquire = || crate::studio::FileLock::acquire(File::open(dir.path())?);
+    let lock = acquire()?;
+    let duplicate = lock.0.try_clone()?;
+    assert!(acquire().is_err());
+    drop(lock);
+    let _next = acquire()?;
+    drop(duplicate);
+    Ok(())
+}
+
+#[test]
 fn studio_labels_and_relative_paths_round_trip_without_credentials() -> Result<()> {
     let (dir, path, job) = fixture();
     let cache = job.cache.as_ref().unwrap();
