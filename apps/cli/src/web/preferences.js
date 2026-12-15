@@ -211,6 +211,8 @@ function editorialPreferences(root, project, timeline) {
     choice;
   let profile,
     channel,
+    broadcastPending = false,
+    retryNeeded = false,
     closed = false,
     generation = 0;
   const button = (label, run) => {
@@ -251,7 +253,8 @@ function editorialPreferences(root, project, timeline) {
       if (result.changed && !closed) channel?.postMessage(null);
       if (closed || current !== generation) return;
       profile = result.profile;
-      status.textContent = result.conflict
+      if (operation) retryNeeded = result.conflict;
+      status.textContent = retryNeeded
         ? "Dane zmieniły się w innej karcie. Sprawdź i ponów."
         : !operation
           ? ""
@@ -270,7 +273,13 @@ function editorialPreferences(root, project, timeline) {
       status.textContent =
         "Brak dostępu do pamięci przeglądarki. Sprawdź ustawienia i wolne miejsce.";
     } finally {
-      if (current === generation) body.inert = false;
+      if (current === generation) {
+        body.inert = false;
+        if (broadcastPending) {
+          broadcastPending = false;
+          refresh();
+        }
+      }
     }
   }
   function render() {
@@ -345,6 +354,7 @@ function editorialPreferences(root, project, timeline) {
       for (const [key, title] of Object.entries(options)) input.add(new Option(title, key));
       input.value = value;
       input.onchange = () => {
+        retryNeeded = false;
         status.textContent = "";
         select(input.value);
         render();
@@ -462,11 +472,16 @@ function editorialPreferences(root, project, timeline) {
     if (panel.open) {
       if (!channel && typeof BroadcastChannel !== "undefined") {
         channel = new BroadcastChannel("cinebase.editorial." + timeline.namespace);
-        channel.onmessage = () => refresh();
+        channel.onmessage = () => {
+          // A passive read must not supersede an in-flight vote's conflict result.
+          if (body.inert) broadcastPending = true;
+          else refresh();
+        };
       }
       refresh();
     } else {
       generation++;
+      broadcastPending = retryNeeded = false;
       body.replaceChildren();
       status.textContent = "";
       profile = undefined;

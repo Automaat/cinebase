@@ -141,7 +141,10 @@ test("uses review playback frames, collection switches, slides and agent diffs",
 });
 
 test("appended shots rate the picture at the last saved position", () => {
-  const shots = [{ asset: 1, frames: 40 }, { asset: 2, frames: 30 }];
+  const shots = [
+    { asset: 1, frames: 40 },
+    { asset: 2, frames: 30 },
+  ];
   const base = { plan: { shots } };
   const next = { plan: { shots: [...shots, { asset: 3, frames: 20 }] } };
   const proposal = editorialProposal(base, next);
@@ -202,4 +205,78 @@ test("a stale tab cannot overwrite another tab's exclusion", async () => {
   assert.equal(stale.changed, false);
   assert.equal((await store(key)).profile.projects[1], undefined);
   assert.equal(saved.revision, 2);
+});
+
+test("a broadcast before or after a conflicting vote keeps the retry warning", async () => {
+  const element = (tag, textContent) => ({
+    tag,
+    textContent,
+    children: [],
+    append(...nodes) {
+      this.children.push(...nodes);
+    },
+    replaceChildren(...nodes) {
+      this.children = nodes;
+    },
+    setAttribute() {},
+    add() {},
+  });
+  let channel;
+  const scope = vm.createContext({
+    element,
+    state: { items: [] },
+    action: (label, onclick) => ({ textContent: label, onclick }),
+    Option: class {},
+    BroadcastChannel: class {
+      constructor() {
+        channel = this;
+      }
+      postMessage() {}
+      close() {}
+    },
+  });
+  const mount = vm.runInContext(script + "\neditorialPreferences", scope);
+  const profile = editorialProfile();
+  editorialChange(profile, 1, "include");
+  let finishWrite;
+  scope.editorialStore = (_, change) =>
+    change
+      ? new Promise((resolve) => {
+          finishWrite = resolve;
+        })
+      : Promise.resolve({ profile });
+  const root = element("section");
+  const controls = mount(
+    root,
+    { id: 1, kind: "reel" },
+    {
+      draft: { version: 3, plan: { shots: [{ asset: 1, frames: 40 }] } },
+    },
+  );
+  controls.update();
+  const [panel] = root.children;
+  const [, status, body] = panel.children;
+  const accept = () =>
+    body.children
+      .flatMap((node) => node.children ?? [])
+      .find((node) => node.textContent === "Akceptuję")
+      .onclick();
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  panel.open = true;
+  panel.ontoggle();
+  await settle();
+  const attempt = accept();
+  channel.onmessage();
+  finishWrite({ profile, conflict: true });
+  await attempt;
+  await settle();
+  assert.match(status.textContent, /Sprawdź i ponów/);
+  channel.onmessage();
+  await settle();
+  assert.match(status.textContent, /Sprawdź i ponów/);
+  const retry = accept();
+  finishWrite({ profile, changed: true });
+  await retry;
+  assert.match(status.textContent, /Zapisano/);
+  controls.close();
 });
