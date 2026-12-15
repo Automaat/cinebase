@@ -138,6 +138,16 @@ async fn route_survives_music_and_voice_remixes() -> Result<()> {
     let metadata: Value = serde_json::from_slice(&layer)?;
     assert_eq!(metadata["segments"][0][0]["utc_ms"], 0);
     assert_eq!(metadata["correction_s"], 0);
+    let captions = edit.join("captions");
+    fs::create_dir(&captions)?;
+    let cards = [crate::captions::Card {
+        start: 0,
+        end: 30,
+        text: "Łódź".into(),
+    }];
+    fs::write(captions.join("cues.json"), serde_json::to_vec(&cards)?)?;
+    let srt = crate::captions::subtitles(&cards);
+    fs::write(captions.join("speech.srt"), &srt)?;
     let music = remix(&app, json!({"source":"demo","track":"bed.wav"})).await?;
     let take = voice::store(cache, "demo", 6, &tone(1000., 18))?;
     let voiced = remix(
@@ -154,5 +164,8 @@ async fn route_survives_music_and_voice_remixes() -> Result<()> {
         check_mix(&cache.join("edits").join(&voiced).join(name), true)?;
         check_mix(&cache.join("edits").join(&music).join(name), false)?;
     }
+    let captioned = cache.join("edits").join(&voiced).join("captions");
+    assert_eq!(fs::read_to_string(captioned.join("speech.srt"))?, srt);
+    check_mix(&captioned.join("vertical.mp4"), true)?;
     Ok(())
 }

@@ -28,5 +28,8 @@ zip = { version = "9.9.0", default-features = false }
 roxmltree = "0.21"
 time = { version = "0.3", features = ["parsing"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [features]
 vision = ["dep:ort", "dep:tokenizers"]

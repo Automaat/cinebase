@@ -70,6 +70,9 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     fs::write(cache.join("edits/cut/edit.json"), edit)?;
     fs::write(cache.join("edits/cut/choice.json"), br#""a""#)?;
     fs::write(cache.join("edits/cut/captions/cues.json"), b"[]")?;
+    let tracks =
+        r#"{"pl":[{"start":0,"end":30,"text":"Łódź"}],"en":[{"start":0,"end":30,"text":"Boat"}]}"#;
+    fs::write(cache.join("edits/cut/tracks.json"), tracks)?;
     for name in [
         ".env",
         "credentials.json",
@@ -101,6 +104,10 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
         br#""a""#
     );
     assert!(dest.join("cache/edits/cut/captions/cues.json").is_file());
+    assert_eq!(
+        fs::read_to_string(dest.join("cache/edits/cut/tracks.json"))?,
+        tracks
+    );
     assert!(!dest.join("cache/edits/cut/vertical.mp4").exists());
     #[cfg(unix)]
     {
@@ -110,10 +117,28 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
             &dest,
             &copy,
             &dest.join("cache/edits/cut"),
+            &dest.join("cache/edits/cut/route.json"),
+            &dest.join("cache/edits/cut/tracks.json"),
             &dest.join("cache/director.json"),
         ] {
             assert_eq!(path.metadata()?.permissions().mode() & 0o077, 0);
         }
+    }
+    for (name, data) in [
+        ("route.json", route.as_slice()),
+        ("tracks.json", tracks.as_bytes()),
+    ] {
+        assert!(!metadata::allowed(&format!("cache/edits/../{name}")));
+        assert!(!metadata::allowed(&format!(
+            "cache/edits/cut/captions/{name}"
+        )));
+        let file = cache.join("edits/cut").join(name);
+        let mut invalid: serde_json::Value = serde_json::from_slice(data)?;
+        invalid["lat"] = json!(12.345678);
+        fs::write(&file, serde_json::to_vec(&invalid)?)?;
+        assert!(job.run(&path).is_err());
+        assert!(archive.is_file());
+        fs::write(file, data)?;
     }
     Ok(())
 }

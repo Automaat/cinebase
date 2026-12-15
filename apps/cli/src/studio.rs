@@ -61,6 +61,9 @@ pub struct Options {
     /// Absolute path to a trusted Lightroom MCP stdio launcher
     #[arg(long, requires = "cache")]
     lightroom_mcp: Option<PathBuf>,
+    /// Absolute path to a trusted offline caption translator
+    #[arg(long, requires = "cache")]
+    caption_translator: Option<PathBuf>,
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
@@ -551,6 +554,22 @@ fn router(app: App) -> Router {
         )
         .route("/api/styles/{slug}", get(styles::list).post(styles::export))
         .route("/api/styles/{slug}/preview", post(styles::preview))
+        .route(
+            "/api/styles/{slug}/tracks",
+            get(styles::tracks::read)
+                .post(styles::tracks::edit)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route("/api/styles/{slug}/cover", post(styles::tracks::cover))
+        .route(
+            "/tracks.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/tracks.js"),
+                )
+            }),
+        )
         .route("/styles/{slug}/{id}", get(styles::movie))
         .route(
             "/photography.js",
@@ -984,6 +1003,7 @@ mod tests {
                 inbox: vec!["card=/private/card".parse().unwrap()],
                 inbox_speech: None,
                 lightroom_mcp: None,
+                caption_translator: None,
                 cache: Some(dir.path().to_owned()),
             },
         });
