@@ -142,6 +142,21 @@ fn restore_rejects_live_existing_and_damaged_destinations() -> Result<()> {
 }
 
 #[test]
+#[cfg(unix)]
+fn backup_unlocks_while_a_child_still_holds_a_duplicate() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let guard = BackupLock::acquire(root.path())?;
+    let inherited = guard.0.try_clone()?;
+    assert!(BackupLock::acquire(root.path()).is_err());
+    drop(guard);
+    let next = BackupLock::acquire(root.path())?;
+    drop(inherited);
+    assert!(BackupLock::acquire(root.path()).is_err());
+    drop(next);
+    Ok(())
+}
+
+#[test]
 fn clock_rollback_preserves_the_interval_and_reports_real_history() -> Result<()> {
     let (_dir, path, mut job) = fixture();
     job.keep = NonZeroUsize::new(7).unwrap();

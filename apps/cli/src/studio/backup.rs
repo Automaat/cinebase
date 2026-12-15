@@ -169,6 +169,23 @@ impl Manifest {
     }
 }
 
+struct BackupLock(File);
+
+impl BackupLock {
+    fn acquire(root: &Path) -> Result<Self> {
+        let file = File::open(root)?;
+        file.try_lock().context("backup directory busy")?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for BackupLock {
+    fn drop(&mut self) {
+        // A concurrent FFmpeg launch can retain the open file description until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 impl Create {
     pub fn run(&self, db: &Path) -> Result<PathBuf> {
         Ok(self.update(db, None)?.0)
@@ -200,8 +217,7 @@ impl Create {
                     .is_none_or(|c| !root.starts_with(c) && !c.starts_with(&root)),
             "separate backups from the catalog and cache"
         );
-        let lock = File::open(&root)?;
-        lock.try_lock().context("backup directory busy")?;
+        let lock = BackupLock::acquire(&root)?;
 
         let previous = Self::history(&root, &library)?;
         let created_ns = u64::try_from(now()?.as_nanos())?;
@@ -226,7 +242,7 @@ impl Create {
         };
         let timestamp = manifest.timestamp();
         let archive = Self::publish(&root, &db, cache.as_deref(), manifest)?;
-        lock.sync_all()?;
+        lock.0.sync_all()?;
         for (_, path) in previous.into_iter().skip(self.keep.get() - 1) {
             fs::remove_file(path)?;
         }
