@@ -61,7 +61,7 @@ impl Source {
                 can_title = false;
             }
             frames = frames
-                .checked_add(shot.frames)
+                .checked_add(shot.play_frames())
                 .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
         }
         if frames == 0 || frames > 18000 {
