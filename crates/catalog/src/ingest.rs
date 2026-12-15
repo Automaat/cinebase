@@ -165,7 +165,7 @@ impl Catalog {
         Ok(())
     }
 
-    /// Reconcile late originals without replacing an already indexed compatible LRF.
+    /// Reconcile a late companion without replacing the first rendition's analysis.
     /// No analysis means probe for that fast path and roll back if decoding is needed.
     pub fn publish_arrival(
         &mut self,
@@ -184,7 +184,7 @@ impl Catalog {
             params![job.id,job.path,job.digest],|r| r.get(0)).context("import cancelled")?;
         captures::merge(&tx, &collection, &[entry])?;
         let (id, paired): (i64, bool) = tx.query_row(
-            "SELECT l.owner,l.role='original' AND l.status IN ('verified','unverified')
+            "SELECT l.owner,l.id!=l.owner AND l.status IN ('verified','unverified')
             AND EXISTS(SELECT 1 FROM moments WHERE asset=l.owner)
             FROM assets a JOIN links l ON a.id=l.id WHERE a.collection=? AND a.path=?",
             params![collection, job.path],

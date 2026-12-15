@@ -20,7 +20,7 @@ mod studio;
 mod trips;
 pub use captures::Variant;
 pub use inventory::probe_entries;
-pub use inventory::{Entry, inventory, scan};
+pub use inventory::{Entry, inventory, scan, scan_inbox};
 pub use metadata::Metadata;
 pub use metadata::{probe, probe_arrival, timestamp};
 pub use moments::{Hit, Moment, Query, Ranking};

@@ -17,6 +17,7 @@ fn card() -> Result<(tempfile::TempDir, Catalog, Watcher)> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?.join("card");
     fs::create_dir(&root)?;
+    fs::write(root.join(".cinebase-inbox"), "trip\n")?;
     let mut db = Catalog::open(&dir.path().join("test.sqlite"))?;
     db.resume_inbox("trip", root.to_str().unwrap())?;
     Ok((
@@ -100,8 +101,13 @@ fn outages_restart_backpressure_and_cancellation() -> Result<()> {
     db.resume_inbox("trip", root.to_str().unwrap())?;
     let gone = dir.path().join("offline");
     fs::rename(&root, &gone)?;
+    fs::create_dir(&root)?;
     assert!(!watcher.tick(&mut db, dir.path(), None, None)?);
     assert!(!db.inbox("trip")?.online);
+    fs::write(root.join(".cinebase-inbox"), "another-collection")?;
+    watcher.scanned = None;
+    assert!(!watcher.tick(&mut db, dir.path(), None, None)?);
+    fs::rename(&root, dir.path().join("wrong-volume"))?;
     fs::rename(&gone, &root)?;
     watcher.scanned = None;
     assert!(watcher.tick(&mut db, dir.path(), None, None)?);
@@ -194,5 +200,21 @@ fn synthetic_pocket_and_rendered_jpeg() -> Result<()> {
     assert_eq!(db.studio_items()?.len(), 2);
     assert_eq!(db.inbox("trip")?.jobs.len(), 3);
     assert!(db.inbox("trip")?.jobs.iter().all(|j| j.state == "ready"));
+    upload(&root, "DJI_02.MP4", &bytes)?;
+    watcher.discover(&db)?;
+    watcher.discover(&db)?;
+    assert!(watcher.tick(&mut db, dir.path(), None, Some(dir.path()))?);
+    let original = db
+        .studio_items()?
+        .into_iter()
+        .find(|i| i.path == "DJI_02.MP4")
+        .unwrap();
+    assert!(!db.needs_speech(original.id)?);
+    upload(&root, "DJI_02.LRF", &bytes)?;
+    watcher.discover(&db)?;
+    watcher.discover(&db)?;
+    assert!(watcher.tick(&mut db, dir.path(), None, None)?);
+    assert_eq!(db.variants(original.id)?[0].status, "verified");
+    assert!(!db.needs_speech(original.id)?);
     Ok(())
 }

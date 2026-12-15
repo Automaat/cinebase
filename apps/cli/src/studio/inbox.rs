@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use cinebase_catalog::{
     Asset, Catalog,
     ingest::{Analysis, Job, Source},
-    is_jpeg, probe_arrival, scan,
+    is_jpeg, probe_arrival, scan_inbox,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -33,6 +33,8 @@ impl std::str::FromStr for Inbox {
             .ok_or("expected COLLECTION=/absolute/path")?;
         let root = PathBuf::from(root);
         if collection.trim().is_empty()
+            || collection.trim() != collection
+            || collection.len() > 512
             || collection.starts_with("lightroom-mcp-")
             || !root.is_absolute()
             || root.parent().is_none()
@@ -153,10 +155,23 @@ impl Watcher {
         }
     }
 
+    fn check_mount(&self) -> Result<()> {
+        let mut marker = String::new();
+        open_file(&self.source.root, ".cinebase-inbox")?
+            .take(1025)
+            .read_to_string(&mut marker)?;
+        ensure!(
+            marker.len() <= 1024 && marker.trim() == self.source.collection,
+            "inbox marker missing or mismatched"
+        );
+        Ok(())
+    }
+
     fn discover(&mut self, db: &Catalog) -> Result<()> {
         let Inbox { collection, root } = &self.source;
         ensure!(root.canonicalize()? == *root, "inbox moved");
-        let mut files = scan(root)?;
+        self.check_mount()?;
+        let mut files = scan_inbox(root)?;
         files.sort_by_key(|e| !e.path().to_ascii_lowercase().ends_with(".lrf"));
         let mut seen = lightroom::Seen::default();
         for entry in files {
@@ -170,7 +185,10 @@ impl Watcher {
             {
                 continue;
             }
-            let info = root.join(path).symlink_metadata()?;
+            let info = match root.join(path).symlink_metadata() {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
             let stamp = (info.len(), info.modified()?);
             if self.previous.get(path) == Some(&stamp)
                 && let Ok(digest) = checksum(root, path)
@@ -208,9 +226,12 @@ impl Watcher {
         let Some(job) = db.claim_arrival(&self.source.collection)? else {
             return Ok(false);
         };
-        if let Err(err) = process(db, &self.source.root, &job, cache, model, engine) {
+        if let Err(err) = self
+            .check_mount()
+            .and_then(|_| process(db, &self.source.root, &job, cache, model, engine))
+        {
             eprintln!("Inbox job {}: {err}", job.id);
-            if !self.source.root.is_dir() {
+            if self.check_mount().is_err() {
                 self.online = false;
                 db.inbox_health(&self.source.collection, false)?;
             }
@@ -316,10 +337,7 @@ fn process(
         );
     }
     let metadata = probe_arrival(&input, kind)?;
-    if !photo
-        && !job.path.to_ascii_lowercase().ends_with(".lrf")
-        && db.publish_arrival(job, size, metadata.clone(), None, |_| Ok(()))?
-    {
+    if !photo && db.publish_arrival(job, size, metadata.clone(), None, |_| Ok(()))? {
         return Ok(());
     }
     db.arrival_stage(job.id, "proxy")?;
