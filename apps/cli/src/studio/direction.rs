@@ -78,6 +78,7 @@ pub(super) struct Request {
 }
 
 struct Batch {
+    route: Option<super::routes::Route>,
     db: Catalog,
     cfg: Config,
     brief: Brief,
@@ -119,13 +120,17 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         crate::finishing::attach(&db, cache(app)?, &mut v.plan, &overrides).map_err(failed)?;
         v.plan.validate(&db).map_err(failed)?;
     }
-    let id = digest(&(
+    let route = super::timelines::animation(&db, brief.scope.project)?;
+    let mut id = digest(&(
         &request.revision,
         &brief,
         &versions,
         &cfg.caption_font,
         cfg.caption_face,
     ))?;
+    if let Some(layer) = &route {
+        id = digest(&("route-v1", id, layer))?;
+    }
     let title = pitch
         .lines
         .iter()
@@ -155,6 +160,7 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         review["endings"] = agent::endings(&db, &pitches, pitch, &brief)?;
     }
     Ok(Batch {
+        route,
         db,
         cfg,
         brief,
@@ -242,8 +248,8 @@ impl Batch {
                 &self.brief.scope.collection,
                 &v.plan,
                 cache,
-                stage.path(),
                 &output,
+                self.route.as_ref(),
             )?;
             if v.key == 'a' {
                 fs::write(
@@ -288,7 +294,10 @@ pub(super) fn schedule(
     let cache = cache(&app)?.to_owned();
     {
         let mut jobs = app.jobs.lock().map_err(failed)?;
-        if ((id.starts_with("music-") || id.starts_with("graphics-") || id.starts_with("vlog-"))
+        if ((id.starts_with("music-")
+            || id.starts_with("graphics-")
+            || id.starts_with("vlog-")
+            || id.starts_with("timeline-"))
             && ["edit.json", "vertical.mp4", "landscape.mp4"]
                 .iter()
                 .all(|file| cut_file(&cache, &id, file).is_some()))

@@ -38,10 +38,13 @@ impl Config {
         collection: &str,
         plan: &Plan,
         cache: &std::path::Path,
-        staging: &std::path::Path,
         output: &std::path::Path,
+        route: Option<&super::routes::Route>,
     ) -> Result<()> {
-        let path = staging.join("plan.json");
+        let path = output
+            .parent()
+            .context("missing staging directory")?
+            .join("plan.json");
         fs::write(&path, serde_json::to_vec(plan)?)?;
         Render {
             plan: path,
@@ -59,6 +62,9 @@ impl Config {
             hd: false,
         }
         .render(db)?;
+        if let Some(route) = route {
+            route.composite(output, plan.validate(db)?)?;
+        }
         Captions {
             folder: output.to_owned(),
             font: Some(self.caption_font.clone()),
@@ -248,6 +254,7 @@ pub(super) async fn feedback(
 
 pub(super) fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
     Shot {
+        speed: vec![],
         asset,
         start_ms,
         frames,
@@ -262,6 +269,8 @@ pub(super) fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
         subtitle: String::new(),
         fade_out: false,
         fit: false,
+        reveal: None,
+        jpeg_digest: None,
     }
 }
 
@@ -388,7 +397,7 @@ fn generate(app: &App, id: i64) -> Result<()> {
         plan.name = format!("{} · {}", b.title, v.to_ascii_uppercase());
         plan.shots[0] = opening;
         crate::finishing::attach(&db, cache, &mut plan, &overrides)?;
-        cfg.render(&db, &b.collection, &plan, cache, stage.path(), &output)?;
+        cfg.render(&db, &b.collection, &plan, cache, &output, None)?;
         outputs.push((output, root.join(slug)));
     }
     for (source, target) in outputs {

@@ -28,7 +28,7 @@ pub struct Captions {
     pub cues: Option<PathBuf>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Card {
     pub start: u32,
@@ -49,14 +49,17 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 // Whisper supplies phrase boundaries. Estimate word times only inside each phrase.
-fn project(sound: &Sound, cue: &Cue, cards: &mut Vec<Card>) {
+fn project(sound: &Sound, cue: &Cue, cards: &mut Vec<Card>, timing: &crate::timing::Timing) {
     let words: Vec<_> = cue.text.split_whitespace().collect();
     let weights: Vec<_> = words.iter().map(|w| w.chars().count() + 1).collect();
     let total = weights.iter().sum::<usize>() as f64;
     let frame = |pos: usize| {
         let ms = (cue.start_ms - sound.start_ms) as f64
             + (cue.end_ms - cue.start_ms) as f64 * pos as f64 / total;
-        sound.at_frame + ((ms * FPS as f64 / 1000.).round() as u32).min(sound.frames)
+        timing.timestamp(
+            f64::from(sound.at_frame)
+                + (ms * FPS as f64 / 1000.).clamp(0., f64::from(sound.frames)),
+        )
     };
     let mut pos = 0;
     let mut start = frame(0);
@@ -86,9 +89,10 @@ fn project(sound: &Sound, cue: &Cue, cards: &mut Vec<Card>) {
 
 pub(crate) fn timeline(db: &Catalog, plan: &Plan) -> Result<Vec<Card>> {
     let mut cards = Vec::new();
+    let timing = crate::timing::Timing::new(plan);
     for sound in plan.audio.iter().filter(|s| s.speech) {
         for cue in db.speech(sound.asset)? {
-            project(sound, &cue, &mut cards);
+            project(sound, &cue, &mut cards, &timing);
         }
     }
     cards.sort_by_key(|c| c.start);
@@ -140,7 +144,7 @@ fn strip(font: &FontArc, text: &str) -> RgbaImage {
     overlay
 }
 
-fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+pub(crate) fn subtitles(cards: &[Card]) -> String {
     let mut srt = String::new();
     for (i, c) in cards.iter().enumerate() {
         srt.push_str(&format!(
@@ -151,7 +155,11 @@ fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32
             lines(&c.text).join("\n")
         ));
     }
-    fs::write(dir.join("speech.srt"), srt)?;
+    srt
+}
+
+fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+    fs::write(dir.join("speech.srt"), subtitles(cards))?;
     fs::write(dir.join("cues.json"), serde_json::to_vec_pretty(cards)?)?;
     composite(dir, vertical, cards, frames, Layout::Strip, |_, text| {
         Ok(text.map_or_else(|| RgbaImage::new(864, 192), |t| strip(font, t)))
@@ -332,6 +340,7 @@ mod tests {
                 text: "raz dwa trzy pięć".into(),
             },
             &mut cards,
+            &crate::timing::Timing::default(),
         );
         assert_eq!((cards[0].start, cards[0].end), (90, 150));
         assert_eq!(stamp(1810), "00:01:00,333");

@@ -72,12 +72,23 @@ fn unity() -> f32 {
     1.
 }
 
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reveal {
+    pub viewfinder: bool,
+    pub shutter: bool,
+    pub exif: bool,
+    pub full: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Shot {
     pub asset: i64,
     pub start_ms: i64,
     pub frames: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed: Vec<crate::timing::Span>,
     #[serde(default = "center")]
     pub focus_x: f32,
     /// Subsequent horizontal focus points spaced evenly through the shot.
@@ -101,6 +112,10 @@ pub struct Shot {
     pub fade_out: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<Reveal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jpeg_digest: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -149,8 +164,28 @@ impl Plan {
             "invalid track size"
         );
         let mut total = 0;
+        let mut playback = 0;
         for s in &self.shots {
             let photo = check_range(db, s.asset, s.start_ms, s.frames)?;
+            if let Some(reveal) = &s.reveal {
+                ensure!(
+                    photo && s.fit && (!reveal.exif || reveal.full),
+                    "invalid photo reveal"
+                );
+                if reveal.full {
+                    ensure!(
+                        s.jpeg_digest == db.export_digest(s.asset)?,
+                        "stale Lightroom revision"
+                    );
+                }
+            }
+            ensure!(
+                s.reveal.as_ref().is_some_and(|r| r.full) == s.jpeg_digest.is_some()
+                    && s.jpeg_digest
+                        .as_ref()
+                        .is_none_or(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())),
+                "expected full JPEG revision"
+            );
             ensure!(
                 (0.0..=1.0).contains(&s.focus_x) && (0.0..=1.0).contains(&s.focus_y),
                 "invalid focus"
@@ -193,10 +228,20 @@ impl Plan {
                     "invalid LUT identity"
                 );
             }
+            s.validate_speed(photo)?;
             total += s.frames;
+            playback += s.play_frames();
         }
-        ensure!(total <= 18000, "maximum preview is ten minutes");
-        self.sound.validate(total)?;
+        ensure!(playback <= 18000, "maximum preview is ten minutes");
+        self.sound.validate(total, playback)?;
+        let timing = crate::timing::Timing::new(self);
+        for layer in &self.sound.layers {
+            ensure!(
+                timing.frame(layer.at_frame) < timing.frame(layer.at_frame + layer.frames),
+                "sound layer shorter than one output frame"
+            );
+        }
+        let mut parts = 0;
         for a in &self.audio {
             ensure!(
                 !check_range(db, a.asset, a.start_ms, a.frames)?
@@ -205,8 +250,14 @@ impl Plan {
                     && (-80.0..=24.0).contains(&a.gain_db),
                 "invalid audio range"
             );
+            ensure!(
+                timing.frame(a.at_frame) < timing.frame(a.at_frame + a.frames),
+                "audio shorter than one output frame"
+            );
+            parts += timing.parts(a.at_frame, a.frames).len();
+            ensure!(parts <= 256, "too many audio speed changes");
         }
-        Ok(total)
+        Ok(playback)
     }
 }
 
@@ -298,6 +349,7 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
             u32::try_from(((pick.end_ms - pick.start_ms) * i64::from(FPS) + 500) / 1000)?
         };
         plan.shots.push(Shot {
+            speed: vec![],
             asset,
             start_ms: pick.start_ms,
             frames,
@@ -312,6 +364,8 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
             subtitle: String::new(),
             fade_out: false,
             fit: false,
+            reveal: None,
+            jpeg_digest: None,
         });
         let silent = !photo
             && db

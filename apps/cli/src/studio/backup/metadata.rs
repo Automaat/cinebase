@@ -17,7 +17,7 @@ pub(super) fn allowed(name: &str) -> bool {
             "edits",
             id,
             "edit.json" | "choice.json" | "review.json" | "story.json" | "vlog.json"
-            | "graphics.json" | "music.json",
+            | "graphics.json" | "music.json" | "route.json" | "tracks.json",
         ]
         | ["cache", "edits", id, "captions", "cues.json"] => slug(id),
         ["cache", "edits", id, "styles", version, "style.json"] => slug(id) && slug(version),
@@ -97,8 +97,14 @@ fn validate(name: &str, bytes: &[u8]) -> Result<()> {
         _ if name.ends_with("/edit.json") => {
             serde_json::from_value::<crate::edit::Plan>(value)?;
         }
+        _ if name.ends_with("/route.json") => {
+            super::super::routes::Route::from_bundle(bytes)?;
+        }
         _ if name.ends_with("/cues.json") => {
             serde_json::from_value::<Vec<crate::captions::Card>>(value)?;
+        }
+        _ if name.ends_with("/tracks.json") => {
+            serde_json::from_value::<super::super::styles::tracks::Tracks>(value)?;
         }
         _ if name.ends_with("/choice.json") => {
             serde_json::from_value::<Option<char>>(value)?;

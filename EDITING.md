@@ -55,6 +55,38 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
 - Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The player in **Projekty** plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
 
+## Speed curves and timelapse
+
+Install FFmpeg and ffprobe, prepare local proxies and index finished JPEG exports as in [Studio setup](README.md#cinebase-studio). Open a saved reel, photo story or vlog. Expand **Historia → Tempo i film poklatkowy**. Unlock the draft before editing.
+
+- Select a shot and choose a rate or **Podziel ostatni odcinek**. Each row gives the source and output lengths in frames at 30 fps. Shorter output plays faster. Keep the sum of source lengths equal to the selected trim. **Zapisz tempo** saves a new version. Select **1×** to remove a curve or use **Cofnij** to restore the previous plan.
+- To append a silent timelapse, select **Dodaj** with a video. Set the source length from its beginning and choose the output length. For another starting point, edit the existing trim or set `start_ms` through the [timeline API](#timeline-api).
+- For a JPEG sequence, use **Dodaj zdjęcie** in playback order or **Wszystkie wg nazwy** for numeric filename order. Set **Klatki na zdjęcie** and press **Dołącz sekwencję**. Each image becomes a static, fitted shot. One frame each gives 30 pictures per second. The 200-shot limit includes the existing edit.
+- Use **Montuj zapisaną wersję** for the saved timeline. Changing the original story editor's settings generates a new plan. Earlier versions remain in history. Configure the local director font for titles and burnt captions. The preview uses the plan's sound events and layers. Add external music after timing the cut.
+
+The optional video `speed` array describes a piecewise linear mapping from source time to output time. This shot plays one second at 2× and the next second at ½×, giving 75 output frames. Omitting the array or specifying `[]` preserves normal playback.
+
+```json
+{
+  "version": 1,
+  "name": "Crossing",
+  "shots": [
+    {"asset": 1, "start_ms": 500, "frames": 60,
+     "speed": [{"source": 30, "output": 15}, {"source": 30, "output": 60}]},
+    {"asset": 3, "start_ms": 0, "frames": 1, "fit": true},
+    {"asset": 2, "start_ms": 0, "frames": 1, "fit": true}
+  ],
+  "audio": [{"asset": 1, "start_ms": 500, "at_frame": 0, "frames": 60, "speech": true}]
+}
+```
+
+- Use 1–16 positive integer spans per video shot and rates from ⅛× to 32×. Each source trim and the entire output are limited to ten minutes. Fast motion skips frames and slow motion holds frames. Camera moves follow source time. Titles, fades, chapters, OTIO clips and the player use playback time.
+- Keep shot `frames`, audio events, handles and sound layers on the original timeline. Cinebase maps both ends of each event, including sound that crosses a cut. Source audio changes pitch with speed. Library sounds retain their pitch. Each event needs at least one output frame and the mix supports up to 256 audio segments across speed changes. Beat alignment leaves retimed cuts in place.
+- Voice-over takes are recorded against the rendered cut. Their placement and duration use playback frames and their pitch stays unchanged. After shortening a cut, move or trim any take that would run past the new end.
+- Generate captions from local transcripts after rendering. Manually supplied cue files take output frames. Use the existing `cinebase render` and `cinebase captions` commands for offline work. Studio accepts `POST /api/projects/{id}/timeline/render` with the Studio write headers and current `version` and `source`. Check the returned job ID via `GET /api/direction/runs`.
+
+Run `mise exec -- cargo test --locked -p cinebase --bin cinebase -- render::audio_tests studio::timelines` with FFmpeg on PATH for synthetic motion, sync, JPEG order and timeline history tests.
+
 ## Finish a video source
 
 Open a playable video in Studio and expand **Kolor i kadr**. Camera declarations are hints. Check the actual proxy and original before choosing an input profile. Unknown footage and Rec.709 (including already corrected footage) allow only native color. Profiles alone never change pixels.
@@ -137,6 +169,38 @@ Preserve the entire output folder. Each OTIO file links to individual rendered s
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
 
+## Trip story slate
+
+1. Follow the [Studio setup](README.md#cinebase-studio). Probe and index the videos and import rendered JPEGs. Add the collections to a trip, check camera offsets in **Wydarzenia** and review takes under **Wybór**. Prepare local web proxies for playback. The planner runs entirely in Rust with no model, transcripts, font or network service required.
+2. Open **Projekty → Plan wyjazdu**. Expand a proposal and select a shot to inspect the proposed range. Camera numbers identify collection and camera pairs within this slate. Check the event gaps for missing speech, cutaways or photographs. **Wybrane** marks accepted takes. **Ostatnio użyte** marks material reused to reach the minimum for that format.
+3. Choose **Zatwierdź i utwórz projekt** to save one new draft. Review its first timeline version in **Projekty**. Reopen the slate to plan the next story. Browsing never reserves a capture. Approval never renders, publishes or modifies an earlier project.
+
+| API format | Project | Selection |
+| --- | --- | --- |
+| `cinematic` | Reel | Short alternating camera angles, including ambient or silent footage |
+| `photo` | Photo story | Clips from one video collection leading to a fitted JPEG reveal. Aligned clips stop at the photo time. Check undated clips manually. |
+| `travel` | Reel | Different events in trip order |
+| `behind_scenes` | Reel | Simultaneous companion angles when available |
+| `vlog` | Vlog | Longer takes with a chapter title at each event boundary |
+| `carousel` | Album | Two to eight ordered JPEG slides, cover first |
+| `sequence` | Reel | Two or three short moments in trip order |
+
+The deterministic fallback starts with a single eligible video for a cinematic reel. Other video formats need two clips, except a photo story which needs one clip and one JPEG. A photo-only trip can yield a carousel. Rejected, duplicate, alternative and audio-only takes stay out of the picture selection. Camera sound requires an indexed audio stream. Review speech and ambience before export. RAW files are excluded. Full Lightroom reveals carry the indexed `jpeg_digest`.
+
+The planner spreads captures across proposals. It prefers unused material over any capture in the last eight approved slate projects for this trip. The ledger reads the original selection from immutable version 1 even if a later edit changes the pool. Manual projects and unapproved proposals do not count.
+
+### Agent approval
+
+Use the [Studio write headers](#direction-api). Read `GET /api/slate/{trip}` for the opaque `revision`, recent project and capture ID pairs in `recent` and available `stories`. Each story includes a hook, gaps keyed by event ID and ordered beats with event and capture IDs, camera number, source milliseconds and 30 fps duration in frames (zero for slides). Look up supporting sources in `GET /api/events/{trip}`. An empty list means no eligible story.
+
+After review, send only the chosen format, revision and explicit approval to `POST /api/slate/{trip}`.
+
+```json
+{"revision":"<revision from GET>","format":"cinematic","approve":true}
+```
+
+The server rebuilds the slate under the SQLite writer lock and commits the project and first timeline together. A 409 requires a fresh read and decision. Invalid or missing approval returns 422. Read the returned `project` ID through `GET /api/projects/{id}/timeline`. Use the saved v1 plan for exact multi-camera or ambient-only rendering. Existing speech-based editors regenerate their own plan when choices change. Carousels store ordered slides in the editor.
+
 ## Studio projects
 
 - Open a trip and use **Materiały** for browsing and search. Use **Wybór** to compare suggested takes or manage named selections. For trip 1 the direct links are `/#trip-1`, `/#trip-1/selects`, `/#trip-1/boards` and `/#trip-1/projects`.
@@ -172,7 +236,55 @@ curl -fsS "$url" |
 - `{"locks":["shots","audio","editor"]}` sets the protected sections. Send an empty list to unlock. `{"restore":2}` revalidates and copies snapshot 2. Use `draft.undo` as the target to walk backwards through content edits until it is null. `"reset"` starts an empty draft against current sources.
 - A successful write returns the new draft. Its `revisions` map records referenced JPEG export digests where available. The project fingerprint also covers indexed capture identity, duration and size. A stale version, changed source or lock conflict returns HTTP 409. Invalid edits return HTTP 422. Read again before retrying and keep both versions for review.
 
-Run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic SQLite reopen, conflict, undo and validation tests.
+#### Private revision review
+
+The timeline response includes `annotated` with version and timestamp pairs for all snapshots that have notes, including those outside the recent history window. Select **Porównaj** to read earlier notes without producing a movie.
+
+Start Studio with the catalog, a trusted `--cache`, FFmpeg and ffprobe. Use the existing [Tailscale peer settings](README.md#cinebase-studio) for a phone. Every allowed Studio peer can read these notes and review copies. Keep the database and cache private. Review plays the saved video plan, including its audio events and sound layers. Separate export effects, music beds and caption files are outside that plan. Slideshows without a video plan retain the text comparison.
+
+- Open **Historia → Odtwórz i oceń**. For a comparison select an earlier version with the same sources and press **Obok siebie**. Use the shared playhead, single-frame buttons and audio switch. The shorter video holds its last frame. Times show minutes, seconds and frames at 30 fps.
+- Expand the desired version’s **Uwagi**, pause and enter up to 500 characters. Tap a saved note to seek both players. Notes stay in SQLite under that version and never enter a plan, agent prompt or movie.
+- Notes, frame steps and trim commands use playback time after speed changes. Trimming a retimed shot keeps the leading speed spans and rounds the last retained source span up to a whole frame. Camera sound and sound layers follow the source cut. Narration follows playback time.
+- Review shows the saved route animation over the opening and picture. Only overlapping shots need a new render when the route changes. The movie shows the route shape. It contains no route file or raw coordinates.
+- In **Popraw montaż** enter one local instruction or paste a complete timeline patch from an agent. The supported forms are `Tytuł 1: Rejs`, `Napis 2: Świt`, `Skróć ujęcie 3 o 1 s`, `Skróć ujęcie 3 o 12 kl` and `Dźwięk 1: -3 dB`. Positions start at one. A trim removes time at the end of the shot, splits or shortens overlapping camera audio, shortens overlapping sound layers and moves later events earlier. Review both tracks and listen at the join. Gain is absolute. Review the diff with **Pokaż zmiany** before **Zastosuj poprawkę**. Use **Cofnij** to append the previous content. On conflict reopen the project and prepare a fresh patch.
+- Unsent notes and instructions remain in memory in the open tab when you lock, undo, restore or reopen the editor. Each note keeps the version and frame where you started typing. You can finish it under **Historia** even while viewing a later version. A successful submission clears only the submitted draft. Failed submissions and newer typing stay in the tab. Reloading or closing the tab clears unsent text. Autosave invalidates previous patch previews, so preview again before applying.
+- Shortening a shot resamples pan and portrait tracking over the retained range and reduces the final still zoom. Review the resulting framing. Changing reel or vlog editor choices rebuilds the plan and can replace manual patches. Lock the revision before leaving it or restore it from history.
+- Move any voice-over that crosses a trim before applying it. Later narration shifts with the cut. For full photo reveals keep the verified Lightroom export available to Studio. Review includes selected exposure labels, viewfinder marks and shutter sounds. Only the encoded review movie is served by the review endpoint.
+- For shot text configure the caption font in `CACHE/director.json`. For **Czołówka** use the existing [travel graphics](#travel-graphics) fonts and optional atlas. The shots lock covers the opening. Its title, kicker, font key and optional route name persist through edits and restore. Keep the corresponding font and atlas files to reproduce it. Only select a route whose shape and labels are safe to show. The private movie visibly draws the route. Coordinates stay on the server.
+
+Use the timeline URL and the same write headers for the following operations.
+
+| Method and suffix | Behavior |
+| --- | --- |
+| `POST /preview` | Send a versioned `plan` or `opening` change. Compare the candidate with the current draft. To accept, send the original request unchanged to the timeline URL. Both calls check source identity, version and locks. |
+| `POST /VERSION/review` | Send `{}` with the saved draft version. The returned `url` serves an MP4 with range support. HTTP 429 means a review render is running. |
+| `GET /VERSION/notes` | Read ordered pairs of frame and text. |
+| `POST /VERSION/notes` | Append e.g. `{"frame":12,"text":"Skrócić?"}` and return the updated pairs. Frames start at zero. |
+
+Set `change` to `{"opening":{"title":"Rejs","kicker":"","font":"FONT_KEY","route":null}}` using keys and optional route names from `GET /api/graphics`. Send `{"opening":null}` to clear it. An opening covers up to four seconds. Review renders 360×640 video or 640×360 for vlogs, using proxies or indexed stills. Under `CACHE/review` Studio reuses encoded shots by media content, settings, font and visible opening, caches the audio mix separately and assembles a new movie by stream copy. Changed source selections require a compatible draft. Stop Studio before clearing this disposable cache.
+
+With FFmpeg installed, run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic reopen, note, conflict, undo, validation and segment reuse tests. Run `mise exec -- cargo test --locked -p cinebase review_rejects_busy_render` for the HTTP checks. Use `node --test apps/cli/tests/timeline-review.test.cjs` with Node 22 or newer for the trim commands. No npm dependencies are required.
+
+### Private travel routes
+
+Start [Studio](README.md#cinebase-studio) with a local catalog, cache and playable proxies. Use the usual FFmpeg and director settings for the project. Open a saved reel, photo story or vlog and expand **Dodaj trasę GPX lub TCX**. No atlas, network tiles or map credentials are needed.
+
+1. Export a timed GPX track or a TCX activity/course from the watch. Convert binary FIT files locally first. Choose the UTF-8 file in Studio. Keep it outside the repository. Studio sends it to your own Studio server for processing in memory.
+2. Set **Korekta zegara** in seconds. A positive value moves the watch times later. The preview shows corrected UTC. Use the trip event times to check alignment. Camera corrections remain independent.
+3. Studio hides the first and last 60 seconds from the first and last GPS positions by default. Each nonzero trim also excludes all samples within 100 m of that endpoint, including stops and return visits. Adjust both trims for short tracks. Zero disables both protections at that end. Enter additional sensitive ranges in seconds from the original recording start, for example `120-180, 400-450`. Select **Sprawdź trasę** and inspect the shape, dates and elevation profile before saving. Keep at least two consecutive fixes.
+4. Optionally select **Animacja 3D w filmie**, set the start and duration on the movie timeline and press **Zapisz trasę**. Render the project normally. The moving inset uses the recorded timing within segments, skips breaks and exaggerates relief. Missing elevations use the base plane. It appears before captions in both MP4 orientations and stops at the end of each cut. Short variants ending before the start omit it. Standalone shot plans and OTIO exports omit the overlay.
+
+Studio drops hidden samples before projection. It retains relative positions on an approximately 100 m grid, corrected timestamps and elevations rounded to 5 m. Simplification keeps up to 512 points with segment boundaries. Continuous TCX laps within an activity join together. Missing positions, activity boundaries, separate tracks within a lap, GPX segments, gaps over five minutes and hidden intervals break the path.
+
+Review the result carefully. Even a coarse shape or timestamp can identify a trip. A saved route survives project backup and restore. A stale draft retains its route, but new renders skip that overlay until you start a current draft and add a route. Removing it from the current draft keeps older snapshots, backups and rendered films. Reimport the file to change privacy trims.
+
+Studio keeps a private `route.json` beside each animated cut. It contains the coarsened shape and elapsed times starting at zero. Keep this file when moving a bundle. Adding music or editing sound, including voice-over, reapplies the saved animation before captions. An older cut without the file uses its original shot plan alone.
+
+#### Route API
+
+Send Studio write headers to `POST /api/routes` with `xml`, `correction_s` (±86400), `trim_start_s`, `trim_end_s` and optional `hide_s` (up to 32 pairs of inclusive elapsed seconds). Use strictly increasing RFC 3339 sample times with an explicit zone. Keep the XML within 12 MiB, 100,000 samples and 1,500,000 nodes including whitespace and watch extensions. The JSON request limit is 16 MiB. Invalid or fully trimmed tracks return HTTP 422. Previewing makes no database change.
+
+Send the returned object as `change.route` through the [timeline API](#timeline-api). Leave `animation` null for a private profile or set it to `{"at_frame":30,"frames":180}` for six seconds starting one second into the movie. Use 30–900 frames within the ten-minute timeline. Both editor and shot locks protect the layer. Send `{"route":null}` as the change to remove it. Run `mise exec -- cargo test --locked -p cinebase studio::` for synthetic import, timeline, backup and rendering tests. Install FFmpeg and ffprobe for the video test.
 
 ## Studio ideas and opening comparisons
 
@@ -221,20 +333,46 @@ Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts
 ```
 
 - The order above sets the initial roles for **Reportaż**, **Dziennik** and **Plakat**. Missing slots use the first entry. The selector lists every configured face. Invalid configuration disables typography and logs the error. Studio loads the fonts on startup and exposes only labels and version keys to the browser.
-- In **Projekty**, select a portrait cut with existing captions, then **Typografia**. Compare three treatments on one frame. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
+- In **Projekty**, open a finished cut, then **Typografia**. Compare three treatments on one frame. Studio supplies a sample phrase when the cut has no captions. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
 - Pick a representative quote. The comparison holds it and the opening title on screen for legibility checks. Export uses the reviewed cues and shows the optional heading for the first three seconds. Clear the heading to omit it. A title or subtitle already baked into any opening shot disables the extra heading.
-- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. **Zapamiętaj styl** saves the two styles without the heading in the current browser and origin. **Przywróć** restores a preset.
-- **Eksportuj nową wersję 9:16** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design while the same font versions remain installed. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping, colors and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. Shorten text that needs a size below 24 px. **Zapisz styl na urządzeniu** saves both treatments under a name in this browser and origin. Reusing the name updates the preset. The heading and dialogue text stay out of presets. Reuse a preset on another cut under **Zapisane style** with the same font versions installed.
+- **Eksportuj 9:16 z oryginalnymi napisami** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+
+## Bilingual captions and cover frames
+
+Open **Projekty → Napisy PL / EN i okładki** on a finished cut. Studio reads the rendered plan at 30 fps. A new render has its own tracks. Editing these captions leaves the project timeline, original cues and videos intact.
+
+1. Choose **Polski** or **Angielski**. Existing `captions/cues.json` initializes Polish. On a clean cut, pause playback and use **+ Napis w tym miejscu**. Adjust text and the inclusive start and exclusive end frames. Keep cues in order, within the cut and free of overlaps. Each line accepts up to 512 UTF-8 bytes.
+2. Use **Zapisz ścieżkę** for each edited language. Saving or translating with a preset checks glyphs and portrait fit. Choose **Bez stylu** for text-only work. [Private backups](README.md#private-studio-backups) with `--cache` include `edits/SLUG/tracks.json`. Keep rendered videos and browser presets separately. A stale save fails. Download your pending work with **Pobierz SRT** before reopening. SRT uses the selected language and current edits. Playback uses the browser's subtitle styling. For a burned-in portrait copy choose a saved brand and **Eksportuj MP4 · 9:16**.
+3. Switch between **Pion** and **Poziom**, seek to the desired frame and open **Okładka z bieżącego kadru**. Download a clean PNG or add a title with the selected brand. Repeat for more variants. Output is 1080 × 1920 or 1920 × 1080, upscaled for 720p cuts. Caption editing, SRT and clean covers work without fonts.
+
+### Optional offline translation
+
+By default **Kopiuj do EN** or **Kopiuj do PL** copies timings and text for manual translation. To enable **Tłumacz**, start Studio with a trusted local executable that runs offline and keeps no logs of input text.
+
+```sh
+cinebase --db /private/catalog.sqlite studio --cache /private/cache --caption-translator /private/bin/translate
+```
+
+The program receives one UTF-8 JSON object on standard input, for example `{"from":"pl","to":"en","texts":["Łódź na wodzie"]}`. Write a JSON string array such as `["Boat on the water"]` to standard output in the same order. Return zero within 60 seconds and keep output within 1 MiB. On macOS and Linux, Studio starts a separate process group and stops its remaining workers when the request finishes or reaches either limit. Keep helpers in that group. Other platforms use manual copying.
+
+The provider receives only language codes and text. Studio preserves frame times and asks before replacing an existing target track. Review the translation before saving. A failed provider leaves both tracks intact and enables manual copying. Only use a provider you trust with private captions.
+
+Run `mise exec -- cargo test --locked -p cinebase studio::styles` with synthetic fixtures. Set `CINEBASE_TEST_FONT` to a local Polish-capable font and run `mise exec -- cargo test --locked -p cinebase font_versions_and_safe_edges` for glyphs, colors and overflow.
 
 ## Photography
 
-Use **Utwórz → Karuzela** or **Utwórz → Rolka → Historia zdjęcia** or open a photo and select **Stwórz rolkę lub karuzelę**. Start with a Lightroom JPEG exported in sRGB with original capture time, or a camera JPEG with a prepared web cache. RAW files are excluded. Both outputs use the indexed Lightroom derivative or the camera JPEG cache. Large crops can upscale these images. Keep your full-resolution sources for final finishing.
+Use **Utwórz → Karuzela** or **Utwórz → Rolka → Historia zdjęcia** or open a photo and select **Stwórz rolkę lub karuzelę**. Export finished sRGB JPEGs locally from Lightroom Classic or mobile. Keep original capture time, exposure settings and full dimensions. Exclude location metadata. Camera JPEGs with a prepared cache still work for previews. RAW files are excluded. Carousels and preview renders use derivatives, so large crops can upscale the image.
 
 ### Photo stories
 
-- Select the video collection. For photos without an explicit time zone Studio suggests an offset from DJI filenames and UTC timestamps where possible, otherwise UTC. Confirm the offset, especially when cameras were set to different time zones. Positive clock correction moves the photo later. A stored EXIF UTC offset takes precedence over the zone selector.
-- Review up to twelve candidates. The matcher combines time distance to the recording interval with visual similarity from the local index. It considers recordings within 30 minutes and the top 50 visual matches. A visual match can come from another day. Inspect the sources and timing before exporting.
-- Choose one to six complete speech excerpts or silent cutaways. Adjust the horizontal framing of each clip. The video budget is 55 seconds. A four-second full photo closes the story. A static photo with `fit: true` preserves the image inside both output shapes. Camera LUTs apply only to video.
+- Start Studio with the same database and video proxies used for the trip. For full-resolution finishing add `--exports /private/finished --collection lightroom` using the indexed collection name and its JPEG root. Classic MCP sync already keeps its exports in the private cache. Keep alternate edits as distinct filenames. Overwriting one filename updates its revision. Reindex older exports under a new filename to pick up fractional capture times.
+- Select the video collection under **Źródła i czas**. Check camera clocks in the trip first. Studio applies those corrections to both sources. For a photo without a UTC offset, confirm the trip zone or the suggested offset. A stored EXIF offset takes precedence. Positive manual correction adds minutes to the adjusted photo time.
+- Review up to twelve candidates. When capture falls inside a recording the cutaway ends on the aligned frame, with up to three seconds of lead-in. Matches in the first second include enough following footage to show one second. Other suggestions use up to three seconds around the nearest visual or clock match. The matcher considers recordings within 30 minutes and positive matches among the top 50 visual hits. Without a timestamp, check the suggested visual moment carefully. Near ties require a choice in **Wybierz ujęcie**. Use **Wybierz ręcznie z kolekcji** to reach another playable recording.
+- Choose one to six complete speech excerpts or silent cutaways within 55 seconds. For a silent clip, edit **Początek w sekundach** to millisecond precision. Compare the last-frame preview with the JPEG. The crop suggestion compares light and dark regions across portrait crops of a proxy frame near the suggested cut. If decoding fails, it defaults to the center. Adjust it with the slider. The final four seconds show the complete photograph in both orientations. Camera LUTs apply only to video.
+- **Podmień gotowy JPEG** keeps the clips and crop. Exports from the same camera and timestamp appear first. Verify burst frames and select other versions manually if metadata is missing.
+- **Finał i efekty** offers a viewfinder in the last 1.2 seconds, a white flash and synthesized shutter click, and full-resolution JPEG input. The original must match the indexed SHA-256. A changed file stops the export. With a [director font](#studio-ideas-and-opening-comparisons), **Animowane parametry EXIF** enables full input and fades in available focal length, aperture, exposure time and ISO. No GPS fields or original files are included in the bundle. The finished videos remain HD.
+- For a batch, choose **Seria rolek → Dodaj do serii** for each reviewed photo. Adding the same photo updates its queued settings. **Montuj serię** renders in order. Keep the dialog open until completion. A failed job leaves the remaining queue available for correction. Closing the editor discards the queue. Projects autosave the current story, including manual timing and effects.
 - **Montuj rolkę** renders both HD previews, the plan and editable timelines in a new bundle from the cached proxies. A configured director font adds a captioned vertical copy for spoken edits. Check speech recognition before publication. Previously generated edits remain in **Projekty**.
 
 ### Carousels
@@ -247,9 +385,12 @@ Use **Utwórz → Karuzela** or **Utwórz → Rolka → Historia zdjęcia** or o
 
 Use the same private host and write headers as for ideas. Open `/#photo-ID` or `/#album-ID` to review an indexed JPEG in Studio.
 
-- `GET /api/photos/ID?collection=trip&offset=120&correction=0` returns the photo revision, matching clips, suggested slide IDs and existing albums. Both offsets are in minutes.
+- `GET /api/photos/ID?collection=trip&offset=120&correction=0` returns the photo revision, matching clips, suggested slide IDs and existing albums. Both offsets are in minutes. Supply `project` for project scope and trip clocks or `trip` for standalone clock alignment. Inspect `ambiguous`, `alternatives`, `full`, `exif` and each clip’s `match_ms`, `exact` and `focus`.
 - `POST /api/photo-story` accepts a name, video collection, photo reference and ordered clips. Each clip contains `asset`, `start_ms`, `frames` at 30 fps, `speech` and `focus` from 0 to 100. Spoken ranges must match an offered phrase. The returned slug opens under `/cut/SLUG/vertical.mp4`.
+- Optional `"reveal":{"viewfinder":true,"shutter":true,"full":true,"exif":true}` works in both story requests and photo timeline editors. EXIF requires full input. To render a full-input plan offline, copy the matching JPEG to `CACHE/finishes/ID.jpg` using the numeric photo asset ID. Keep this private file for subsequent renders and supply `--font` for EXIF. The plan stores the digest and settings.
 - `POST /api/carousels` accepts a numeric cover ID, caption and ordered slides. Each slide contains a photo reference, boolean `fill` and numeric `focus` from 0 to 100. Put the cover first. Photo references are objects with `id` and the current `revision` from the library, null for camera JPEGs. Use `/album/ID/carousel.zip` or `/album/ID/01.jpg` with the returned album ID.
+
+Run `mise exec -- cargo test --locked -p cinebase studio::photos` with FFmpeg and ffprobe for synthetic render and matching tests. Set `CINEBASE_TEST_FONT` to a local TTF for EXIF rendering when Arial and DejaVu Sans are unavailable. With Playwright and its Chromium installed, run `node apps/cli/tests/photography.cjs /absolute/path/to/node_modules/playwright` for the 360 px mobile review. Browser requests use synthetic fixtures.
 
 ## Automatic direction
 

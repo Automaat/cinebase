@@ -10,7 +10,9 @@
   <link rel="stylesheet" href="/studio.css" />
   <link rel="stylesheet" href="/workspace.css" />
   <script src="/projects.js" defer></script>
+  <script src="/routes.js" defer></script>
   <script src="/timelines.js" defer></script>
+  <script src="/timeline-review.js" defer></script>
   <script src="/culling.js" defer></script>
   <script src="/trips.js" defer></script>
   <script src="/events.js" defer></script>
@@ -21,6 +23,7 @@
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
   <script src="/typography.js" defer></script>
+  <script src="/tracks.js" defer></script>
   <script src="/photography.js" defer></script>
   <script src="/direction.js" defer></script>
   <script src="/vlog.js" defer></script>
@@ -101,6 +104,11 @@
         <div id="projectFilters"></div>
         <button id="ideas">Pomysły na rolki</button>
       </div>
+      <details id="slate" hidden>
+        <summary>Plan wyjazdu · propozycje historii</summary>
+        <p id="slateStatus" role="status"></p>
+        <div id="slateGrid"></div>
+      </details>
       <p role="status" id="projectStatus"></p>
       <div id="projectGrid"></div>
     </section>
@@ -549,6 +557,10 @@
         <img id="photoHero" alt="Wybrane zdjęcie" hidden />
         <div id="photoStrip"></div>
         <small id="photoMeta"></small>
+        <div id="photoAlternates" hidden>
+          <label>Podmień gotowy JPEG<select id="photoAlternate"></select></label>
+            <small>Zmienisz tylko zdjęcie. Sprawdź kadr i parametry nowej wersji.</small>
+        </div>
         <details class="advanced" id="clockSettings">
           <summary>Źródła i czas</summary>
           <label>Nagrania<select id="photoVideos"></select></label>
@@ -582,13 +594,30 @@
               value="Zanim powstało to zdjęcie"
           /></label>
           <div id="photoSequence"></div>
+          <p id="matchNotice" role="status"></p>
+          <details class="advanced" id="revealOptions">
+            <summary>Finał i efekty</summary>
+            <label><input id="finder" type="checkbox" /> Wizjer przed zdjęciem</label>
+            <label><input id="shutter" type="checkbox" /> Błysk i dźwięk migawki</label>
+            <label><input id="fullJpeg" type="checkbox" /> JPEG w pełnej rozdzielczości</label>
+            <label><input id="showExif" type="checkbox" /> Animowane parametry EXIF</label>
+            <small id="exposure"></small>
+          </details>
           <div class="photoPair">
             <small id="storyLength"></small
             ><button class="accent" id="photoRender">Montuj rolkę</button>
           </div>
           <div id="storyResult" hidden></div>
-          <details class="advanced">
-            <summary>Dodaj inne ujęcia</summary>
+          <details class="advanced" id="batchStories">
+            <summary>Seria rolek</summary>
+            <small>Dodaj gotowy montaż, wybierz następne zdjęcie i powtórz. Kolejka działa do zamknięcia edytora.</small>
+            <button id="queueStory">Dodaj do serii</button>
+            <div id="storyQueue"></div>
+            <button id="renderBatch" class="accent">Montuj serię</button>
+            <p id="batchStatus" role="status"></p>
+          </details>
+          <details class="advanced" id="otherClips">
+            <summary>Wybierz ujęcie</summary>
             <small
               >Wybierz wypowiedź lub niemą przebitkę. Sprawdź podgląd przed
               dodaniem.</small
@@ -601,6 +630,8 @@
               hidden
             ></video>
             <div id="photoClips"></div>
+            <label>Wybierz ręcznie z kolekcji<select id="manualVideo"></select></label>
+            <button id="manualClip">Dodaj fragment</button>
           </details>
         </div>
         <div id="albumPanel" hidden>
@@ -682,7 +713,7 @@
   </dialog>
   <dialog id="screening" aria-label="Montaże">
     <div class="viewerTop">
-      <strong>Podgląd</strong><button id="typeOpen" hidden>Napisy</button
+      <strong>Podgląd</strong><button id="typeOpen" hidden>Typografia</button
       ><button id="dismissCut" data-icon="close" aria-label="Zamknij"></button>
     </div>
     <div class="stage">
@@ -691,6 +722,7 @@
     <div class="details">
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
+      <button id="tracksOpen">Napisy PL / EN i okładki</button>
       <details id="gradeReport" hidden>
         <summary>Kontrola obrazu · 9:16</summary>
         <div id="gradeNotes"></div>
@@ -827,6 +859,52 @@
       <p role="status" id="artStatus"></p>
     </form>
   </dialog>
+  <dialog id="trackDesk" aria-label="Napisy i okładki">
+    <div class="viewerTop">
+      <strong>Napisy i okładki</strong>
+      <button id="trackClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <fieldset id="trackFields">
+      <video id="trackMovie" playsinline controls preload="auto"></video>
+      <div class="trackRow">
+        <label>Format
+          <select id="trackFormat">
+            <option value="vertical">Pion · 9:16</option>
+            <option value="landscape">Poziom · 16:9</option>
+          </select>
+        </label>
+        <label>Język
+          <select id="trackLanguage">
+            <option value="pl">Polski</option>
+            <option value="en">Angielski</option>
+          </select>
+        </label>
+      </div>
+      <div class="trackRow">
+        <label>Styl marki<select id="trackBrand"></select></label>
+        <button id="trackStyle">Edytuj style</button>
+      </div>
+      <details>
+        <summary>Okładka z bieżącego kadru</summary>
+        <label>Tytuł okładki<input id="trackHeading" maxlength="64" placeholder="Bez tytułu" /></label>
+        <button id="trackCover">Pobierz okładkę PNG</button>
+      </details>
+      <div class="trackRow">
+        <button id="trackAdd">+ Napis w tym miejscu</button>
+        <button id="trackTranslate"></button>
+      </div>
+      <small id="trackHint"></small>
+      <div class="trackRow">
+        <button id="trackSave" class="accent">Zapisz ścieżkę</button>
+        <button id="trackSrt">Pobierz SRT</button>
+        <button id="trackRender">Eksportuj MP4 · 9:16</button>
+      </div>
+      <a id="trackDownload" hidden download>Pobierz gotowy film</a>
+      <p role="status" id="trackStatus"></p>
+      <small id="trackTiming"></small>
+      <div id="trackCards"></div>
+    </fieldset>
+  </dialog>
   <dialog id="typeLab" aria-label="Typografia">
     <div class="viewerTop">
       <strong>Typografia <span id="typeCut"></span></strong>
@@ -884,6 +962,10 @@
           >Krój i grubość<select id="typeFont"></select
         ></label>
         <div id="typeSliders"></div>
+        <div class="trackRow">
+          <label>Tekst <input type="color" id="typeColor" /></label>
+          <label>Tło <input type="color" id="typeFill" /></label>
+        </div>
         <label class="typeField"
           >Tło<select id="typeBg">
             <option value="plate">Ciemna belka</option>
@@ -895,9 +977,11 @@
           ><input type="checkbox" id="typeWrap" /> Podziel dłuższy tekst na dwa
           wiersze</label
         >
-        <button id="typeSave">Zapamiętaj styl na urządzeniu</button>
+        <label class="typeField">Zapisane style<select id="brandList"></select></label>
+        <label class="typeField">Nazwa stylu<input id="brandName" maxlength="40" /></label>
+        <button id="typeSave">Zapisz styl na urządzeniu</button>
         <button id="typeRender" class="accent">
-          Eksportuj nową wersję 9:16
+          Eksportuj 9:16 z oryginalnymi napisami
         </button>
         <p role="status" id="typeStatus"></p>
         <div id="typeVersions"></div>

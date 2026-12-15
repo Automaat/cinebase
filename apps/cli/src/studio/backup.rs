@@ -2,7 +2,7 @@ mod metadata;
 #[cfg(test)]
 mod tests;
 
-use super::App;
+use super::{App, FileLock};
 use anyhow::{Context, Result, ensure};
 use cinebase_catalog::Catalog;
 use serde::{Deserialize, Serialize};
@@ -214,8 +214,7 @@ impl Create {
                     .is_none_or(|c| !root.starts_with(c) && !c.starts_with(&root)),
             "separate backups from the catalog and cache"
         );
-        let lock = File::open(&root)?;
-        lock.try_lock().context("backup directory busy")?;
+        let lock = FileLock::acquire(File::open(&root)?).context("backup directory busy")?;
 
         let previous = Self::history(&root, &library)?;
         let created_ns = u64::try_from(now()?.as_nanos())?;
@@ -243,7 +242,7 @@ impl Create {
         };
         let timestamp = manifest.timestamp();
         let archive = Self::publish(&root, &db, cache.as_deref(), manifest)?;
-        lock.sync_all()?;
+        lock.0.sync_all()?;
         for (_, path) in previous.into_iter().skip(self.keep.get() - 1) {
             fs::remove_file(path)?;
         }

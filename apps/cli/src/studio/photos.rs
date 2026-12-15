@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     captions::Captions,
-    edit::{FPS, Look, Plan, Sound},
+    edit::{FPS, Look, Plan, Reveal, Sound},
     propose::phrases,
     render::Render,
 };
@@ -15,7 +15,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use cinebase_catalog::{Catalog, StudioItem, is_jpeg, timestamp};
+use cinebase_catalog::{Catalog, StudioItem, is_jpeg, timestamp, timestamp_ms};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -28,10 +28,14 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 mod album;
+mod matching;
+#[cfg(test)]
+mod story_tests;
 
 #[derive(Deserialize)]
 pub(super) struct Search {
     project: Option<i64>,
+    trip: Option<i64>,
     collection: String,
     #[serde(default)]
     offset: i32,
@@ -74,52 +78,7 @@ fn recommend(
     items: &[StudioItem],
     params: &Search,
 ) -> Result<Value> {
-    let time = captured(photo, params.offset).map(|t| t + 60 * i64::from(params.correction));
-    let visual = db.similar_media(photo.moment, 50, 0, Some(&params.collection), Some("video"))?;
-    let mut best = HashMap::new();
-    for hit in visual {
-        best.entry(hit.asset_id).or_insert(hit);
-    }
-    let mut clips = vec![];
-    for item in items
-        .iter()
-        .filter(|i| i.collection == params.collection && i.kind == "video" && i.duration >= 1000)
-    {
-        let diff = captured(item, 0).zip(time).map(|(clip, t)| clip - t);
-        let gap = diff.map(|s| {
-            if s >= 0 {
-                s
-            } else {
-                (s + item.duration / 1000).min(0)
-            }
-        });
-        let hit = best.get(&item.id);
-        if !gap.is_some_and(|g| g.abs() <= 1800) && hit.is_none() {
-            continue;
-        }
-        if app.cache(item.id, "mp4").is_none() {
-            continue;
-        }
-        let proximity = gap.map_or(0., |s| 1. / (1. + s.unsigned_abs() as f32 / 180.));
-        let score = proximity + hit.map_or(0., |h| h.score.max(0.));
-        let center = hit.map_or_else(
-            || diff.map_or(0, |s| -s * 1000),
-            |h| (h.start_ms + h.end_ms) / 2,
-        );
-        clips.push((score, item, gap, hit, center));
-    }
-    clips.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
-    let mut candidates = vec![];
-    for (_, item, gap, hit, center) in clips.into_iter().take(12) {
-        let frames = (item.duration * FPS as i64 / 1000).min(90);
-        let start = (center - 1500).clamp(0, (item.duration - 3000).max(0));
-        let speech = db.speech(item.id)?;
-        let mut lines = phrases(item.id, &speech, &[]);
-        lines.retain(|l| l.frames <= 12 * FPS);
-        lines.sort_by_key(|l| l.start_ms.abs_diff(center));
-        lines.truncate(6);
-        candidates.push(json!({"asset":item.id,"gap":gap,"visual":hit.is_some(),"moment":hit.map(|h|h.moment_id),"start_ms":start,"frames":frames,"lines":lines}));
-    }
+    let mut result = matching::suggest(db, app, photo, items, params)?;
     let related = db.similar_media(photo.moment, 50, 0, Some(&photo.collection), Some("photo"))?;
     let similarity = related
         .iter()
@@ -165,9 +124,60 @@ fn recommend(
     }
     let ids = suggested.iter().map(|s| s.id).collect::<Vec<_>>();
     let albums = album::existing(app, Some(photo.id))?;
-    Ok(
-        json!({"clips":candidates,"suggested":ids,"albums":albums,"has_time":time.is_some(),"revision":photo.revision}),
-    )
+    result["suggested"] = json!(ids);
+    result["albums"] = json!(albums);
+    result["revision"] = json!(photo.revision);
+    let original = original(app, photo);
+    result["full"] = json!(original.is_some());
+    result["exif"] = json!(
+        original
+            .as_deref()
+            .and_then(cinebase_catalog::exposure_label)
+    );
+    result["font"] = json!(
+        config(app.options.cache.as_deref())
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    Ok(result)
+}
+
+fn original(app: &App, item: &StudioItem) -> Option<Vec<u8>> {
+    let revision = item.revision.as_ref()?;
+    let root = if item.collection == app.options.collection {
+        app.options.exports.as_ref()?.canonicalize().ok()?
+    } else {
+        let trip = item
+            .collection
+            .strip_prefix("lightroom-mcp-")?
+            .parse::<i64>()
+            .ok()?;
+        app.options
+            .cache
+            .as_ref()?
+            .canonicalize()
+            .ok()?
+            .join(format!("lightroom-mcp-{trip}"))
+    };
+    let name = FsPath::new(&item.path);
+    if !is_photo(item)
+        || !name
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let path = root.join(name);
+    if path.canonicalize().ok()? != path
+        || !path.is_file()
+        || path.metadata().ok()?.len() > 128 * 1024 * 1024
+    {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    (bytes.starts_with(&[255, 216]) && format!("{:x}", Sha256::digest(&bytes)) == *revision)
+        .then_some(bytes)
 }
 
 pub(super) async fn matches(
@@ -213,6 +223,8 @@ pub(super) struct Story {
     name: String,
     collection: String,
     clips: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reveal: Option<Reveal>,
 }
 
 fn story_plan(db: &Catalog, items: &[StudioItem], s: &Story, look: Look) -> Result<Plan> {
@@ -263,6 +275,10 @@ fn story_plan(db: &Catalog, items: &[StudioItem], s: &Story, look: Look) -> Resu
     let mut finale = shot(s.photo.id, 0, 4 * FPS, Look::Native);
     finale.fit = true;
     finale.fade_out = true;
+    finale.reveal = s.reveal.clone();
+    if s.reveal.as_ref().is_some_and(|r| r.full) {
+        finale.jpeg_digest = s.photo.revision.clone();
+    }
     plan.shots.push(finale);
     plan.validate(db)?;
     Ok(plan)
@@ -290,7 +306,7 @@ pub(super) fn draft_plan(
     db: &Catalog,
     project: i64,
     cache: Option<&FsPath>,
-    hero: i64,
+    hero: (i64, Option<Reveal>),
     name: &str,
     collection: &str,
     clips: Vec<Clip>,
@@ -298,18 +314,48 @@ pub(super) fn draft_plan(
     let items = db.project_items(Some(project))?;
     let story = Story {
         photo: Photo {
-            id: hero,
-            revision: None,
+            id: hero.0,
+            revision: db.export_digest(hero.0)?,
         },
         name: name.trim().to_owned(),
         collection: collection.to_owned(),
         clips,
+        reveal: hero.1,
     };
     let look = story_look(config(cache)?.as_ref(), collection)?;
     story_plan(db, &items, &story, look)
 }
 
-fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<Value>> {
+pub(super) fn stage_stills(
+    app: &App,
+    items: &[StudioItem],
+    plan: &Plan,
+    stage: &FsPath,
+) -> Web<()> {
+    for shot in plan.shots.iter().filter(|s| s.jpeg_digest.is_some()) {
+        let photo = Photo {
+            id: shot.asset,
+            revision: shot.jpeg_digest.clone(),
+        };
+        let bytes = original(app, photo.verify(items)?).ok_or(StatusCode::CONFLICT)?;
+        if shot.reveal.as_ref().is_some_and(|r| r.exif)
+            && cinebase_catalog::exposure_label(&bytes).is_none()
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        fs::write(stage.join(format!("{}.jpg", shot.asset)), bytes).map_err(failed)?;
+    }
+    Ok(())
+}
+
+fn render(
+    app: &App,
+    db: &Catalog,
+    s: &Story,
+    items: &[StudioItem],
+    project: Option<i64>,
+) -> Web<Json<Value>> {
+    let route = super::timelines::animation(db, project)?;
     let cache = app
         .options
         .cache
@@ -328,6 +374,11 @@ fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<
         return Err(StatusCode::FORBIDDEN);
     }
     let stage = tempfile::tempdir_in(&root).map_err(failed)?;
+    let exif = s.reveal.as_ref().is_some_and(|r| r.exif);
+    if exif && cfg.is_none() {
+        return Err(StatusCode::CONFLICT);
+    }
+    stage_stills(app, items, &plan, stage.path())?;
     let slug = format!(
         "photo-{}-{}",
         s.photo.id,
@@ -346,15 +397,23 @@ fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<
         cache: cache.clone(),
         output: output.clone(),
         masters: None,
-        font: None,
-        face: 0,
+        font: cfg
+            .as_ref()
+            .filter(|_| exif)
+            .map(|c| c.caption_font.clone()),
+        face: cfg.as_ref().map_or(0, |c| c.caption_face),
         music: None,
         luts: lut.and_then(|p| p.parent().map(|p| p.to_owned())),
         finish: true,
         hd: true,
     }
-    .render(db)
+    .render_with_stills(db, stage.path())
     .map_err(failed)?;
+    if let Some(route) = route {
+        route
+            .composite(&output, plan.validate(db).map_err(failed)?)
+            .map_err(failed)?;
+    }
     if !plan.audio.is_empty()
         && let Some(config) = cfg
     {
@@ -395,7 +454,7 @@ pub(super) async fn story(
             .map_err(|_| StatusCode::CONFLICT)?;
         let items = db.project_items(project.project).map_err(failed)?;
         data.photo.verify(&items)?;
-        let result = render(&app, &db, &data, &items)?;
+        let result = render(&app, &db, &data, &items, project.project)?;
         super::projects::record(
             &app,
             project.project,
@@ -454,6 +513,7 @@ mod tests {
         .unwrap();
         let items = db.studio_items().unwrap();
         let mut story = Story {
+            reveal: None,
             name: "Droga".into(),
             photo: Photo {
                 id: 2,

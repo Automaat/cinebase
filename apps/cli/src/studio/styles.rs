@@ -19,6 +19,8 @@ use std::{fs, io::Cursor, path::PathBuf};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
+pub(super) mod tracks;
+
 const INTRO: u32 = 3 * FPS;
 struct Source {
     video: PathBuf,
@@ -45,13 +47,13 @@ impl Source {
         let dir = video.parent().ok_or(missing)?;
         let captions = dir.join("captions");
         let cues = captions.join("cues.json");
-        if !directory(&captions) || !regular(&cues) || app.fonts.is_empty() {
-            return Err(missing);
-        }
         let plan: Plan =
             serde_json::from_slice(&fs::read(plan).map_err(failed)?).map_err(failed)?;
-        let cards: Vec<Card> =
-            serde_json::from_slice(&fs::read(cues).map_err(failed)?).map_err(failed)?;
+        let cards: Vec<Card> = if directory(&captions) && regular(&cues) {
+            serde_json::from_slice(&fs::read(cues).map_err(failed)?).map_err(failed)?
+        } else {
+            vec![]
+        };
         let mut frames = 0u32;
         let mut can_title = true;
         for shot in plan.shots {
@@ -59,10 +61,10 @@ impl Source {
                 can_title = false;
             }
             frames = frames
-                .checked_add(shot.frames)
+                .checked_add(shot.play_frames())
                 .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
         }
-        if cards.is_empty() || frames > 18000 {
+        if frames == 0 || frames > 18000 {
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
         validate(&cards, frames).map_err(failed)?;
@@ -157,13 +159,18 @@ pub(super) async fn preview(
     tokio::task::spawn_blocking(move || {
         let source = Source::read(&app, &slug)?;
         source.check(&app, &sample.design)?;
-        let card = source
-            .cards
-            .get(sample.index)
-            .ok_or(StatusCode::BAD_REQUEST)?;
+        let text = if source.cards.is_empty() {
+            "Światło nad Łodzią"
+        } else {
+            &source
+                .cards
+                .get(sample.index)
+                .ok_or(StatusCode::BAD_REQUEST)?
+                .text
+        };
         let frame = sample
             .design
-            .paint(&app.fonts, true, Some(&card.text))
+            .paint(&app.fonts, true, Some(text))
             .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         let mut png = Cursor::new(Vec::new());
         DynamicImage::ImageRgba8(frame)
@@ -184,6 +191,9 @@ pub(super) async fn export(
         let _lock = app.styling.try_lock().map_err(|_| StatusCode::CONFLICT)?;
         let source = Source::read(&app, &slug)?;
         source.check(&app, &design)?;
+        design
+            .check_portrait(&app.fonts, &source.cards)
+            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         let id = source.publish(&app, &design).map_err(failed)?;
         Ok(Json(json!({"id":id})))
     })

@@ -17,6 +17,19 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Create) {
 }
 
 #[test]
+fn completed_backup_releases_lock_even_with_a_duplicated_descriptor() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let acquire = || FileLock::acquire(File::open(dir.path()).unwrap());
+    let lock = acquire()?;
+    let duplicate = lock.0.try_clone()?;
+    assert!(acquire().is_err());
+    drop(lock);
+    let _next = acquire()?;
+    drop(duplicate);
+    Ok(())
+}
+
+#[test]
 fn studio_labels_and_relative_paths_round_trip_without_credentials() -> Result<()> {
     let (dir, path, job) = fixture();
     let cache = job.cache.as_ref().unwrap();
@@ -62,10 +75,17 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     assert!(dir.path().join("live.sqlite-wal").metadata()?.len() > 32);
     let config = br#"{"caption_font":"/fonts/test.ttf"}"#;
     let edit = br#"{"version":1,"name":"Port","shots":[]}"#;
+    let route = serde_json::to_vec(&json!({"correction_s":0,"segments":[[
+        {"utc_ms":0,"x":0,"y":0},{"utc_ms":5000,"x":1,"y":2}
+    ]],"animation":{"at_frame":0,"frames":60}}))?;
+    fs::write(cache.join("edits/cut/route.json"), &route)?;
     fs::write(cache.join("director.json"), config)?;
     fs::write(cache.join("edits/cut/edit.json"), edit)?;
     fs::write(cache.join("edits/cut/choice.json"), br#""a""#)?;
     fs::write(cache.join("edits/cut/captions/cues.json"), b"[]")?;
+    let tracks =
+        r#"{"pl":[{"start":0,"end":30,"text":"Łódź"}],"en":[{"start":0,"end":30,"text":"Boat"}]}"#;
+    fs::write(cache.join("edits/cut/tracks.json"), tracks)?;
     for name in [
         ".env",
         "credentials.json",
@@ -91,11 +111,16 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     assert_eq!(db.trips()?[0].name, "Later");
     assert_eq!(fs::read(dest.join("cache/director.json"))?, config);
     assert_eq!(fs::read(dest.join("cache/edits/cut/edit.json"))?, edit);
+    assert_eq!(fs::read(dest.join("cache/edits/cut/route.json"))?, route);
     assert_eq!(
         fs::read(dest.join("cache/edits/cut/choice.json"))?,
         br#""a""#
     );
     assert!(dest.join("cache/edits/cut/captions/cues.json").is_file());
+    assert_eq!(
+        fs::read_to_string(dest.join("cache/edits/cut/tracks.json"))?,
+        tracks
+    );
     assert!(!dest.join("cache/edits/cut/vertical.mp4").exists());
     #[cfg(unix)]
     {
@@ -105,10 +130,28 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
             &dest,
             &copy,
             &dest.join("cache/edits/cut"),
+            &dest.join("cache/edits/cut/route.json"),
+            &dest.join("cache/edits/cut/tracks.json"),
             &dest.join("cache/director.json"),
         ] {
             assert_eq!(path.metadata()?.permissions().mode() & 0o077, 0);
         }
+    }
+    for (name, data) in [
+        ("route.json", route.as_slice()),
+        ("tracks.json", tracks.as_bytes()),
+    ] {
+        assert!(!metadata::allowed(&format!("cache/edits/../{name}")));
+        assert!(!metadata::allowed(&format!(
+            "cache/edits/cut/captions/{name}"
+        )));
+        let file = cache.join("edits/cut").join(name);
+        let mut invalid: serde_json::Value = serde_json::from_slice(data)?;
+        invalid["lat"] = json!(12.345678);
+        fs::write(&file, serde_json::to_vec(&invalid)?)?;
+        assert!(job.run(&path).is_err());
+        assert!(archive.is_file());
+        fs::write(file, data)?;
     }
     Ok(())
 }
@@ -138,6 +181,22 @@ fn restore_rejects_live_existing_and_damaged_destinations() -> Result<()> {
     assert!(live.trips()?.is_empty());
     assert!(!metadata::allowed("cache/edits/../edit.json"));
     assert!(!metadata::allowed("/cache/director.json"));
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn backup_unlocks_while_a_child_still_holds_a_duplicate() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let acquire = || FileLock::acquire(File::open(root.path()).unwrap());
+    let guard = acquire()?;
+    let inherited = guard.0.try_clone()?;
+    assert!(acquire().is_err());
+    drop(guard);
+    let next = acquire()?;
+    drop(inherited);
+    assert!(acquire().is_err());
+    drop(next);
     Ok(())
 }
 

@@ -26,7 +26,7 @@ pub use captures::Variant;
 pub use inventory::probe_entries;
 pub use inventory::{Entry, inventory, scan, scan_inbox};
 pub use metadata::Metadata;
-pub use metadata::{probe, probe_arrival, timestamp};
+pub use metadata::{exposure_label, probe, probe_arrival, timestamp, timestamp_ms};
 pub use moments::{Hit, Moment, Query, Ranking};
 pub use queue::{Job, ManifestFile};
 pub use studio::{Export, Pick, StudioItem, is_jpeg, xmp};

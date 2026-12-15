@@ -920,6 +920,81 @@ body:has(dialog[open]) {
 #typeOpen {
   color: var(--gold);
 }
+#trackDesk {
+  width: min(660px, 96vw);
+}
+#trackFields,
+#trackCards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+}
+#trackFields {
+  margin: 0;
+  padding: 0 16px 16px;
+}
+#trackMovie {
+  width: 100%;
+  max-height: 36dvh;
+  background: black;
+  border-radius: 8px;
+}
+.trackRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.trackRow label,
+#trackFields details label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 90px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+#trackFields details label {
+  margin: 12px 0;
+}
+#trackFields input,
+#trackFields select,
+.trackRow input[type="color"] {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
+  font-size: 16px;
+}
+#trackFields button,
+#trackFields summary {
+  min-height: 44px;
+  cursor: pointer;
+  background: var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  color: var(--ink);
+}
+#trackFields button.accent {
+  background: var(--gold);
+  color: var(--bg);
+}
+#trackStatus,
+#trackDownload {
+  color: var(--gold);
+}
+#trackCards .trackRow {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#trackCards label {
+  flex-basis: 60px;
+}
 #typeLab {
   width: min(1290px, 97vw);
   max-height: 96dvh;
@@ -1250,6 +1325,41 @@ body:has(dialog[open]) {
 }
 .photoLayout textarea {
   resize: vertical;
+}
+#revealOptions label,
+#storyQueue > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+#revealOptions input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--gold);
+}
+#storyQueue img {
+  width: 44px;
+  height: 54px;
+  object-fit: contain;
+}
+#storyQueue span {
+  flex: 1;
+  min-width: 0;
+}
+#batchStories button,
+#manualClip {
+  margin: 8px 0;
+  min-height: 44px;
+}
+#matchNotice {
+  color: var(--gold);
+  font-size: 14px;
+}
+.photoLayout article > div {
+  min-width: 0;
 }
 .photoLayout input[type="range"] {
   accent-color: var(--gold);
