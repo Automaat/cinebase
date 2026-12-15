@@ -64,7 +64,11 @@ function openTimeline(project, desk, data) {
     busy = 0,
     conflict = false;
   let reopening = false;
-  let stopReview;
+  const player = timelineReview(review, path, timeline, (patch) => {
+    if (timeline.version !== patch.version || timeline.source !== patch.source)
+      return toast("Wersja zmieniona. Ponów podgląd.");
+    write(patch.change, true);
+  });
   function show() {
     const doc = timeline.draft;
     const locked = doc.locks.length > 0;
@@ -75,8 +79,6 @@ function openTimeline(project, desk, data) {
         " · Historia";
     if (timeline.stale) bar.open = true;
     controls.replaceChildren();
-    stopReview?.();
-    review.replaceChildren();
     comparison.textContent = "";
     contents.hidden = !doc.plan;
     if (doc.plan) {
@@ -157,15 +159,7 @@ function openTimeline(project, desk, data) {
         write({ locks: locked ? [] : ["editor", "shots", "audio"] }, true),
       ),
     );
-    if (doc.plan && !timeline.stale)
-      stopReview = timelineReview(review, path, timeline, select, (patch) => {
-        if (
-          timeline.version !== patch.version ||
-          timeline.source !== patch.source
-        )
-          return toast("Wersja zmieniona. Ponów podgląd.");
-        write(patch.change, true);
-      });
+    player.update(select);
     if (timeline.stale && !locked)
       controls.append(action("Zacznij nowy szkic", () => write("reset", true)));
   }
@@ -232,7 +226,7 @@ function openTimeline(project, desk, data) {
   desk.addEventListener(
     "close",
     () => {
-      stopReview?.();
+      player.close();
       flush();
       bar.remove();
     },

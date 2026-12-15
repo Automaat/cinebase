@@ -178,7 +178,8 @@ Start Studio with the catalog, a trusted `--cache`, FFmpeg and ffprobe. Use the 
 
 - Open **Historia → Odtwórz i oceń**. For a comparison select an earlier version with the same sources and press **Obok siebie**. Use the shared playhead, single-frame buttons and audio switch. The shorter video holds its last frame. Times show minutes, seconds and frames at 30 fps.
 - Expand the desired version’s **Uwagi**, pause and enter up to 500 characters. Tap a saved note to seek both players. Notes stay in SQLite under that version and never enter a plan, agent prompt or movie.
-- In **Popraw montaż** enter one local instruction or paste a complete timeline patch from an agent. The supported forms are `Tytuł 1: Rejs`, `Napis 2: Świt`, `Skróć ujęcie 3 o 1 s`, `Skróć ujęcie 3 o 12 kl` and `Dźwięk 1: -3 dB`. Positions start at one. Shortening trims picture only. Gain is absolute. Review the diff with **Pokaż zmiany** before **Zastosuj poprawkę**. Use **Cofnij** to append the previous content. On conflict reopen the project and prepare a fresh patch.
+- In **Popraw montaż** enter one local instruction or paste a complete timeline patch from an agent. The supported forms are `Tytuł 1: Rejs`, `Napis 2: Świt`, `Skróć ujęcie 3 o 1 s`, `Skróć ujęcie 3 o 12 kl` and `Dźwięk 1: -3 dB`. Positions start at one. A trim removes time at the end of the shot, splits or shortens overlapping camera audio, shortens overlapping sound layers and moves later events earlier. Review both tracks and listen at the join. Gain is absolute. Review the diff with **Pokaż zmiany** before **Zastosuj poprawkę**. Use **Cofnij** to append the previous content. On conflict reopen the project and prepare a fresh patch.
+- Autosave keeps the player and unsent text open. Notes apply to the version shown above the player. A new draft invalidates the previous patch preview. Preview again before applying.
 - For shot text configure the caption font in `CACHE/director.json`. For **Czołówka** use the existing [travel graphics](#travel-graphics) fonts and optional atlas. The shots lock covers the opening. Its title, kicker, font key and optional route name persist through edits and restore. Keep the corresponding font and atlas files to reproduce it. Only select a route whose shape and labels are safe to show. The private movie visibly draws the route. Coordinates stay on the server.
 
 Use the timeline URL and the same write headers for the following operations.
@@ -192,7 +193,7 @@ Use the timeline URL and the same write headers for the following operations.
 
 Set `change` to `{"opening":{"title":"Rejs","kicker":"","font":"FONT_KEY","route":null}}` using keys and optional route names from `GET /api/graphics`. Send `{"opening":null}` to clear it. An opening covers up to four seconds. Review renders 360×640 video or 640×360 for vlogs, using proxies or indexed stills. Under `CACHE/review` Studio reuses encoded shots by media content, settings, font and visible opening, caches the audio mix separately and assembles a new movie by stream copy. Changed source selections require a compatible draft. Stop Studio before clearing this disposable cache.
 
-Run `mise exec -- cargo test --locked -p cinebase studio::timelines` with FFmpeg for the synthetic reopen, note, conflict, undo, validation and segment reuse tests.
+With FFmpeg installed, run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic reopen, note, conflict, undo, validation and segment reuse tests. Run `mise exec -- cargo test --locked -p cinebase review_rejects_busy_render` for the HTTP checks. Use `node --test apps/cli/tests/timeline-review.test.cjs` with Node 22 or newer for the trim commands. No npm dependencies are required.
 
 ## Studio ideas and opening comparisons
 

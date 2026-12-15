@@ -105,6 +105,24 @@ fn preview_keeps_history_and_rechecks_locks_and_the_original_version() {
 }
 
 #[test]
+fn finish_references_must_match_a_project_photo_revision() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let mut value = plan();
+    value["shots"][0]["finish"] = json!({"settings":{"profile":"unknown","gamut":"unknown","look":"native","target":{"jpeg":{"id":3,"revision":"one"}},"stabilize":false,"portrait":false},"curve":[],"gains":[1,1,1]});
+    let draft = write(&db, id, json!({"plan":value})).unwrap();
+    assert_eq!(draft["revisions"]["3"], "one");
+    for (asset, revision) in [(2, "one"), (3, "old")] {
+        value["shots"][0]["finish"]["settings"]["target"]["jpeg"] =
+            json!({"id":asset,"revision":revision});
+        assert_eq!(
+            write(&db, id, json!({"plan":value})),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
+    }
+}
+
+#[test]
 fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<()> {
     if ffmpeg().arg("-version").output().is_err() {
         return Ok(());
@@ -150,6 +168,19 @@ fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<(
     source("blue")?;
     assert_ne!(make(&plan)?, c);
     assert_eq!(count(), 8);
+    let scene = graphics::Scene::sample();
+    let with_opening = copies::make(&db, cache, &plan, Some(&scene), true)?;
+    assert_eq!(count(), 10);
+    assert_eq!(
+        copies::make(&db, cache, &plan, Some(&scene), true)?,
+        with_opening
+    );
+    plan.shots[1].start_ms = 2000;
+    assert_ne!(
+        copies::make(&db, cache, &plan, Some(&scene), true)?,
+        with_opening
+    );
+    assert_eq!(count(), 11);
     assert_eq!(fs::read(root.join(format!("{a}.mp4")))?, original);
     Ok(())
 }

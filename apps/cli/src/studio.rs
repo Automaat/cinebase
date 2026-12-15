@@ -940,6 +940,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_rejects_busy_render_and_invalid_movie_keys() {
+        let (dir, studio) = test_studio();
+        let app = router(studio.clone());
+        let local = |url: &str| request("127.0.0.1:8787", "127.0.0.1:5000", url);
+        let post = local("/api/projects/1/timeline/2/review")
+            .method(Method::POST)
+            .header("x-cinebase", "1")
+            .body(Body::empty())
+            .unwrap();
+        let handler = app.clone();
+        let response = tokio::task::spawn_blocking(move || {
+            let _guard = studio.reviewing.lock().unwrap();
+            tokio::runtime::Handle::current()
+                .block_on(handler.oneshot(post))
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 429);
+        let folder = dir.path().join("review");
+        std::fs::create_dir(&folder).unwrap();
+        let status = |key: String| {
+            let handler = app.clone();
+            let get = local(&format!("/review/{key}"))
+                .body(Body::empty())
+                .unwrap();
+            async move { handler.oneshot(get).await.unwrap().status() }
+        };
+        for key in ["f".repeat(63), "g".repeat(64), "a".repeat(65)] {
+            std::fs::write(folder.join(format!("{key}.mp4")), b"private").unwrap();
+            assert_eq!(status(key).await, 404);
+        }
+        let key = "a".repeat(64);
+        let video = folder.join(format!("{key}.mp4"));
+        std::fs::write(&video, b"review").unwrap();
+        assert_eq!(status(key.clone()).await, 200);
+        #[cfg(unix)]
+        {
+            let alias = "b".repeat(64);
+            std::os::unix::fs::symlink(&video, folder.join(format!("{alias}.mp4"))).unwrap();
+            assert_eq!(status(alias).await, 404);
+            let other = dir.path().join("other");
+            std::fs::rename(&folder, &other).unwrap();
+            std::os::unix::fs::symlink(other, folder).unwrap();
+            assert_eq!(status(key).await, 404);
+        }
+    }
+
+    #[tokio::test]
     async fn sound_requests_validate_handles_and_reuse_only_matching_mixes() {
         use std::fs;
         let (dir, app) = test_studio();

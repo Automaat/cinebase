@@ -111,12 +111,10 @@ function reviewPlayer(container, versions, path) {
     for (const t of tracks) {
       const result = await api(t.base + "/review", {});
       if (stopped) return;
-      await new Promise((resolve, reject) => {
-        t.video.onloadedmetadata = resolve;
-        t.video.onerror = reject;
-        t.video.src = result.url;
-      });
-      if (stopped) return;
+      t.video.onerror = () => {
+        if (!stopped) message.textContent = "Nie udało się wczytać kopii.";
+      };
+      t.video.src = result.url;
     }
     message.textContent = "";
     container.append(transport);
@@ -177,6 +175,40 @@ function reviewPlayer(container, versions, path) {
   };
 }
 
+function trimShot(plan, index, length) {
+  const shot = plan.shots[index];
+  if (!(length > 0 && length < shot.frames))
+    throw Error("Pozostaw przynajmniej jedną klatkę ujęcia.");
+  const end = plan.shots.slice(0, index + 1).reduce((n, s) => n + s.frames, 0);
+  const start = end - length;
+  shot.frames -= length;
+  plan.audio = plan.audio.flatMap((event) => {
+    const from = event.at_frame,
+      to = from + event.frames;
+    if (to <= start) return [event];
+    if (from >= end) return [{ ...event, at_frame: from - length }];
+    const pieces = [];
+    if (from < start) pieces.push({ ...event, frames: start - from });
+    if (to > end)
+      pieces.push({
+        ...event,
+        at_frame: start,
+        frames: to - end,
+        start_ms: event.start_ms + Math.round(((end - from) * 1000) / 30),
+      });
+    return pieces;
+  });
+  if (plan.sound?.layers) {
+    const shift = (frame) =>
+      frame <= start ? frame : Math.max(start, frame - length);
+    plan.sound.layers = plan.sound.layers.flatMap((layer) => {
+      const at_frame = shift(layer.at_frame);
+      const frames = shift(layer.at_frame + layer.frames) - at_frame;
+      return frames ? [{ ...layer, at_frame, frames }] : [];
+    });
+  }
+}
+
 function instructionPatch(input, doc, version, source) {
   if (input.startsWith("{")) {
     const patch = JSON.parse(input);
@@ -193,8 +225,11 @@ function instructionPatch(input, doc, version, source) {
       caption[1].toLowerCase() === "tytuł" ? "title" : "subtitle"
     ] = caption[3];
   } else if (trim && plan.shots[trim[1] - 1]) {
-    plan.shots[trim[1] - 1].frames -=
-      Number(trim[2]) * (trim[3].toLowerCase() === "s" ? 30 : 1);
+    trimShot(
+      plan,
+      trim[1] - 1,
+      Number(trim[2]) * (trim[3].toLowerCase() === "s" ? 30 : 1),
+    );
   } else if (gain && plan.audio[gain[1] - 1]) {
     plan.audio[gain[1] - 1].gain_db = Number(gain[2]);
   } else throw Error("Sprawdź polecenie i numer pozycji.");
@@ -255,13 +290,8 @@ function reviewDiff(a, b) {
   return lines.join("\n");
 }
 
-function timelineReview(
-  root,
-  path,
-  { draft: doc, version, source },
-  select,
-  apply,
-) {
+function timelineReview(root, path, timeline, apply) {
+  let doc, version, source, select;
   let stop,
     generation = 0,
     attempt = 0;
@@ -290,10 +320,8 @@ function timelineReview(
   }
   const buttons = element("div", "");
   buttons.append(action("Odtwórz i oceń", () => open(false)));
-  if (select.length) {
-    buttons.append(action("Obok siebie", () => open(true)));
-    select.addEventListener("change", close);
-  }
+  const compare = action("Obok siebie", () => open(true));
+  buttons.append(compare);
   const edit = element("details", "");
   const input = element("textarea", "");
   input.placeholder = "Polecenie lub poprawka JSON agenta";
@@ -323,7 +351,7 @@ function timelineReview(
       if (id === attempt)
         result.textContent =
           e.status === 409
-            ? "Blokada lub konflikt wersji."
+            ? "Blokada ujęć lub dźwięku albo konflikt wersji."
             : e.status || e instanceof SyntaxError
               ? "Nieprawidłowa poprawka. Sprawdź plan i źródła."
               : e.message;
@@ -333,7 +361,7 @@ function timelineReview(
     element("summary", "Popraw montaż"),
     element(
       "p",
-      "Podaj jedno polecenie, np. „Napis 1: Poranek”, „Tytuł 2: Rejs”, „Skróć ujęcie 2 o 15 kl” lub „Dźwięk 1: -3 dB”. Skrócenie zmienia tylko obraz.",
+      "Podaj jedno polecenie, np. „Napis 1: Poranek”, „Tytuł 2: Rejs”, „Skróć ujęcie 2 o 15 kl” lub „Dźwięk 1: -3 dB”. Skrócenie przesuwa też dźwięk.",
     ),
     input,
     action("Pokaż zmiany", () =>
@@ -389,8 +417,18 @@ function timelineReview(
   };
   edit.append(art, result);
   root.append(buttons, panel, edit);
-  return () => {
-    close();
-    clear();
+  return {
+    update(versions) {
+      // Autosave advances the draft, while open notes belong to the playing snapshots.
+      ({ draft: doc, version, source } = timeline);
+      select = versions;
+      buttons.hidden = edit.hidden = !doc.plan || timeline.stale;
+      compare.hidden = !select.length;
+      clear();
+    },
+    close() {
+      close();
+      clear();
+    },
   };
 }

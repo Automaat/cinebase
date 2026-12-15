@@ -95,6 +95,15 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 impl Scene {
+    #[cfg(test)]
+    pub(super) fn sample() -> Self {
+        Self {
+            background: RgbaImage::from_pixel(160, 150, Rgba([7, 20, 30, 255])),
+            heading: RgbaImage::new(160, 150),
+            points: vec![[15., 80.], [145., 80.]],
+        }
+    }
+
     pub(super) fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
@@ -332,11 +341,7 @@ mod tests {
     }
     #[test]
     fn movement_ends_on_a_transparent_frame() {
-        let scene = Scene {
-            background: RgbaImage::from_pixel(160, 150, Rgba([7, 20, 30, 255])),
-            heading: RgbaImage::new(160, 150),
-            points: vec![[15., 80.], [145., 80.]],
-        };
+        let scene = Scene::sample();
         let early = scene.frame(1, LENGTH);
         let late = scene.frame(94, LENGTH);
         assert_ne!(early.get_pixel(80, 80), late.get_pixel(80, 80));
