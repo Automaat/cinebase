@@ -292,6 +292,7 @@ impl Director<'_> {
                     focus_y: 0.5,
                     zoom_to: if still { 1.075 } else { 1. },
                     look,
+                    finish: None,
                     title: beat.title,
                     subtitle: beat.subtitle,
                     fade_out: false,

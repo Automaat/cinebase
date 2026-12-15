@@ -55,7 +55,7 @@ impl Look {
         })
     }
 }
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
@@ -89,6 +89,8 @@ pub struct Shot {
     pub zoom_to: f32,
     #[serde(default)]
     pub look: Look,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<crate::finishing::Finish>,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -177,6 +179,10 @@ impl Plan {
                 s.title.len() <= 100 && s.subtitle.len() <= 120,
                 "oversized title"
             );
+            if let Some(finish) = &s.finish {
+                ensure!(!photo, "finishing requires video");
+                finish.validate(&s.look)?;
+            }
             if let Look::Lut { name, sha256 } = &s.look {
                 ensure!(
                     valid_name(name)
@@ -297,6 +303,7 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
             focus_y: center(),
             zoom_to: if photo { 1.08 } else { 1. },
             look: Look::Native,
+            finish: None,
             title: String::new(),
             subtitle: String::new(),
             fade_out: false,

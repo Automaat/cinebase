@@ -1,4 +1,5 @@
 mod direction;
+mod grading;
 mod graphics;
 mod ideas;
 mod lightroom_sync;
@@ -401,8 +402,14 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
         };
         let frames = plan.shots.iter().map(|s| u64::from(s.frames)).sum::<u64>();
         let mut chapters = vec![];
+        let mut checks = vec![];
         let mut start = 0_u64;
         for shot in &plan.shots {
+            if let Some(f) = &shot.finish
+                && !f.warnings.is_empty()
+            {
+                checks.push(json!({"frame":start,"warnings":f.warnings}));
+            }
             if !shot.title.trim().is_empty() {
                 chapters.push(json!({"frame":start,"title":shot.title}));
             }
@@ -416,7 +423,7 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
             .map(|s| s.asset)
             .chain(plan.audio.iter().map(|a| a.asset))
             .collect::<std::collections::BTreeSet<_>>();
-        list.push(json!({"assets":assets,"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
+        list.push(json!({"checks":checks,"assets":assets,"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
     projects::group(&mut list, cache);
     list.sort_by(|a, b| {
@@ -497,6 +504,19 @@ fn router(app: App) -> Router {
         .route("/api/direction/agent", post(direction::narrative))
         .route("/api/direction/runs", get(direction::runs))
         .route("/api/direction/{id}/choice", post(direction::choose))
+        .route(
+            "/grading.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/grading.js"),
+                )
+            }),
+        )
+        .route(
+            "/api/grading/{id}",
+            get(grading::options).post(grading::apply),
+        )
         .route("/api/insights/{id}", get(insights))
         .route("/api/ideas", get(ideas::list).post(ideas::add))
         .route("/api/ideas/{id}/feedback", post(ideas::feedback))

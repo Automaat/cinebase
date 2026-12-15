@@ -377,6 +377,7 @@ impl Material {
 }
 
 struct Job {
+    overrides: crate::finishing::Overrides,
     app: App,
     db: Catalog,
     cfg: Config,
@@ -481,6 +482,7 @@ impl Job {
             } else {
                 0
             };
+            crate::finishing::attach(&self.db, cache, &mut plan, &self.overrides)?;
             self.cfg.render(
                 &self.db,
                 &self.input.brief.scope.collection,
@@ -648,10 +650,15 @@ fn prepare(app: App, input: Input) -> Web<Job> {
         &cfg.caption_font,
         cfg.caption_face,
     ))?;
+    let overrides = crate::finishing::load(cache).map_err(failed)?;
+    if !overrides.is_empty() {
+        id = digest(&(id, &overrides))?;
+    }
     if let Some(end) = end_id {
         id = digest(&(id, end))?;
     }
     Ok(Job {
+        overrides,
         end_id,
         app,
         db,
