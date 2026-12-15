@@ -216,6 +216,7 @@ impl Director<'_> {
             name: b.name,
             shots: Vec::new(),
             audio: Vec::new(),
+            sound: Default::default(),
         };
         self.history.used.extend(
             b.chapters
@@ -292,6 +293,7 @@ impl Director<'_> {
                     focus_y: 0.5,
                     zoom_to: if still { 1.075 } else { 1. },
                     look,
+                    finish: None,
                     title: beat.title,
                     subtitle: beat.subtitle,
                     fade_out: false,

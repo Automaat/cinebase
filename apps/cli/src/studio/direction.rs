@@ -1,5 +1,5 @@
 mod agent;
-mod planner;
+pub(super) mod planner;
 pub(super) mod vlog;
 pub(super) use agent::narrative;
 
@@ -111,10 +111,12 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         .unwrap_or_default();
     let mut versions =
         variants(pitch, &brief, &look).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let overrides = crate::finishing::load(cache(app)?).map_err(failed)?;
     for v in &mut versions {
         if brief.auto_frame {
             crate::visuals::tracking::apply(&mut v.plan, &app.tracks, None);
         }
+        crate::finishing::attach(&db, cache(app)?, &mut v.plan, &overrides).map_err(failed)?;
         v.plan.validate(&db).map_err(failed)?;
     }
     let id = digest(&(
@@ -263,7 +265,11 @@ pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -
         .await
         .map_err(failed)??;
     let Some(id) = requested else {
-        return Ok(Json(batch.review));
+        let mut review = batch.review;
+        if project.is_some() {
+            review["plan"] = json!(batch.versions[0].plan);
+        }
+        return Ok(Json(review));
     };
     if id != batch.id {
         return Err(StatusCode::CONFLICT);

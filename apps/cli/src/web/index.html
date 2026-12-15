@@ -10,9 +10,11 @@
   <link rel="stylesheet" href="/studio.css" />
   <link rel="stylesheet" href="/workspace.css" />
   <script src="/projects.js" defer></script>
+  <script src="/timelines.js" defer></script>
   <script src="/culling.js" defer></script>
   <script src="/trips.js" defer></script>
   <script src="/events.js" defer></script>
+  <script src="/grading.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
@@ -55,6 +57,7 @@
           </button>
         </div>
       </div>
+      <p id="backupStatus" role="status" hidden></p>
       <div id="tripList"></div>
       <section id="tripInbox" hidden>
         <h2>Nieprzypisane źródła</h2>
@@ -357,6 +360,35 @@
       </div>
       <button id="tripCover" hidden>Ustaw jako okładkę wyjazdu</button>
       <small id="problem" role="status"></small>
+      <details id="grading" hidden>
+        <summary>Kolor i kadr</summary>
+        <p id="cameraInfo"></p>
+        <fieldset id="gradeFields" disabled>
+          <label>Profil wejściowy
+            <select id="gradeProfile">
+              <option value="unknown">Nieznany</option>
+              <option value="rec709">Rec.709 / po korekcji</option>
+              <option value="slog3">Sony S-Log3</option>
+              <option value="dlog">DJI D-Log</option>
+              <option value="dlog_m">DJI D-Log M</option>
+            </select>
+          </label>
+          <label>Gamut<select id="gradeGamut"></select></label>
+          <label>Konwersja<select id="gradeLut"></select></label>
+          <label>Dopasuj światło i kolor do<select id="gradeTarget"></select></label>
+          <label><input id="gradeSteady" type="checkbox" /> Stabilizuj obraz</label>
+          <label><input id="gradeTrack" type="checkbox" /> Śledź twarz w pionie</label>
+          <small>Ustawienia zastąpią wygląd kolekcji w nowych montażach. Sprawdź profil proxy i oryginału.</small>
+          <button id="gradeCompare">Porównaj od początku zakresu</button>
+          <div id="gradePair" hidden>
+            <div>Przed<canvas width="180" height="320"></canvas></div>
+            <div>Po<canvas width="180" height="320"></canvas></div>
+          </div>
+          <button class="accent" id="gradeSave">Zapisz dla nagrania</button>
+          <button id="gradeClear">Przywróć ustawienia kolekcji</button>
+        </fieldset>
+        <p id="gradeStatus" role="status"></p>
+      </details>
       <details id="insights" hidden>
         <summary id="scene"></summary>
         <div id="cues"></div>
@@ -648,9 +680,13 @@
     <div class="details">
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
+      <details id="gradeReport" hidden>
+        <summary>Kontrola obrazu · 9:16</summary>
+        <div id="gradeNotes"></div>
+      </details>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
       <details class="advanced" id="finishTools">
-        <summary>Muzyka i animacja</summary>
+        <summary>Dźwięk, muzyka i animacja</summary>
         <div id="artTools" hidden>
           <button id="artOpen">Animacja</button>
           <button id="artOriginal" hidden>Bez grafiki</button>
@@ -663,6 +699,51 @@
             <button id="scoreMake">Dodaj muzykę</button>
           </div>
           <small id="scoreInfo" role="status"></small>
+          <details id="soundDesk">
+            <summary>Obróbka dźwięku</summary>
+            <small id="soundStatus" role="status"></small>
+            <form id="soundForm" hidden>
+              <div id="soundCleanup">
+                <label><input id="wind" type="checkbox" /> Ogranicz wiatr</label>
+                <label><input id="denoise" type="checkbox" /> Redukuj szum</label>
+                <label><input id="isolate" type="checkbox" /> Wyodrębnij głos</label>
+              </div>
+              <div id="soundHints"></div>
+              <div id="soundHandles">
+                <label>Ujęcie dźwiękowe<select id="soundEvent"></select></label>
+                <div class="soundPair">
+                  <label>J · wcześniej (kl.)<input type="number" min="0" value="0" id="soundLead" required /></label>
+                  <label>L · dłużej (kl.)<input type="number" min="0" value="0" id="soundTail" required /></label>
+                </div>
+              </div>
+              <div id="soundFiles">
+                <label>Tło w pętli<select id="soundBed"></select></label>
+                <label>Efekt<select id="soundEffect"></select></label>
+                <button type="button" id="soundHere">Wstaw efekt w bieżącym miejscu</button>
+                <small id="soundTime"></small>
+              </div>
+              <label>Głośność miksu
+                <select id="soundLevel">
+                  <option value="">Bez normalizacji</option>
+                  <option value="-12">−12 LUFS</option>
+                  <option value="-13">−13 LUFS</option>
+                  <option value="-14">−14 LUFS</option>
+                  <option value="-15">−15 LUFS</option>
+                  <option value="-16">−16 LUFS</option>
+                  <option value="-17">−17 LUFS</option>
+                  <option value="-18">−18 LUFS</option>
+                  <option value="-19">−19 LUFS</option>
+                  <option value="-20">−20 LUFS</option>
+                  <option value="-21">−21 LUFS</option>
+                  <option value="-22">−22 LUFS</option>
+                  <option value="-23">−23 LUFS</option>
+                  <option value="-24">−24 LUFS</option>
+                </select>
+              </label>
+              <small>Zachowaj cięcia obrazu i dodaj wybrany wyżej utwór, jeśli go wskazano.</small>
+              <button id="soundMake">Utwórz wersję do odsłuchu</button>
+            </form>
+          </details>
         </div>
       </details>
       <div id="formats">

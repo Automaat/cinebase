@@ -40,6 +40,30 @@
     $("photoReel").setAttribute("aria-pressed", !album);
     player.pause();
   }
+  function save() {
+    if (!activeProject || !hero || !panel.open) return;
+    editTimeline(
+      album
+        ? {
+            kind: "album",
+            slides: slides.map(({ photo, fill, focus }) => ({
+              asset: photo.id,
+              fill,
+              focus,
+            })),
+            caption: $("albumCaption").value,
+          }
+        : {
+            kind: "photo",
+            hero: hero.id,
+            clips,
+            name: $("photoTitle").value,
+            collection: $("photoVideos").value,
+            offset: Number($("photoOffset").value),
+            correction: Number($("photoAdjust").value),
+          },
+    );
+  }
   function start(chosen) {
     photos = projectItems().filter(
       (i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path),
@@ -66,9 +90,15 @@
     panel.showModal();
     panel.scrollTop = 0;
     view(activeProject?.kind === "album");
-    choose(chosen || photos[0]);
+    const saved = savedEditor();
+    const id = saved?.slides?.[0].asset ?? saved?.hero;
+    choose(
+      photos.find((p) => p.id === id) || chosen || photos[0],
+      saved,
+      !!activeProject?.timeline.draft.plan,
+    );
   }
-  function choose(photo) {
+  function choose(photo, saved, restoringPlan = false) {
     hero = photo;
     clips = [];
     slides = [];
@@ -105,9 +135,25 @@
       .querySelector("[aria-pressed=true]")
       ?.scrollIntoView({ block: "nearest", inline: "center" });
     slides = [slide(hero.id)];
+    if (saved?.kind === "album") {
+      slides = saved.slides.map((s) => ({
+        ...slide(s.asset),
+        fill: s.fill,
+        focus: s.focus,
+      }));
+      $("albumCaption").value = saved.caption;
+    } else if (saved?.kind === "photo") {
+      clips = structuredClone(saved.clips);
+      $("photoTitle").value = saved.name;
+      $("photoVideos").value = saved.collection;
+      $("photoOffset").value = saved.offset;
+      $("photoAdjust").value = saved.correction;
+    }
     drawSlides();
     drawSequence();
-    refresh(true);
+    const initialize = !saved && !restoringPlan;
+    if (initialize) save();
+    refresh(initialize);
   }
   async function refresh(initial) {
     if (!hero || !$("photoAdjust").reportValidity()) return;
@@ -140,8 +186,9 @@
           drawSequence();
         }
         if (slides.length === 1) autoAlbum();
-        versions();
+        save();
       }
+      versions();
       message("");
     } catch {
       if (seq === sequence) message("Nie udało się odczytać dopasowań.");
@@ -213,6 +260,7 @@
         )
           return message("Ten fragment jest już w rolce.");
         clips.push({ ...v });
+        save();
         message("");
         drawSequence();
         $("photoSequence").scrollIntoView({ block: "center" });
@@ -237,6 +285,7 @@
         const [v] = list.splice(index, 1);
         if (position >= 0) list.splice(position, 0, v);
         update();
+        save();
       });
       b.disabled =
         index < first ||
@@ -255,6 +304,7 @@
     slider.oninput = () => {
       data.focus = Number(slider.value);
       redraw();
+      save();
     };
     return slider;
   }
@@ -357,6 +407,7 @@
       .slice(0, 10)
       .map(slide);
     drawSlides();
+    save();
   }
   function drawSlides() {
     $("slides").replaceChildren(
@@ -394,6 +445,7 @@
           s.fill = mode.value === "fill";
           slider.hidden = !s.fill;
           redraw();
+          save();
         };
         box.append(
           element(
@@ -517,10 +569,16 @@
   $("photoVideos").onchange = () => {
     clips = [];
     drawSequence();
+    save();
     refresh(false);
   };
-  $("photoOffset").onchange = $("photoAdjust").onchange = () => refresh(false);
+  $("photoOffset").onchange = $("photoAdjust").onchange = () => {
+    save();
+    refresh(false);
+  };
+  $("albumCaption").oninput = save;
   $("photoTitle").oninput = () => {
+    save();
     $("photoRender").disabled =
       busy ||
       !clips.length ||
@@ -540,6 +598,7 @@
   $("slideAdd").onclick = () => {
     slides.push(slide(Number($("slideChoice").value)));
     drawSlides();
+    save();
   };
   $("photoRender").onclick = () => publish(false);
   $("albumRender").onclick = () => publish(true);

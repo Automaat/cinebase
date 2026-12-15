@@ -38,7 +38,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          cargo test --locked -p cinebase render::audio_tests
           cargo test --locked -p cinebase font_versions_and_safe_edges
+          cargo test --locked -p cinebase synthetic_finishing -- --ignored
           mkdir "$RUNNER_TEMP/card"
           ffmpeg -v error -f lavfi -i color=red:s=320x240 -frames:v 1 -threads 1 "$RUNNER_TEMP/card/a.jpg"
           ffmpeg -v error -f lavfi -i color=blue:s=320x240:r=30000/1001:d=1 -metadata creation_time=2025-01-01T00:00:00Z -c:v mpeg4 "$RUNNER_TEMP/card/b.mp4"

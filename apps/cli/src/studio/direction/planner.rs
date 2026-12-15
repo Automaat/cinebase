@@ -326,7 +326,7 @@ pub(super) fn scan(
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Brief {
+pub(in crate::studio) struct Brief {
     pub scope: Scope,
     pub asset: i64,
     pub hook: i64,
@@ -405,6 +405,7 @@ pub(super) fn variants(p: &Pitch, b: &Brief, look: &Look) -> Result<Vec<Version>
             name: format!("{label} · {title}"),
             shots: vec![],
             audio: vec![],
+            sound: Default::default(),
         };
         let mut frames = 0;
         let mut quotes = vec![];

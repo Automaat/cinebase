@@ -1,12 +1,16 @@
+pub mod backup;
 mod direction;
 mod events;
+mod grading;
 mod graphics;
 mod ideas;
 mod lightroom_sync;
 mod music;
 mod photos;
 mod projects;
+mod sound;
 mod styles;
+mod timelines;
 use crate::{
     lightroom,
     vision::{Encoder, MODEL},
@@ -34,6 +38,8 @@ use tower_http::services::ServeFile;
 
 #[derive(clap::Args)]
 pub struct Options {
+    #[command(flatten)]
+    backups: backup::Schedule,
     #[arg(long, default_value_t = 8787)]
     port: u16,
     /// Optional Tailscale IPv4 on this machine
@@ -71,6 +77,7 @@ struct Studio {
     encoder: Mutex<Encoder>,
     options: Options,
     report: Mutex<Value>,
+    backup: Mutex<backup::Status>,
 }
 type App = Arc<Studio>;
 type Web<T> = Result<T, StatusCode>;
@@ -203,6 +210,7 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
             .filter_map(|i| Some((i.id, sources.get(&i.collection)?.day(i)?)))
             .collect::<std::collections::BTreeMap<_, _>>();
         Ok(Json(json!({
+            "backup":app.backup.lock().map_err(failed)?.report(),
             "lightroomAvailable":app.options.lightroom_mcp.is_some(),"trips":trips,"days":days,"watch":watch_source(&app),"items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
             "sync":report, "semantic":app.options.model.is_some(),"typography":!app.fonts.is_empty()
         })))
@@ -402,8 +410,14 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
         };
         let frames = plan.shots.iter().map(|s| u64::from(s.frames)).sum::<u64>();
         let mut chapters = vec![];
+        let mut checks = vec![];
         let mut start = 0_u64;
         for shot in &plan.shots {
+            if let Some(f) = &shot.finish
+                && !f.warnings.is_empty()
+            {
+                checks.push(json!({"frame":start,"warnings":f.warnings}));
+            }
             if !shot.title.trim().is_empty() {
                 chapters.push(json!({"frame":start,"title":shot.title}));
             }
@@ -417,7 +431,7 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
             .map(|s| s.asset)
             .chain(plan.audio.iter().map(|a| a.asset))
             .collect::<std::collections::BTreeSet<_>>();
-        list.push(json!({"assets":assets,"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
+        list.push(json!({"checks":checks,"assets":assets,"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
     projects::group(&mut list, cache);
     list.sort_by(|a, b| {
@@ -498,6 +512,19 @@ fn router(app: App) -> Router {
         .route("/api/direction/agent", post(direction::narrative))
         .route("/api/direction/runs", get(direction::runs))
         .route("/api/direction/{id}/choice", post(direction::choose))
+        .route(
+            "/grading.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/grading.js"),
+                )
+            }),
+        )
+        .route(
+            "/api/grading/{id}",
+            get(grading::options).post(grading::apply),
+        )
         .route("/api/insights/{id}", get(insights))
         .route("/api/ideas", get(ideas::list).post(ideas::add))
         .route("/api/ideas/{id}/feedback", post(ideas::feedback))
@@ -550,6 +577,7 @@ fn router(app: App) -> Router {
         )
         .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
+        .route("/api/sound/{slug}", get(sound::options))
         .route(
             "/api/vlog",
             post(direction::vlog::create).layer(DefaultBodyLimit::max(16 * 1024)),
@@ -564,6 +592,21 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/projects/{trip}", get(projects::list))
+        .route(
+            "/api/projects/{id}/timeline",
+            get(timelines::read)
+                .post(timelines::patch)
+                .layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
+            "/timelines.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/timelines.js"),
+                )
+            }),
+        )
         .route(
             "/api/projects",
             post(projects::save).layer(DefaultBodyLimit::max(256 * 1024)),
@@ -742,6 +785,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         db: Mutex::new(db),
         encoder: Mutex::new(Encoder::new(options.model.as_deref(), false)?),
         options,
+        backup: Mutex::default(),
         report: Mutex::new(Value::Null),
     });
     let options = &app.options;
@@ -757,6 +801,10 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .block_on(async {
             let routes = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
             let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+            if options.backups.backup_dir.is_some() {
+                let worker = app.clone();
+                std::thread::spawn(move || backup::schedule(worker));
+            }
             if options.lightroom_mcp.is_some() {
                 tokio::spawn(lightroom_sync::schedule(app.clone()));
             }
@@ -823,8 +871,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn private_hosts_range_playback_and_write_guard() {
+    fn test_studio() -> (tempfile::TempDir, App) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("1.mp4"), b"0123456789").unwrap();
         let mut db = Catalog::open(&dir.path().join("studio.sqlite")).unwrap();
@@ -859,7 +906,7 @@ mod tests {
             }],
         )
         .unwrap();
-        let app = router(Arc::new(Studio {
+        let app = Arc::new(Studio {
             lightroom_busy: Mutex::default(),
             fonts: vec![],
             study: Default::default(),
@@ -872,7 +919,9 @@ mod tests {
             db: Mutex::new(db),
             encoder: Mutex::new(Encoder::new(None, false).unwrap()),
             report: Mutex::new(Value::Null),
+            backup: Mutex::default(),
             options: Options {
+                backups: Default::default(),
                 port: 8787,
                 tail_ip: Some("100.64.0.1".parse().unwrap()),
                 peer: vec!["100.64.0.2".parse().unwrap()],
@@ -882,7 +931,84 @@ mod tests {
                 lightroom_mcp: None,
                 cache: Some(dir.path().to_owned()),
             },
-        }));
+        });
+        (dir, app)
+    }
+
+    #[tokio::test]
+    async fn sound_requests_validate_handles_and_reuse_only_matching_mixes() {
+        use std::fs;
+        let (dir, app) = test_studio();
+        let cache = dir.path();
+        let edit = cache.join("edits/vlog-test");
+        fs::create_dir_all(&edit).unwrap();
+        let plan: crate::edit::Plan = serde_json::from_value(json!({
+            "version":1,"name":"Test","shots":[{"asset":1,"start_ms":0,"frames":30}],
+            "audio":[{"asset":1,"start_ms":500,"at_frame":15,"frames":15,"speech":true}]
+        }))
+        .unwrap();
+        fs::write(edit.join("edit.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+        fs::write(edit.join("vlog.json"), r#"{"track":"bed.wav"}"#).unwrap();
+        let config = br#"{"caption_font":"font.ttf"}"#.to_vec();
+        fs::write(cache.join("director.json"), &config).unwrap();
+        fs::create_dir(cache.join("music")).unwrap();
+        let track = cache.join("music/bed.wav");
+        fs::write(&track, [1]).unwrap();
+        let stamp = track.metadata().unwrap();
+        let hash = direction::digest(&(
+            "music-v1",
+            "vlog-test",
+            "bed.wav",
+            stamp.len(),
+            stamp.modified().unwrap(),
+            &plan,
+            &config,
+            Value::Null,
+        ))
+        .unwrap();
+        let legacy = format!("music-{hash}");
+        let ready = cache.join("edits").join(&legacy);
+        fs::create_dir(&ready).unwrap();
+        for file in ["edit.json", "vertical.mp4", "landscape.mp4"] {
+            fs::write(ready.join(file), []).unwrap();
+        }
+        let Json(options) = sound::options(State(app.clone()), Path("vlog-test".into()))
+            .await
+            .unwrap();
+        assert_eq!(options["events"][0]["lead"], 15);
+        let score = |data| {
+            music::score(
+                State(app.clone()),
+                Json(serde_json::from_value(data).unwrap()),
+            )
+        };
+        let Json(job) = score(json!({"source":"vlog-test","track":"bed.wav"}))
+            .await
+            .unwrap();
+        assert_eq!(job["id"], legacy);
+        assert_eq!(job["status"], "ready");
+        let invalid = json!({"source":"vlog-test","handles":{"event":0,"lead":16,"tail":0}});
+        assert_eq!(score(invalid).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let missing = json!({"source":"vlog-test","sound":{"layers":[
+            {"file":"missing.wav","at_frame":0,"frames":30,"gain_db":0}
+        ]}});
+        assert_eq!(score(missing).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let request = json!({"source":"vlog-test","sound":{"target_lufs":-20},
+            "handles":{"event":0,"lead":15,"tail":0}});
+        fs::remove_file(track).unwrap();
+        assert_eq!(
+            score(request.clone()).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+        app.jobs.lock().unwrap().directing = Some("busy".into());
+        fs::write(cache.join("music/bed.wav"), [1]).unwrap();
+        assert_eq!(score(request).await.unwrap_err(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn private_hosts_range_playback_and_write_guard() {
+        let (_dir, studio) = test_studio();
+        let app = router(studio);
         let local = "127.0.0.1:8787";
         let peer = "127.0.0.1:5000";
         let tail = "100.64.0.1:8787";
@@ -954,6 +1080,19 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(res.status(), status);
+            if status == 200 {
+                let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let response: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(
+                    response["backup"],
+                    json!({
+                        "enabled":false, "running":false, "failed":false,
+                        "lastSuccess":null, "ageSeconds":null
+                    })
+                );
+            }
         }
         let res = app
             .clone()

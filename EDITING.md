@@ -55,6 +55,37 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
 - Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The player in **Projekty** plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
 
+## Finish a video source
+
+Open a playable video in Studio and expand **Kolor i kadr**. Camera declarations are hints. Check the actual proxy and original before choosing an input profile. Unknown footage and Rec.709 (including already corrected footage) allow only native color. Profiles alone never change pixels.
+
+1. For a technical conversion, put a licensed 3D CUBE file in the private `CACHE/luts` directory. Use a regular file, a stem of up to 64 ASCII letters, digits, underscores or hyphens and the exact prefix below. The prefix declares the LUT input. Verify the manufacturer documentation yourself. Cinebase ships no LUTs.
+2. Select the input, gamut and conversion. **Bez LUT** bypasses the collection transform. Matching is optional. Select a rendered JPEG or the adjacent shot. Comparison uses the first occurrence in the active selection and a neighboring video's opening. Final matching takes the preceding video shot or the following one when the previous shot is absent or a still.
+3. Enable **Stabilizuj obraz** for FFmpeg `deshake` with mirrored edges. A missing filter preserves original motion and adds a warning. **Śledź twarz w pionie** uses the [local face tracks](#visual-analysis) only in 9:16. A manual pan takes precedence. Missing or sparse detections retain the plan's framing.
+4. Set the start of the range, then press **Porównaj od początku zakresu**. The comparison shows native and processed frames up to 400 ms into a two-second preview. **Zapisz dla nagrania** saves the override for new Studio edits. **Przywróć ustawienia kolekcji** removes it. Recheck settings after replacing a proxy, JPEG or LUT.
+
+| Input | Gamut | Example local filename |
+| --- | --- | --- |
+| Sony S-Log3 | S-Gamut3.Cine | `sony_cine_display.cube` |
+| Sony S-Log3 | S-Gamut3 | `sony_sgamut3_display.cube` |
+| DJI D-Log | D-Gamut | `dji_dlog_display.cube` |
+| DJI D-Log M | Unspecified | `dji_dlogm_display.cube` |
+
+The override replaces the shot look, including any collection LUT or Log preview. The renderer verifies the selected LUT by SHA-256. It applies the existing exposure trim, then matches brightness and channel balance with bounded RGB gains. A very dark, bright or absent neighbor leaves the match neutral. Use similar compositions. The estimate uses the mean color of one portrait sample and can pick up a strong color cast from the scene. The same gains apply to landscape and portrait.
+
+When both opening shots match each other, they aim for a shared midpoint. Later shots follow the corrected preceding frame. If the proxy signature changes, Studio skips the old override and collection conversion, keeps native color and flags the shot. Reopen the video and save the correct settings again.
+
+Open **Kontrola obrazu · 9:16** in the project player for timed warnings on processed shots. Check highlight or shadow clipping, low edge detail, a subject close to the side or missing tracking. These sample-based hints can flag intentional silhouettes or flat backgrounds. Review motion in the finished MP4.
+
+Keep `CACHE/finishing.json`, the catalog, proxies, LUTs and edit bundles private. The source settings are bound to the indexed clip and proxy signature. Existing plans and deployments require no configuration change. To apply current overrides from the CLI, run the first command. To reproduce the saved decisions, use the resulting plan without `--finish`. It retains the portrait curve, measured gains and warnings. Keep the same input encoding when switching to `--masters`. A proxy with a baked-in conversion needs separate treatment.
+
+```sh
+cinebase render /private/plan.json /private/cache /private/cache/edits/graded --finish
+cinebase render /private/cache/edits/graded/edit.json /private/cache /private/cache/edits/replay --hd
+```
+
+With FFmpeg, ffprobe, libx264, deshake and lut3d installed, run `cargo test --locked -p cinebase synthetic_finishing -- --ignored` for the generated motion grid, JPEG and synthetic cube test.
+
 ## Direct a story
 
 Use the same catalog and proxy cache throughout. Keep all artifacts private. The study contains source paths and the proposal prints verbatim transcript excerpts. Run the study once and reuse it across cuts. Refresh it after reindexing or replacing media.
@@ -111,9 +142,37 @@ Validate a Resolve import in an isolated 30 fps project at the chosen dimensions
 - Open a trip and use **Materiały** for browsing and search. Use **Wybór** to compare suggested takes or manage named selections. For trip 1 the direct links are `/#trip-1`, `/#trip-1/selects`, `/#trip-1/boards` and `/#trip-1/projects`.
 - Choose **Utwórz**, then **Rolka**, **Vlog** or **Karuzela**. For a photo reveal choose **Rolka → Historia zdjęcia**. Review the file counts. Start from the whole trip, current results, a selection or a shortlist. Expand **Wybierz konkretne pliki** to refine the set.
 - **Zapisz szkic** stores the title, format, brief and source IDs in SQLite. **Otwórz edytor** saves them before opening the editor. Each source refers to a whole file. For precise in/out points and ordering, keep the selection and export its JSON. New imports do not expand an existing draft. Re-exporting the same Lightroom file updates its image.
-- Open **Projekty** to resume or change sources under **Ustawienia**. Changes to individual cuts, slide order and crops in an editor last until that editor closes. Render or export to keep the result. If a collection moved out of the trip, pick new sources before continuing.
+- Open **Projekty** to resume or change sources under **Ustawienia**. If a collection moved out of the trip, pick new sources before continuing.
 - A project card opens its newest finished export. Use **Wersje** for prior exports. Studio groups existing story and idea variants by identifier and follows music and graphics parent links. Matching titles alone keep separate cards. Use **Użyj materiałów** to start a new project from an earlier export.
 - Agents can read `GET /api/projects/{trip}` and send `trip`, `kind` (`reel`, `photo`, `album` or `vlog`), `title`, `goal`, `source` (display label) and `assets` (array of capture IDs) to `POST /api/projects` with the Studio write headers. Include the current `id` and `version` to update. Reload after a conflict. For a saved project use its numeric `project` in the direction query and in direction or vlog scope, or as a query parameter for photo matches, photo stories and carousels.
+
+### Editable timelines
+
+Start [Studio](README.md#cinebase-studio) with the existing local database. Opening it adds an empty history table. Existing projects keep their briefs, file selections and exports. An older project starts with an empty timeline until its first save. Keep the database private because drafts include text, music choices and source IDs.
+
+- Use **Kontynuuj** or **Edytuj** in a saved project. Studio autosaves after 400 ms of inactivity and flushes pending changes when the editor closes. Wait for **Zapisano** before leaving the page. Standalone tools outside projects have no autosave.
+- Reopen the project to resume the reel hook, framing and inserts, photo sequence and crop, carousel order, cover and caption, or vlog chapter names, omissions, timing and music. Project previews supply the first reel variant or vlog plan when available. These plans precede optional render-time alignment. Opening the editor preserves a separately patched plan. Changing editor choices builds a fresh plan from those choices. Use the saved plan directly for exact offline rendering.
+- Expand **Historia** to inspect the plan, compare a previous snapshot with the current draft (**Porównaj**), undo the latest edit (**Cofnij**) or restore a selected version (**Przywróć**). Restoring appends a copy and keeps current locks. Undo follows previous content changes, skipping lock-only writes. Snapshots from a different source revision are available for comparison only. **Zablokuj** freezes edits until **Odblokuj**. A conflict requires reopening the project. Changed source selections or JPEG revisions require a new draft (**Zacznij nowy szkic**). Previous snapshots remain readable.
+
+#### Timeline API
+
+Read `GET /api/projects/{id}/timeline` using the **project** ID. The response includes the current project `version`, opaque `source` fingerprint, `stale`, `draft` and at most 30 recent `history` pairs of version and Unix seconds, newest first. Add `?version=2` to read an immutable snapshot, including older ones. When a collection leaves the project’s trip, snapshot reads still work with `stale: true` and `source: null`. Repair the selection before editing. A project settings update can advance the project version independently of `draft.version`.
+
+Send a JSON patch to `POST /api/projects/{id}/timeline` with `X-Cinebase: 1`, the current top-level `version` and `source`, and exactly one `change`. This example updates the first caption on a project that already has a plan.
+
+```sh
+url=http://127.0.0.1:8787/api/projects/1/timeline
+curl -fsS "$url" |
+  jq -e 'select(.draft.plan != null) | {version, source, change: {plan: (.draft.plan | .shots[0].subtitle = "Nad jeziorem")}}' |
+  curl -fsS -H 'X-Cinebase: 1' --json @- "$url"
+```
+
+- `{"plan": ...}` replaces the validated version-1 video plan, preserving editor choices. Shots run in array order from inclusive `start_ms` for `frames` at 30 fps. Use existing plan fields for focus, pan, still zoom, titles, subtitles and audio. All shot and audio IDs must belong to this project and trip. Stills must be rendered JPEGs.
+- `{"edit":{"editor": ...,"plan": ...}}` replaces editor choices and the associated plan. Round-trip `draft.editor` with its original `kind`. For a carousel use e.g. `{"kind":"album","caption":"Lake","slides":[{"asset":3,"fill":false,"focus":50},{"asset":4,"fill":true,"focus":35}]}`. The first slide is the cover. Omit the plan for carousels and photo stories. Photo stories derive a plan from their clips. For reels and vlogs include the plan from the preview or omit it for an unfinished draft.
+- `{"locks":["shots","audio","editor"]}` sets the protected sections. Send an empty list to unlock. `{"restore":2}` revalidates and copies snapshot 2. Use `draft.undo` as the target to walk backwards through content edits until it is null. `"reset"` starts an empty draft against current sources.
+- A successful write returns the new draft. Its `revisions` map records referenced JPEG export digests where available. The project fingerprint also covers indexed capture identity, duration and size. A stale version, changed source or lock conflict returns HTTP 409. Invalid edits return HTTP 422. Read again before retrying and keep both versions for review.
+
+Run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic SQLite reopen, conflict, undo and validation tests.
 
 ## Studio ideas and opening comparisons
 
@@ -295,6 +354,35 @@ The CLI reads `study.json`. Omit `--trip` for all trips. The optional second com
 - Highlights use up to 10% of groups rounded up, capped at 60. The ranking rewards coverage of different local days and scene categories and penalizes repeated compositions. Labels and timing are estimates.
 - Direction and vlog planning skip rejected, duplicate and audio-only clips as picture sources. They favor selected speech ranges and avoid alternative cutaways. Explicit selection boards remain independent. Agents can use the read-only MCP tool `cull_selects` with a project and query to assemble a shortlist.
 - `GET /api/culls/{trip}` returns ranges, AI flags, group IDs and decisions. Send `trip`, `asset`, `version` and `decision` to `POST /api/culls` with `X-Cinebase: 1`. A null decision restores AI scoring. Reload on HTTP 409. Replacing source footage can invalidate previous recommendations.
+
+## Dialogue and sound across cuts
+
+Open **Projekty → Dźwięk, muzyka i animacja → Obróbka dźwięku** on a source edit. Use the same private cache, proxies, LUTs, indexed photographs, caption font and `director.json` as for [music](#music-in-studio). Add authorized PCM WAV files directly to `CACHE/sounds`. Keep that directory private. Studio lists regular files only and never serves the WAVs. No model or external service is required.
+
+- **Ogranicz wiatr** rolls off rumble below 150 Hz. **Redukuj szum** applies spectral noise reduction. Both process camera events. **Wyodrębnij głos** limits the bandwidth and gates quiet background sound on speech events only. It can soften quiet syllables and cannot separate overlapping speakers.
+- With timed transcripts, tap a pause or repeat to listen from just before it. Suggestions mark gaps of at least one second between projected caption cards and adjacent cards with matching words, ignoring punctuation and case. A transcript gap can contain other sounds. Nothing is cut automatically.
+- Choose an audio event. Extend it earlier for a J-cut or later for an L-cut in 30 fps frames. Available source and timeline handles bound both controls. Existing words stay in sync. Check any newly audible words against the preserved caption cues.
+- Pick a looping ambience (−22 dB) or one-shot effect (−10 dB). Seek and press **Wstaw efekt w bieżącym miejscu** to set its start. Select a music track above the panel to duck it under the extended speech events. Without a selection, a scored vlog reuses its recorded track.
+- Choose a final loudness target and press **Utwórz wersję do odsłuchu**. This creates a separate proxy render with the same picture cuts. Switch between it and the original at the same playhead position. Start from the original for another mix. Use **Dodaj muzykę** separately for beat alignment.
+
+For CLI renders add this optional top-level field to a version 1 plan. Existing plans retain their original processing. Keep the referenced files with the private cache.
+
+```json
+{
+  "sound": {
+    "wind": true, "denoise": true, "isolate": true, "target_lufs": -16,
+    "layers": [
+      {"file":"sea.wav","ambient":true,"at_frame":0,"frames":120,"gain_db":-22},
+      {"file":"bell.wav","at_frame":30,"frames":60,"gain_db":-10}
+    ]
+  }
+}
+```
+
+- Specify up to 16 layers inside the timeline, with gains from −80 to +6 dB. Ambience loops to fill its range. Effects stop at file end or the range end. Set J/L cuts directly with `audio[].start_ms`, `at_frame` and `frames`. For example, extending a clip 15 frames earlier subtracts 500 ms from its source start, subtracts 15 from its timeline start and adds 15 to its duration.
+- `GET /api/sound/SLUG` returns event handles, filenames, settings and suggested timeline ranges. Send the `sound` field above with `source`, optional `track` and optional `"handles":{"event":0,"lead":15,"tail":6}` to `POST /api/music`. Event indices start at zero. Use the same headers and job status as for music.
+- Check `ffmpeg -filters` for `highpass`, `afftdn`, `lowpass`, `agate`, `loudnorm` and `alimiter`. Final normalization targets −24 to −12 LUFS in one pass with a −2 dBTP ceiling before AAC encoding. Very short or highly dynamic material can miss the target. Without a target the original limiter stays in use. If a filter or file is unavailable, the job fails without replacing the source. Disable the affected option or restore the dependency and retry.
+- Run `cargo test --locked -p cinebase render::audio_tests` with FFmpeg and ffprobe installed for synthetic audio measurements and a rendered flash and tone sync check.
 
 ## Music in Studio
 

@@ -211,6 +211,7 @@ fn assemble(input: &Input, days: &[Day<'_>], look: &Look) -> (Plan, Vec<Value>) 
         version: 1,
         name: input.title.clone(),
         audio: vec![],
+        sound: Default::default(),
         shots: vec![],
     };
     let mut at = 0;
@@ -346,6 +347,8 @@ fn prepare(app: &App, input: &Input) -> Web<Job> {
         .unwrap_or_default();
     let (mut plan, chapters) = assemble(input, &days, &look);
     let tracked = tracking::apply(&mut plan, &app.tracks, None);
+    let overrides = crate::finishing::load(cache).map_err(failed)?;
+    crate::finishing::attach(&db, cache, &mut plan, &overrides).map_err(failed)?;
     let frames = plan.validate(&db).map_err(failed)?;
     if frames < 60 * FPS {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -407,6 +410,7 @@ impl Job {
                 .luts
                 .get(&self.collection)
                 .and_then(|p| p.parent().map(Path::to_owned)),
+            finish: false,
             hd: false,
         }
         .render(&self.db)?;
@@ -438,7 +442,11 @@ pub(in crate::studio) async fn create(
             .await
             .map_err(failed)??;
     let Some(token) = render else {
-        return Ok(Json(job.preview));
+        let mut preview = job.preview;
+        if project.is_some() {
+            preview["plan"] = json!(job.plan);
+        }
+        return Ok(Json(preview));
     };
     if token != job.slug {
         return Err(StatusCode::CONFLICT);

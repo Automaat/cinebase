@@ -78,13 +78,15 @@ function toast(text) {
   toastTimer = setTimeout(() => ($("toast").hidden = true), 3000);
 }
 async function api(url, body) {
+  const json = body && JSON.stringify(body);
   const res = await fetch(
     "/api/" + url,
     body
       ? {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Cinebase": "1" },
-          body: JSON.stringify(body),
+          body: json,
+          keepalive: url.endsWith("/timeline") && new Blob([json]).size <= 60000,
         }
       : {},
   );
@@ -110,6 +112,19 @@ async function load() {
   Object.assign(state, data);
   state.archive = data.items;
   $("libraryError").hidden = true;
+  const backup = data.backup;
+  $("backupStatus").hidden = !backup?.enabled;
+  if (backup?.enabled) {
+    const last = backup.lastSuccess === null
+      ? "Brak udanej kopii."
+      : "Ostatnia kopia: " +
+        new Date(backup.lastSuccess * 1000).toLocaleString("pl-PL") + ".";
+    $("backupStatus").textContent = backup.failed
+      ? "Błąd kopii zapasowej. Sprawdź dziennik Studio. " + last
+      : backup.running
+        ? "Tworzę kopię zapasową… " + last
+        : last;
+  }
   tripView();
   window.dispatchEvent(new Event("cinebase-loaded"));
   $("sync").className =
@@ -359,6 +374,7 @@ function openItem(index) {
   player.pause();
   player.removeAttribute("src");
   showInsights(i.id, ready);
+  gradingPanel(i, ready);
   player.hidden = !ready;
   $("still").hidden = ready;
   $("fromPhoto").hidden = video || !/\.jpe?g$/i.test(i.path);
@@ -656,6 +672,20 @@ preview.ontimeupdate = () => {
 function openRevision() {
   const cut = revisions.find((c) => c.slug === $("revision").value);
   chapters(cut);
+  $("gradeReport").hidden = !cut.checks?.length;
+  $("gradeNotes").replaceChildren(
+    ...(cut.checks || []).map(({ frame, warnings }) => {
+      const button = document.createElement("button");
+      button.textContent =
+        clock((frame * 1000) / 30) +
+        " · " +
+        warnings.map((w) => gradeWarnings[w]).join(" ");
+      button.onclick = () => {
+        preview.currentTime = frame / 30;
+      };
+      return button;
+    }),
+  );
   $("captioned").hidden = $("saveSrt").hidden = !cut.captions;
   $("typeOpen").hidden = !cut.captions || !state.typography;
   $("saveSrt").href = "/cut/" + cut.slug + "/speech.srt";
