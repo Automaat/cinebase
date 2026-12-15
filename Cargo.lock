@@ -299,6 +299,7 @@ dependencies = [
  "cinebase-catalog",
  "clap",
  "image",
+ "jiff",
  "jpeg-encoder",
  "ort",
  "regex",
@@ -315,6 +316,7 @@ dependencies = [
  "tokio-util",
  "tower",
  "tower-http",
+ "ureq",
  "zip",
 ]
 
@@ -1081,6 +1083,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]

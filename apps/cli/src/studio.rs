@@ -1,4 +1,5 @@
 pub mod backup;
+mod digest;
 mod direction;
 mod events;
 mod grading;
@@ -60,6 +61,8 @@ impl Drop for FileLock {
 pub struct Options {
     #[command(flatten)]
     backups: backup::Schedule,
+    #[command(flatten)]
+    notifications: digest::Notifications,
     #[arg(long, default_value_t = 8787)]
     port: u16,
     /// Optional Tailscale IPv4 on this machine
@@ -108,6 +111,7 @@ struct Studio {
     options: Options,
     report: Mutex<Value>,
     backup: Mutex<backup::Status>,
+    delivery: Mutex<digest::Delivery>,
 }
 type App = Arc<Studio>;
 type Web<T> = Result<T, StatusCode>;
@@ -769,6 +773,16 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/library", get(library))
+        .route("/api/digest", get(digest::list))
+        .route(
+            "/digest.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/digest.js"),
+                )
+            }),
+        )
         .route("/api/imports", get(inbox::list))
         .route("/api/imports/{id}/{action}", post(inbox::control))
         .route("/api/search", get(search))
@@ -881,6 +895,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         encoder: Mutex::new(Encoder::new(options.model.as_deref(), false)?),
         options,
         backup: Mutex::default(),
+        delivery: Mutex::default(),
         report: Mutex::new(Value::Null),
     });
     let options = &app.options;
@@ -897,6 +912,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
                 .map(|root| Catalog::open(&path).map(|db| (root, db)))
                 .transpose()?;
             inbox::start(&path, options)?;
+            digest::start(&app)?;
             if let Some((root, db)) = exports {
                 let worker = app.clone();
                 std::thread::spawn(move || watch(worker, db, root));
@@ -1028,7 +1044,9 @@ mod tests {
             encoder: Mutex::new(Encoder::new(None, false).unwrap()),
             report: Mutex::new(Value::Null),
             backup: Mutex::default(),
+            delivery: Mutex::default(),
             options: Options {
+                notifications: Default::default(),
                 backups: Default::default(),
                 port: 8787,
                 tail_ip: Some("100.64.0.1".parse().unwrap()),

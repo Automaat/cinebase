@@ -52,6 +52,7 @@ pub(super) struct Status {
     running: bool,
     failed: bool,
     last: Option<u64>,
+    settled: Option<(bool, Option<u64>)>,
 }
 
 fn now() -> Result<Duration> {
@@ -59,6 +60,27 @@ fn now() -> Result<Duration> {
 }
 
 impl Status {
+    pub(super) fn notification_state(&self) -> Option<(bool, Option<u64>)> {
+        self.settled
+    }
+
+    pub(super) fn begin(&mut self, last: Option<u64>) {
+        self.enabled = true;
+        self.last = last;
+        self.running = true;
+    }
+
+    pub(super) fn finish(&mut self, result: Result<(PathBuf, u64)>) {
+        self.enabled = true;
+        self.running = false;
+        self.failed = result.is_err();
+        match result {
+            Ok((_, timestamp)) => self.last = Some(timestamp),
+            Err(error) => eprintln!("Studio backup: {error:#}"),
+        }
+        self.settled = Some((self.failed, self.last));
+    }
+
     pub fn report(&self) -> Value {
         let age = self
             .last
@@ -80,15 +102,7 @@ pub(super) fn schedule(app: App) {
             &app.path,
             Some((u64::from(opts.backup_hours) * 3600, &app.backup)),
         );
-        let mut status = app.backup.lock().unwrap();
-        status.enabled = true;
-        status.running = false;
-        status.failed = result.is_err();
-        match result {
-            Ok((_, timestamp)) => status.last = Some(timestamp),
-            Err(error) => eprintln!("Studio backup: {error:#}"),
-        }
-        drop(status);
+        app.backup.lock().unwrap().finish(result);
         std::thread::sleep(Duration::from_secs(60));
     }
 }
@@ -205,17 +219,20 @@ impl Create {
         let previous = Self::history(&root, &library)?;
         let created_ns = u64::try_from(now()?.as_nanos())?;
         if let Some((interval, status)) = schedule {
-            let mut status = status.lock().unwrap();
-            status.enabled = true;
             // After a clock correction, only past snapshots can set the next deadline.
             let latest = previous.iter().find(|(ns, _)| *ns <= created_ns);
-            status.last = latest.map(|(ns, _)| ns / 1_000_000_000);
             if let Some((ns, archive)) = latest
                 && Duration::from_nanos(created_ns - ns).as_secs() < interval
             {
+                let mut status = status.lock().unwrap();
+                status.enabled = true;
+                status.last = Some(ns / 1_000_000_000);
                 return Ok((archive.clone(), ns / 1_000_000_000));
             }
-            status.running = true;
+            status
+                .lock()
+                .unwrap()
+                .begin(latest.map(|(ns, _)| ns / 1_000_000_000));
         }
         let manifest = Manifest {
             version: 1,
