@@ -142,6 +142,31 @@ fn restore_rejects_live_existing_and_damaged_destinations() -> Result<()> {
 }
 
 #[test]
+fn clock_rollback_preserves_the_interval_and_reports_real_history() -> Result<()> {
+    let (_dir, path, mut job) = fixture();
+    job.keep = NonZeroUsize::new(7).unwrap();
+    let current = job.run(&path)?;
+    let mut manifest = Manifest::read(&mut ZipArchive::new(File::open(&current)?)?)?;
+    let last = manifest.timestamp();
+    manifest.created_ns += 3 * 86400 * 1_000_000_000;
+    let future = Create::publish(&job.directory, &path, job.cache.as_deref(), manifest)?;
+    let status = Mutex::new(Status::default());
+    for _ in 0..6 {
+        let (archive, timestamp) = job.update(&path, Some((86400, &status)))?;
+        assert_eq!(archive, current);
+        assert_eq!(timestamp, last);
+        assert_eq!(status.lock().unwrap().report()["lastSuccess"], last);
+    }
+    assert_eq!(fs::read_dir(&job.directory)?.count(), 2);
+    fs::remove_file(current)?;
+    let (fresh, _) = job.update(&path, Some((86400, &status)))?;
+    assert_ne!(fresh, future.canonicalize()?);
+    assert!(fresh.is_file());
+    assert_eq!(job.update(&path, Some((86400, &status)))?.0, fresh);
+    Ok(())
+}
+
+#[test]
 fn scheduling_retention_and_failed_publication_are_scoped() -> Result<()> {
     let (dir, path, job) = fixture();
     let status = Mutex::new(Status::default());

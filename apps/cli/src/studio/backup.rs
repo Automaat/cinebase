@@ -208,13 +208,13 @@ impl Create {
         if let Some((interval, status)) = schedule {
             let mut status = status.lock().unwrap();
             status.enabled = true;
-            status.last = previous.first().map(|(ns, _)| ns / 1_000_000_000);
-            if let Some(last) = status.last
-                && (created_ns / 1_000_000_000)
-                    .checked_sub(last)
-                    .is_some_and(|age| age < interval)
+            // After a clock correction, only past snapshots can set the next deadline.
+            let latest = previous.iter().find(|(ns, _)| *ns <= created_ns);
+            status.last = latest.map(|(ns, _)| ns / 1_000_000_000);
+            if let Some((ns, archive)) = latest
+                && Duration::from_nanos(created_ns - ns).as_secs() < interval
             {
-                return Ok((previous[0].1.clone(), last));
+                return Ok((archive.clone(), ns / 1_000_000_000));
             }
             status.running = true;
         }
