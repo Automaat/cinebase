@@ -13,6 +13,7 @@ function editTimeline(editor, plan = null) {
 
 function compareTimeline(a, b) {
   const sections = [
+    ["Trasa i animacja", a.route, b.route],
     ["Ujęcia i napisy", a.plan?.shots, b.plan?.shots],
     ["Dźwięk", a.plan?.audio, b.plan?.audio],
     ["Obróbka dźwięku", a.plan?.sound, b.plan?.sound],
@@ -56,6 +57,11 @@ function openTimeline(project, desk, data) {
   bar.append(status, controls, comparison, contents);
   desk.querySelector(".projectContext").after(bar);
   const timeline = { ...data, edit, flush };
+  const route =
+    project.kind === "album"
+      ? null
+      : routeEditor(timeline, (route) => write({ route }, true));
+  if (route) bar.after(route);
   let timer,
     pending,
     busy = 0,
@@ -219,6 +225,7 @@ function openTimeline(project, desk, data) {
     () => {
       flush();
       bar.remove();
+      route?.remove();
     },
     { once: true },
   );

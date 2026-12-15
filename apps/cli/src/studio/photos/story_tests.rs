@@ -142,8 +142,80 @@ fn synthetic_jpeg() -> Vec<u8> {
     jpeg
 }
 
+async fn private_route(app: &App, hero: i64) -> i64 {
+    use crate::studio::{direction, events, routes, timelines};
+    use cinebase_catalog::events::labels::LabelKind;
+    let scope = {
+        let mut db = app.db.lock().unwrap();
+        let before = db.trip_events(1).unwrap();
+        assert!(
+            before
+                .events
+                .iter()
+                .flat_map(|e| &e.sources)
+                .any(|s| s.gps.is_some())
+        );
+        db.edit_event(
+            1,
+            &before.revision,
+            1,
+            EventEdit::Label {
+                kind: LabelKind::Species,
+                value: Some("bielik".into()),
+            },
+        )
+        .unwrap();
+        let project = serde_json::from_value(json!({
+            "trip":1,"kind":"photo","title":"Lake","goal":"","source":"Manual","assets":[1,hero]
+        }))
+        .unwrap();
+        let id = db.save_project(&project).unwrap();
+        db.timeline_scope(id).unwrap()
+    };
+    let points = [
+        "12.345678",
+        "12.350",
+        "12.356",
+        "12.345678",
+        "12.363",
+        "12.370",
+        "12.390",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, lat)| {
+        format!(r#"<trkpt lat="{lat}" lon="56.789123"><time>2026-01-01T10:0{i}:00Z</time></trkpt>"#)
+    })
+    .collect::<String>();
+    let import = serde_json::from_value(json!({
+        "xml":format!("<gpx><trk><trkseg>{points}</trkseg></trk></gpx>"),
+        "trim_start_s":60,"trim_end_s":60,"correction_s":0
+    }))
+    .unwrap();
+    let mut route = json!(routes::preview(Json(import)).await.unwrap().0);
+    assert_eq!(route["segments"].as_array().unwrap().len(), 2);
+    route["animation"] = json!({"at_frame":0,"frames":60});
+    let patch = serde_json::from_value(json!({
+        "source":direction::digest(&scope.sources).unwrap(),"version":scope.version,
+        "change":{"route":route}
+    }))
+    .unwrap();
+    let draft = timelines::patch(State(app.clone()), Path(scope.project), Json(patch))
+        .await
+        .unwrap()
+        .0;
+    let index = json!(events::list(State(app.clone()), Path(1)).await.unwrap().0);
+    assert_eq!(index["map"], json!([]));
+    for data in [draft, index] {
+        let text = data.to_string();
+        assert!(!text.contains("12.345678") && !text.contains("56.789123"));
+    }
+    scope.project
+}
+
 #[test]
 fn finish_uses_verified_export_and_keeps_source_out_of_bundle() {
+    use crate::studio::tests::route_remix::{check_mix, tone};
     let (dir, mut app) = crate::studio::tests::test_studio();
     let opts = &mut Arc::get_mut(&mut app).unwrap().options;
     opts.collection = "trip".into();
@@ -236,7 +308,14 @@ fn finish_uses_verified_export_and_keeps_source_out_of_bundle() {
         .to_string(),
     )
     .unwrap();
-    let result = render(&app, &db, &story, &items).unwrap();
+    drop(db);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let project = runtime.block_on(private_route(&app, id));
+    let db = Catalog::read_view(&app.path).unwrap();
+    let result = render(&app, &db, &story, &items, Some(project)).unwrap();
     drop(db);
     let output = dir
         .path()
@@ -253,16 +332,14 @@ fn finish_uses_verified_export_and_keeps_source_out_of_bundle() {
     );
     assert_eq!(finished.shots[1].jpeg_digest, photo.revision);
     if font.is_some() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
+        fs::create_dir(dir.path().join("music")).unwrap();
+        fs::write(dir.path().join("music/bed.wav"), tone(400., 180)).unwrap();
         runtime.block_on(async {
             let slug = result.0["slug"].as_str().unwrap();
             let voice =
-                crate::sound::voice::store(dir.path(), slug, 0, &crate::sound::voice::fixture(30))
+                crate::sound::voice::store(dir.path(), slug, 0, &tone(1000.,30))
                     .unwrap();
-            let request = json!({"source":slug, "sound":{"target_lufs":-18,"voice":{
+            let request = json!({"source":slug,"track":"bed.wav", "sound":{"target_lufs":-18,"voice":{
                 "source":slug,"take":voice.id,"start_frame":0,"at_frame":0,"frames":30,"gain_db":0
             }}});
             let Json(job) = crate::studio::music::score(
@@ -280,7 +357,11 @@ fn finish_uses_verified_export_and_keeps_source_out_of_bundle() {
             .await
             .unwrap();
             assert!(app.jobs.lock().unwrap().last_failure.is_none());
-            crate::render::check_frames(&remix.join("vertical.mp4"), 150).unwrap();
+            for name in ["vertical.mp4","landscape.mp4"] {
+                crate::render::check_frames(&remix.join(name), 150).unwrap();
+                check_mix(&remix.join(name),true).unwrap();
+            }
+            assert_eq!(fs::read(output.join("route.json")).unwrap(), fs::read(remix.join("route.json")).unwrap());
             assert!(!remix.join(format!("{id}.jpg")).exists());
         });
     }

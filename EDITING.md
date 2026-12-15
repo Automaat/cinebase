@@ -202,6 +202,27 @@ curl -fsS "$url" |
 
 Run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic SQLite reopen, conflict, undo and validation tests.
 
+### Private travel routes
+
+Start [Studio](README.md#cinebase-studio) with a local catalog, cache and playable proxies. Use the usual FFmpeg and director settings for the project. Open a saved reel, photo story or vlog and expand **Dodaj trasę GPX lub TCX**. No atlas, network tiles or map credentials are needed.
+
+1. Export a timed GPX track or a TCX activity/course from the watch. Convert binary FIT files locally first. Choose the UTF-8 file in Studio. Keep it outside the repository. Studio sends it to your own Studio server for processing in memory.
+2. Set **Korekta zegara** in seconds. A positive value moves the watch times later. The preview shows corrected UTC. Use the trip event times to check alignment. Camera corrections remain independent.
+3. Studio hides the first and last 60 seconds from the first and last GPS positions by default. Each nonzero trim also excludes all samples within 100 m of that endpoint, including stops and return visits. Adjust both trims for short tracks. Zero disables both protections at that end. Enter additional sensitive ranges in seconds from the original recording start, for example `120-180, 400-450`. Select **Sprawdź trasę** and inspect the shape, dates and elevation profile before saving. Keep at least two consecutive fixes.
+4. Optionally select **Animacja 3D w filmie**, set the start and duration on the movie timeline and press **Zapisz trasę**. Render the project normally. The moving inset uses the recorded timing within segments, skips breaks and exaggerates relief. Missing elevations use the base plane. It appears before captions in both MP4 orientations and stops at the end of each cut. Short variants ending before the start omit it. Standalone shot plans and OTIO exports omit the overlay.
+
+Studio drops hidden samples before projection. It retains relative positions on an approximately 100 m grid, corrected timestamps and elevations rounded to 5 m. Simplification keeps up to 512 points with segment boundaries. Continuous TCX laps within an activity join together. Missing positions, activity boundaries, separate tracks within a lap, GPX segments, gaps over five minutes and hidden intervals break the path.
+
+Review the result carefully. Even a coarse shape or timestamp can identify a trip. A saved route survives project backup and restore. A stale draft retains its route, but new renders skip that overlay until you start a current draft and add a route. Removing it from the current draft keeps older snapshots, backups and rendered films. Reimport the file to change privacy trims.
+
+Studio keeps a private `route.json` beside each animated cut. It contains the coarsened shape and elapsed times starting at zero. Keep this file when moving a bundle. Adding music or editing sound, including voice-over, reapplies the saved animation before captions. An older cut without the file uses its original shot plan alone.
+
+#### Route API
+
+Send Studio write headers to `POST /api/routes` with `xml`, `correction_s` (±86400), `trim_start_s`, `trim_end_s` and optional `hide_s` (up to 32 pairs of inclusive elapsed seconds). Use strictly increasing RFC 3339 sample times with an explicit zone. Keep the XML within 12 MiB, 100,000 samples and 1,500,000 nodes including whitespace and watch extensions. The JSON request limit is 16 MiB. Invalid or fully trimmed tracks return HTTP 422. Previewing makes no database change.
+
+Send the returned object as `change.route` through the [timeline API](#timeline-api). Leave `animation` null for a private profile or set it to `{"at_frame":30,"frames":180}` for six seconds starting one second into the movie. Use 30–900 frames within the ten-minute timeline. Both editor and shot locks protect the layer. Send `{"route":null}` as the change to remove it. Run `mise exec -- cargo test --locked -p cinebase studio::` for synthetic import, timeline, backup and rendering tests. Install FFmpeg and ffprobe for the video test.
+
 ## Studio ideas and opening comparisons
 
 Open **Projekty → Pomysły na rolki** to start with a local suggestion or enter your own brief. A suggestion requires timed speech matching one of the Polish travel templates. Check the quotes and source ranges under **Wypowiedzi**. Use comma-separated alternatives for speech and a visual description for cutaways. An optional HTTPS reference is stored with its capture date. Studio never fetches the link or publishes footage.
@@ -249,10 +270,32 @@ Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts
 ```
 
 - The order above sets the initial roles for **Reportaż**, **Dziennik** and **Plakat**. Missing slots use the first entry. The selector lists every configured face. Invalid configuration disables typography and logs the error. Studio loads the fonts on startup and exposes only labels and version keys to the browser.
-- In **Projekty**, select a portrait cut with existing captions, then **Typografia**. Compare three treatments on one frame. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
+- In **Projekty**, open a finished cut, then **Typografia**. Compare three treatments on one frame. Studio supplies a sample phrase when the cut has no captions. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
 - Pick a representative quote. The comparison holds it and the opening title on screen for legibility checks. Export uses the reviewed cues and shows the optional heading for the first three seconds. Clear the heading to omit it. A title or subtitle already baked into any opening shot disables the extra heading.
-- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. **Zapamiętaj styl** saves the two styles without the heading in the current browser and origin. **Przywróć** restores a preset.
-- **Eksportuj nową wersję 9:16** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design while the same font versions remain installed. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+- Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping, colors and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. Shorten text that needs a size below 24 px. **Zapisz styl na urządzeniu** saves both treatments under a name in this browser and origin. Reusing the name updates the preset. The heading and dialogue text stay out of presets. Reuse a preset on another cut under **Zapisane style** with the same font versions installed.
+- **Eksportuj 9:16 z oryginalnymi napisami** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
+
+## Bilingual captions and cover frames
+
+Open **Projekty → Napisy PL / EN i okładki** on a finished cut. Studio reads the rendered plan at 30 fps. A new render has its own tracks. Editing these captions leaves the project timeline, original cues and videos intact.
+
+1. Choose **Polski** or **Angielski**. Existing `captions/cues.json` initializes Polish. On a clean cut, pause playback and use **+ Napis w tym miejscu**. Adjust text and the inclusive start and exclusive end frames. Keep cues in order, within the cut and free of overlaps. Each line accepts up to 512 UTF-8 bytes.
+2. Use **Zapisz ścieżkę** for each edited language. Saving or translating with a preset checks glyphs and portrait fit. Choose **Bez stylu** for text-only work. [Private backups](README.md#private-studio-backups) with `--cache` include `edits/SLUG/tracks.json`. Keep rendered videos and browser presets separately. A stale save fails. Download your pending work with **Pobierz SRT** before reopening. SRT uses the selected language and current edits. Playback uses the browser's subtitle styling. For a burned-in portrait copy choose a saved brand and **Eksportuj MP4 · 9:16**.
+3. Switch between **Pion** and **Poziom**, seek to the desired frame and open **Okładka z bieżącego kadru**. Download a clean PNG or add a title with the selected brand. Repeat for more variants. Output is 1080 × 1920 or 1920 × 1080, upscaled for 720p cuts. Caption editing, SRT and clean covers work without fonts.
+
+### Optional offline translation
+
+By default **Kopiuj do EN** or **Kopiuj do PL** copies timings and text for manual translation. To enable **Tłumacz**, start Studio with a trusted local executable that runs offline and keeps no logs of input text.
+
+```sh
+cinebase --db /private/catalog.sqlite studio --cache /private/cache --caption-translator /private/bin/translate
+```
+
+The program receives one UTF-8 JSON object on standard input, for example `{"from":"pl","to":"en","texts":["Łódź na wodzie"]}`. Write a JSON string array such as `["Boat on the water"]` to standard output in the same order. Return zero within 60 seconds and keep output within 1 MiB. On macOS and Linux, Studio starts a separate process group and stops its remaining workers when the request finishes or reaches either limit. Keep helpers in that group. Other platforms use manual copying.
+
+The provider receives only language codes and text. Studio preserves frame times and asks before replacing an existing target track. Review the translation before saving. A failed provider leaves both tracks intact and enables manual copying. Only use a provider you trust with private captions.
+
+Run `mise exec -- cargo test --locked -p cinebase studio::styles` with synthetic fixtures. Set `CINEBASE_TEST_FONT` to a local Polish-capable font and run `mise exec -- cargo test --locked -p cinebase font_versions_and_safe_edges` for glyphs, colors and overflow.
 
 ## Photography
 

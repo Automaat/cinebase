@@ -354,7 +354,7 @@ impl Export {
         };
         captions::validate(&cards, total)?;
         if !cards.is_empty() {
-            fs::write(dir.join("speech.srt"), captions::srt(&cards))?;
+            fs::write(dir.join("speech.srt"), captions::subtitles(&cards))?;
         }
         let mut shots = Vec::new();
         let mut at = 0;
