@@ -198,12 +198,12 @@ pub(super) async fn matches(
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Clip {
-    asset: i64,
-    start_ms: i64,
-    frames: u32,
-    speech: bool,
-    focus: u32,
+pub(super) struct Clip {
+    pub(super) asset: i64,
+    pub(super) start_ms: i64,
+    pub(super) frames: u32,
+    pub(super) speech: bool,
+    pub(super) focus: u32,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -268,24 +268,56 @@ fn story_plan(db: &Catalog, items: &[StudioItem], s: &Story, look: Look) -> Resu
     Ok(plan)
 }
 
+fn config(cache: Option<&FsPath>) -> Result<Option<Config>> {
+    let Some(path) = cache
+        .map(|dir| dir.join("director.json"))
+        .filter(|p| p.is_file())
+    else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::from_slice(&fs::read(path)?)?))
+}
+
+fn story_look(cfg: Option<&Config>, collection: &str) -> Result<Look> {
+    Ok(cfg
+        .and_then(|c| c.luts.get(collection))
+        .map(|p| Look::from_lut(p))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub(super) fn draft_plan(
+    db: &Catalog,
+    project: i64,
+    cache: Option<&FsPath>,
+    hero: i64,
+    name: &str,
+    collection: &str,
+    clips: Vec<Clip>,
+) -> Result<Plan> {
+    let items = db.project_items(Some(project))?;
+    let story = Story {
+        photo: Photo {
+            id: hero,
+            revision: None,
+        },
+        name: name.trim().to_owned(),
+        collection: collection.to_owned(),
+        clips,
+    };
+    let look = story_look(config(cache)?.as_ref(), collection)?;
+    story_plan(db, &items, &story, look)
+}
+
 fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<Value>> {
     let cache = app
         .options
         .cache
         .as_ref()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let config = cache.join("director.json");
-    let cfg: Option<Config> = if config.is_file() {
-        Some(serde_json::from_slice(&fs::read(config).map_err(failed)?).map_err(failed)?)
-    } else {
-        None
-    };
+    let cfg = config(Some(cache)).map_err(failed)?;
     let lut = cfg.as_ref().and_then(|c| c.luts.get(&s.collection));
-    let look = lut
-        .map(|p| Look::from_lut(p))
-        .transpose()
-        .map_err(failed)?
-        .unwrap_or_default();
+    let look = story_look(cfg.as_ref(), &s.collection).map_err(failed)?;
     let plan = story_plan(db, items, s, look).map_err(|_| StatusCode::BAD_REQUEST)?;
     for clip in &s.clips {
         app.cache(clip.asset, "mp4").ok_or(StatusCode::CONFLICT)?;

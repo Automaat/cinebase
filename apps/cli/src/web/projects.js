@@ -20,10 +20,23 @@ const projectScope = () => (activeProject ? { project: activeProject.id } : {});
 function refreshProjects() {
   if (state.projects && !document.querySelector("dialog[open]")) render();
 }
-function editProject(p) {
+async function editProject(p) {
   const files = new Set(p.assets);
   if (!p.assets.every(inTrip)) return maker(p);
-  activeProject = { ...p, files };
+  await timelineWrites;
+  let data;
+  try {
+    data = await api("projects/" + p.id + "/timeline");
+  } catch {
+    toast("Nie udało się wczytać szkicu. Sprawdź materiały projektu.");
+    return;
+  }
+  if (state.trip?.id !== p.trip || document.querySelector("dialog[open]"))
+    return;
+  if (data.version !== p.version) {
+    toast("Projekt zmieniono. Otwórz aktualną wersję.");
+    return refreshProjects();
+  }
   const desk = $(
     p.kind === "vlog"
       ? "vlogDesk"
@@ -41,6 +54,7 @@ function editProject(p) {
     .filter(Boolean)
     .join("  ·  ");
   desk.dataset.mode = p.kind;
+  activeProject = { ...p, files, timeline: openTimeline(p, desk, data) };
   projectEditors[p.kind]();
   desk.scrollTop = 0;
 }
@@ -494,11 +508,12 @@ function initProjects() {
     desk.querySelector(".viewerTop").after(context);
     const neutral = desk.querySelector(".viewerTop strong").textContent;
     desk.addEventListener("close", () => {
+      activeProject?.timeline?.flush();
       activeProject = null;
       desk.querySelector(".viewerTop strong").textContent = neutral;
       delete desk.dataset.mode;
       context.textContent = "";
-      refreshProjects();
+      timelineWrites.then(refreshProjects);
     });
   }
 }

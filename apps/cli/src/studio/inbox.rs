@@ -66,6 +66,42 @@ fn worker_lock(path: &Path) -> Result<File> {
     Ok(lock)
 }
 
+// Resolve the parent before SQLite or the scheduler creates a new destination.
+fn destination(path: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    if absolute.try_exists()? {
+        return Ok(absolute.canonicalize()?);
+    }
+    let parent = absolute.parent().context("missing destination parent")?;
+    Ok(parent
+        .canonicalize()?
+        .join(absolute.file_name().context("invalid destination")?))
+}
+
+pub(super) fn check_destinations(path: &Path, options: &Options) -> Result<()> {
+    if options.inbox.is_empty() {
+        return Ok(());
+    }
+    let db = destination(path)?;
+    let backup = options
+        .backups
+        .backup_dir
+        .as_deref()
+        .map(destination)
+        .transpose()?;
+    for inbox in &options.inbox {
+        let root = &inbox.root;
+        ensure!(
+            !db.starts_with(root)
+                && backup
+                    .as_ref()
+                    .is_none_or(|b| !b.starts_with(root) && !root.starts_with(b)),
+            "separate inboxes from the catalog and backups"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn start(path: &Path, options: &Options) -> Result<()> {
     if options.inbox.is_empty() {
         return Ok(());
@@ -117,8 +153,8 @@ pub(super) fn start(path: &Path, options: &Options) -> Result<()> {
         ));
         sources.push(Watcher::new(inbox.clone()));
     }
-    db.resume_inboxes(&bindings)?;
     reclaim_staging(&db, &cache)?;
+    db.resume_inboxes(&bindings)?;
     let engine = options.inbox_speech.clone();
     let model = options.model.clone();
     std::thread::Builder::new()

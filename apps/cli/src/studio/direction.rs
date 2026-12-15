@@ -1,5 +1,5 @@
 mod agent;
-mod planner;
+pub(super) mod planner;
 pub(super) mod vlog;
 pub(super) use agent::narrative;
 
@@ -263,7 +263,11 @@ pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -
         .await
         .map_err(failed)??;
     let Some(id) = requested else {
-        return Ok(Json(batch.review));
+        let mut review = batch.review;
+        if project.is_some() {
+            review["plan"] = json!(batch.versions[0].plan);
+        }
+        return Ok(Json(review));
     };
     if id != batch.id {
         return Err(StatusCode::CONFLICT);
