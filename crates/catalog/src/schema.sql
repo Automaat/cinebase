@@ -87,6 +87,20 @@ CREATE TABLE IF NOT EXISTS event_edits(
     asset INTEGER NOT NULL, name TEXT, boundary INTEGER,
     PRIMARY KEY(trip,asset)
 );
+CREATE TABLE IF NOT EXISTS event_labels(
+    trip INTEGER NOT NULL REFERENCES trips(id),
+    asset INTEGER NOT NULL, kind TEXT NOT NULL,
+    value TEXT, confidence REAL,
+    PRIMARY KEY(trip,asset,kind)
+);
+CREATE INDEX IF NOT EXISTS by_label_asset ON event_labels(asset);
+CREATE TRIGGER IF NOT EXISTS forget_labels AFTER DELETE ON moments BEGIN
+    DELETE FROM event_labels WHERE asset=old.asset;
+END;
+CREATE TRIGGER IF NOT EXISTS replace_labels AFTER UPDATE OF embedding ON moments
+WHEN old.embedding != new.embedding OR old.preview != new.preview OR old.model != new.model BEGIN
+    DELETE FROM event_labels WHERE asset=old.asset;
+END;
 
 CREATE TABLE IF NOT EXISTS cull_rows(
     trip INTEGER NOT NULL, asset INTEGER NOT NULL, info TEXT NOT NULL,

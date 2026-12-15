@@ -54,6 +54,25 @@ fn stdio_search_is_bounded_and_offline() {
         }],
     )
     .unwrap();
+    db.suggest_labels(trip, "model", |prompt| {
+        Ok(if prompt.contains("puffin") {
+            vec![1., 1.]
+        } else {
+            vec![-1., 0.]
+        })
+    })
+    .unwrap();
+    let index = db.trip_events(trip).unwrap();
+    db.edit_event(
+        trip,
+        &index.revision,
+        2,
+        cinebase_catalog::events::EventEdit::Label {
+            kind: cinebase_catalog::events::labels::LabelKind::Place,
+            value: Some("góry".into()),
+        },
+    )
+    .unwrap();
     drop(db);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_cinebase"))
@@ -104,6 +123,22 @@ fn stdio_search_is_bounded_and_offline() {
     assert_eq!(first["sources"][0]["asset"], 1);
     assert!(!first.to_string().contains("12.345678"));
     assert!(!first.to_string().contains("first.jpg"));
+    assert!(!first.to_string().contains("maskonur"));
+    assert!(first["sources"][0]["place"].is_null());
+    assert_eq!(
+        call("trip_events", json!({"trip":trip,"label":"maskonur"}))["sources"],
+        json!([])
+    );
+    let matched = call("trip_events", json!({"trip":trip,"label":"GÓR","limit":1}));
+    assert_eq!(matched["sources"][0]["asset"], 2);
+    assert_eq!(matched["sources"][0]["labels"], json!(["góry"]));
+    assert_eq!(
+        call(
+            "trip_events",
+            json!({"trip":trip,"label":"góry","offset":1})
+        )["sources"],
+        json!([])
+    );
     let second = call("trip_events", json!({"trip":trip,"limit":1,"offset":1}));
     assert_eq!(second["sources"][0]["quote"]["text"], "hello");
     for args in [
@@ -111,6 +146,8 @@ fn stdio_search_is_bounded_and_offline() {
         json!({"trip":trip,"limit":11}),
         json!({"trip":trip,"offset":10001}),
         json!({"trip":trip,"gps":true}),
+        json!({"trip":trip,"label":" "}),
+        json!({"trip":trip,"label":"a".repeat(81)}),
     ] {
         assert!(call("trip_events", args).is_null());
     }

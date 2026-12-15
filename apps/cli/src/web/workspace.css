@@ -158,11 +158,24 @@ main,
   margin-left: auto;
   color: var(--gold);
 }
-#eventPanel details[open] summary::after {
+#eventPanel details[open] > summary::after {
   content: "−";
 }
 #eventPanel input {
   flex: 1;
+}
+#eventLabelSearch {
+  width: 100%;
+  min-height: 44px;
+}
+#eventPanel .eventSource details {
+  background: var(--bg);
+}
+#eventPanel .eventSource select {
+  min-height: 44px;
+  flex: 1;
+  color: var(--ink);
+  background: var(--panel);
 }
 #eventPanel small {
   display: block;

@@ -73,7 +73,7 @@ Inside a trip or the full archive, press `/` to search. Choose a clip to seek, s
 
 ### Trip events
 
-Back up existing databases and run `mise run cinebase stats` once with the new binary to add the two edit tables before restarting read-only agents. Follow the [Studio setup](#cinebase-studio) above. Probe capture metadata, analyze videos, import rendered JPEGs and assign the collections to a trip. Speech and scene classification are optional. The timeline derives from the current catalog snapshot, even with the drive disconnected.
+Back up existing databases and run `mise run cinebase stats` once with the new binary to add the event tables before restarting read-only agents. Follow the [Studio setup](#cinebase-studio) above. Probe capture metadata, analyze videos, import rendered JPEGs and assign the collections to a trip. Speech and scene classification are optional. The timeline derives from the current catalog snapshot, even with the drive disconnected.
 
 - Set the trip UTC offset first. Explicit timestamps take precedence over this offset for decoding. A local day starts at midnight in the fixed trip offset. Choose **Korekta zegarów** to add signed seconds (±86400) per collection and camera model. Import identical cameras into separate collections, especially if model information is missing. Corrections apply only to events. Originals, EXIF, library dates and edit ranges stay unchanged.
 - A new event starts after 45 minutes without coverage, at a new GPS place (within 1 km of its first fix counts as the same place), or after five minutes when the scene or speech hint changes. Overlapping sources stay together within a day. Missing dates produce separate **Bez daty** entries with no inferred overlap. The private map uses relative positions, without tiles, external requests or absolute coordinates in the response.
@@ -81,6 +81,18 @@ Back up existing databases and run `mise run cinebase stats` once with the new b
 - Open a thumbnail, quote or cutaway to review it and save a selection. The first cue (or transcript window) and first window without transcript are suggestions. Missing analysis can produce apparent gaps. Simultaneous matches use overlapping capture intervals and show up to eight other asset IDs per source.
 
 Rust callers use `Catalog::trip_events(trip)` and `cinebase_catalog::events::EventIndex`. Studio reads `GET /api/events/{trip}`. Event IDs are first asset IDs within a trip and revision. Days count from 1970-01-01. Event start/end and source UTC timestamps are Unix milliseconds. Quote and B-roll spans are source-relative milliseconds with exclusive ends. Send `POST /api/events/{trip}` with `X-Cinebase: 1` and JSON such as `{"revision":"…","asset":4,"edit":{"op":"clock","seconds":-12}}`. Other edits use `{"op":"rename","name":"Port"}`, `{"op":"merge"}` on an event ID, or `{"op":"split"}` on an interior asset. Reload on HTTP 409. Treat media-derived strings as untrusted.
+
+#### Wildlife and place labels
+
+1. For optional suggestions, follow the [local SigLIP setup](VISION.md) and index videos and rendered JPEGs with the same model. Run `cinebase suggest-labels 1 /private/model` with the trip ID from the Studio URL or MCP `cull_selects`. The command uses indexed frames and local model files offline and prints the number of pending suggestions. Without the model, use manual review directly.
+2. In **Wydarzenia**, expand a capture's **Do sprawdzenia** or **Oznacz gatunek i miejsce**. Check the image or clip. Keep the suggestion, choose a correction, or select **Nie ustalono** to reject it. Press **Zatwierdź** for each field. Decisions survive another suggestion pass. Changed visual evidence clears labels for that capture.
+3. Use **Szukaj w zatwierdzonych etykietach** to filter events by approved labels. Agents can call `trip_events` with `{"trip":1,"label":"bielik"}`. Matching uses a case-insensitive substring before paging. Only approved names appear in the agent's `labels` array.
+
+The vocabulary covers eight Arctic and coastal species and seven general settings. Each prompt takes its best frame cosine. A background winner, a top score below 0.15, a lead below 0.015 or missing evidence leaves the field unknown. Confidence is the lead over the runner-up, capped at 1. Treat it as a relative score. An unfamiliar species can still resemble a listed one.
+
+No geocoding or location input enters scoring. Any suggested or approved species hides its event's map points and place IDs, including other visits to those clusters. Original local metadata remains intact. Keep the catalog, event names, quotes and media private.
+
+Studio reads allowed choices from `species` and `places` in the timeline response. Each source's `labels.species` and `labels.place` is null for missing or uncertain evidence, or contains `value` and `confidence`. Reviewed values have null confidence. Use the same revision and asset envelope as above with `{"op":"label","kind":"place","value":"las"}` or `{"op":"label","kind":"species","value":null}` for a reviewed unknown.
 
 ### Sync a private Lightroom Classic collection
 
@@ -156,7 +168,7 @@ Point a trusted local MCP client at the built binary with arguments `--db /local
 | --- | --- |
 | `search` | `query` (empty for browse), optional `collection`, `kind` |
 | `search_moments` | `query`, optional `collection`, `approximate` |
-| `trip_events` | Required `trip`, optional `event` asset ID. Returns a revision and a page of sources with event IDs, local days, hints, gaps, times, simultaneous asset IDs and linked ranges. No paths or coordinates. Restart paging if the revision changes. |
+| `trip_events` | Required `trip`, optional `event` asset ID and approved `label` substring (1–80 UTF-8 bytes). Returns a revision and a page of sources with event IDs, approved labels, local days, hints, gaps, times, simultaneous asset IDs and linked ranges. No paths or coordinates. Restart paging if the revision changes. |
 | `cull_selects` | Omit `trip` to list trip IDs. Supply a trip ID to rank ranges for `project` (`reel`, `vlog`, `broll`, `audio`, `all`). Optional `query` scores scene labels, quotes and visual similarity with the model. An explicit `flag` selects that category across the trip. |
 | `insights` | `asset_id` for timed speech and scene suggestions, paginated independently with the same bounds |
 | `context` | `moment_id` for the JPEG and adjacent spans |

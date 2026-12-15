@@ -1,4 +1,8 @@
-use cinebase_catalog::{Catalog, Cue, Metadata, Moment, Trip, events::EventEdit, inventory};
+use cinebase_catalog::{
+    Catalog, Cue, Metadata, Moment, Trip,
+    events::{EventEdit, labels::LabelKind},
+    inventory,
+};
 
 fn add(
     db: &mut Catalog,
@@ -237,4 +241,146 @@ fn activity_gps_and_time_gaps_create_day_groups() {
     assert_eq!(index.events[0].place, Some(first));
     assert_eq!(index.events[2].activity.as_deref(), Some("walk"));
     assert_eq!(index.events[3].gaps, ["quote", "jpeg"]);
+}
+
+#[test]
+fn offline_labels_require_review_and_protect_companion_angles_and_revisits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("labels.db");
+    let mut db = Catalog::open(&path).unwrap();
+    let gps = Some([63.123456, 16.654321]);
+    let a = add(&mut db, "a.jpg", "card", "A", "2026-06-01 10:00:00", gps);
+    add(&mut db, "b.mp4", "card", "B", "2026-06-01 10:00:01", gps);
+    add(&mut db, "c.mp4", "card", "B", "2026-06-02 10:00:00", gps);
+    add(&mut db, "skip.png", "card", "A", "", None);
+    add(&mut db, "d.jpg", "other", "A", "", gps);
+    let t = trip(&mut db, &["card"]);
+    let other = trip(&mut db, &["other"]);
+    let before = db.trip_events(t).unwrap();
+    assert!(before.events[0].place.is_some());
+    let encode = |prompt: &str| {
+        Ok(if prompt.contains("puffin") || prompt.contains("beach") {
+            vec![0., 1.]
+        } else {
+            vec![1., 0.]
+        })
+    };
+    assert_eq!(db.suggest_labels(t, "model", encode).unwrap(), 2);
+    let pending = db.trip_events(t).unwrap();
+    let labels = &pending.events[0].sources[0].labels;
+    assert_eq!(
+        labels.species.as_ref().unwrap().value.as_deref(),
+        Some("maskonur")
+    );
+    assert_eq!(labels.place.as_ref().unwrap().confidence, Some(1.));
+    assert_eq!(labels.approved().count(), 0);
+    assert!(pending.events.iter().all(|e| {
+        e.place.is_none()
+            && e.sources
+                .iter()
+                .all(|s| s.gps.is_none() && s.place.is_none())
+    }));
+    assert!(
+        !serde_json::to_string(&pending)
+            .unwrap()
+            .contains("63.123456")
+    );
+    let elsewhere = db.trip_events(other).unwrap();
+    assert!(elsewhere.events[0].sources[0].labels.species.is_none());
+    assert!(elsewhere.events[0].place.is_some());
+    let correct = || EventEdit::Label {
+        kind: LabelKind::Species,
+        value: Some("bielik".into()),
+    };
+    assert!(db.edit_event(t, &before.revision, a, correct()).is_err());
+    assert!(
+        db.edit_event(other, &elsewhere.revision, a, correct())
+            .is_err()
+    );
+    for bad in ["63.123456,16.654321", "maskonur", ""] {
+        assert!(
+            db.edit_event(
+                t,
+                &pending.revision,
+                a,
+                EventEdit::Label {
+                    kind: LabelKind::Place,
+                    value: Some(bad.into())
+                }
+            )
+            .is_err()
+        );
+    }
+    db.edit_event(t, &pending.revision, a, correct()).unwrap();
+    let reviewed = db.trip_events(t).unwrap();
+    db.edit_event(
+        t,
+        &reviewed.revision,
+        a,
+        EventEdit::Label {
+            kind: LabelKind::Place,
+            value: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(db.suggest_labels(t, "model", encode).unwrap(), 0);
+    drop(db);
+    let saved = Catalog::read_only(&path).unwrap().trip_events(t).unwrap();
+    let labels = &saved.events[0].sources[0].labels;
+    assert_eq!(labels.approved().collect::<Vec<_>>(), ["bielik"]);
+    assert!(labels.place.as_ref().unwrap().value.is_none());
+    assert!(saved.events[0].place.is_none());
+}
+
+#[test]
+fn unknown_for_missing_weak_tied_or_replaced_visual_evidence() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let a = add(&mut db, "a.jpg", "card", "A", "", None);
+    let t = trip(&mut db, &["card"]);
+    assert_eq!(
+        db.suggest_labels(t, "other", |_| Ok(vec![0., 1.])).unwrap(),
+        0
+    );
+    for score in [0.1, 0.99] {
+        let next = if score < 0.2 { 0. } else { 0.985 };
+        assert_eq!(
+            db.suggest_labels(t, "model", |p| {
+                let y: f32 = if p.contains("puffin") { score } else { next };
+                Ok(vec![(1. - y * y).sqrt(), y])
+            })
+            .unwrap(),
+            0
+        );
+    }
+    let index = db.trip_events(t).unwrap();
+    assert!(index.events[0].sources[0].labels.species.is_none());
+    db.edit_event(
+        t,
+        &index.revision,
+        a,
+        EventEdit::Label {
+            kind: LabelKind::Place,
+            value: Some("las".into()),
+        },
+    )
+    .unwrap();
+    db.replace_moments(
+        a,
+        "model",
+        &[Moment {
+            start_ms: 0,
+            end_ms: 1,
+            transcript: String::new(),
+            labels: String::new(),
+            preview: vec![1],
+            embedding: vec![1., 0.],
+        }],
+    )
+    .unwrap();
+    assert!(
+        db.trip_events(t).unwrap().events[0].sources[0]
+            .labels
+            .place
+            .is_none()
+    );
 }

@@ -1,0 +1,246 @@
+use super::TripEvent;
+use crate::{
+    Catalog, is_jpeg,
+    moments::{floats, normalized},
+};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelKind {
+    Species,
+    Place,
+}
+
+impl LabelKind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Species => "species",
+            Self::Place => "place",
+        }
+    }
+
+    // The empty label competes with named classes but can never be suggested.
+    fn prompts(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Species => &[
+                ("", "a landscape or people without wildlife"),
+                ("", "an animal of another species"),
+                ("maskonur", "an Atlantic puffin with a colorful beak"),
+                ("bielik", "a white-tailed eagle"),
+                ("renifer", "a reindeer"),
+                ("lis polarny", "an arctic fox"),
+                ("niedźwiedź polarny", "a polar bear"),
+                ("mors", "a walrus with tusks"),
+                ("orka", "an orca whale"),
+                ("humbak", "a humpback whale"),
+            ],
+            Self::Place => &[
+                ("", "indoors or a close up of a person or object"),
+                ("", "a landscape of another kind"),
+                ("las", "a forest full of trees"),
+                ("góry", "a mountain landscape"),
+                ("lodowiec", "a glacier with blue ice"),
+                ("plaża", "a beach on the coast"),
+                ("morze", "the open sea"),
+                ("port", "a harbor with moored boats"),
+                ("miasto", "an urban street with buildings"),
+            ],
+        }
+    }
+
+    pub fn choices(self) -> impl Iterator<Item = &'static str> {
+        self.prompts().iter().map(|p| p.0).filter(|s| !s.is_empty())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Label {
+    pub value: Option<String>,
+    // Only machine suggestions carry a score. A reviewed null value means unknown.
+    pub confidence: Option<f32>,
+}
+
+#[derive(Default, Debug, Serialize)]
+pub struct Labels {
+    pub species: Option<Label>,
+    pub place: Option<Label>,
+}
+
+impl Labels {
+    pub fn approved(&self) -> impl Iterator<Item = &str> {
+        [&self.species, &self.place]
+            .into_iter()
+            .flatten()
+            .filter(|l| l.confidence.is_none())
+            .filter_map(|l| l.value.as_deref())
+    }
+}
+
+pub(super) fn read(db: &Connection, trip: i64) -> Result<BTreeMap<i64, Labels>> {
+    let mut result = BTreeMap::<i64, Labels>::new();
+    if !db.table_exists(None, "event_labels")? {
+        return Ok(result);
+    }
+    let mut stmt =
+        db.prepare("SELECT asset,kind,value,confidence FROM event_labels WHERE trip=?")?;
+    let mut rows = stmt.query([trip])?;
+    while let Some(row) = rows.next()? {
+        let labels = result.entry(row.get(0)?).or_default();
+        let slot = match row.get_ref(1)?.as_str()? {
+            "species" => &mut labels.species,
+            "place" => &mut labels.place,
+            _ => continue,
+        };
+        *slot = Some(Label {
+            value: row.get(2)?,
+            confidence: row.get(3)?,
+        });
+    }
+    Ok(result)
+}
+
+pub(super) fn review(
+    db: &Connection,
+    trip: i64,
+    asset: i64,
+    kind: LabelKind,
+    value: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        value.is_none_or(|v| kind.choices().any(|choice| v == choice)),
+        "invalid label"
+    );
+    db.execute(
+        "INSERT INTO event_labels(trip,asset,kind,value) VALUES(?,?,?,?)
+        ON CONFLICT(trip,asset,kind) DO UPDATE SET value=excluded.value,confidence=NULL",
+        params![trip, asset, kind.key(), value],
+    )?;
+    Ok(())
+}
+
+pub(super) fn hide_wildlife_locations(events: &mut [TripEvent]) {
+    // A companion angle or another visit to the same cluster can identify the site.
+    let mut private = BTreeSet::new();
+    for e in events.iter_mut() {
+        if e.sources
+            .iter()
+            .any(|s| s.labels.species.as_ref().is_some_and(|l| l.value.is_some()))
+        {
+            for s in &mut e.sources {
+                private.extend(s.place.take());
+                s.gps = None;
+            }
+        }
+    }
+    for e in events {
+        for s in &mut e.sources {
+            if s.place.is_some_and(|id| private.contains(&id)) {
+                s.place = None;
+                s.gps = None;
+            }
+        }
+        e.place = e.sources.iter().find_map(|s| s.place);
+    }
+}
+
+struct Concept {
+    kind: LabelKind,
+    label: &'static str,
+    vector: Vec<f32>,
+}
+
+fn suggestion<'a>(
+    kind: LabelKind,
+    concepts: &'a [Concept],
+    scores: &[f32],
+) -> Option<(&'a str, f32)> {
+    let mut ranked = concepts
+        .iter()
+        .zip(scores)
+        .filter(|(c, _)| c.kind == kind)
+        .collect::<Vec<_>>();
+    ranked.sort_by(|a, b| b.1.total_cmp(a.1));
+    let (best, &score) = ranked[0];
+    let margin = score - ranked[1].1;
+    (!best.label.is_empty() && score >= 0.15 && margin >= 0.015)
+        .then_some((best.label, margin.min(1.)))
+}
+
+impl Catalog {
+    /// Compare local indexed frames to a fixed vocabulary, retaining human decisions.
+    pub fn suggest_labels(
+        &mut self,
+        trip: i64,
+        model: &str,
+        mut encode: impl FnMut(&str) -> Result<Vec<f32>>,
+    ) -> Result<usize> {
+        let kinds = [LabelKind::Species, LabelKind::Place];
+        let mut concepts = Vec::new();
+        for kind in kinds {
+            for &(label, prompt) in kind.prompts() {
+                concepts.push(Concept {
+                    kind,
+                    label,
+                    vector: normalized(&encode(prompt)?)?,
+                });
+            }
+        }
+        let tx = self.0.transaction()?;
+        tx.query_row("SELECT id FROM trips WHERE id=?", [trip], |_| Ok(()))?;
+        tx.execute(
+            "DELETE FROM event_labels WHERE trip=? AND confidence IS NOT NULL",
+            [trip],
+        )?;
+        let mut count = 0;
+        {
+            let mut stmt = tx.prepare(
+                "SELECT i.id,i.kind,i.path
+                FROM trip_sources t JOIN indexed_media i ON i.collection=t.collection
+                WHERE t.trip=? AND i.start_ms=0",
+            )?;
+            let mut frames =
+                tx.prepare("SELECT embedding FROM moments WHERE asset=? AND model=?")?;
+            let mut rows = stmt.query([trip])?;
+            while let Some(source) = rows.next()? {
+                if source.get_ref(1)?.as_str()? != "video" && !is_jpeg(source.get_ref(2)?.as_str()?)
+                {
+                    continue;
+                }
+                let asset: i64 = source.get(0)?;
+                let mut scores = vec![f32::NEG_INFINITY; concepts.len()];
+                let mut images = frames.query(params![asset, model])?;
+                while let Some(frame) = images.next()? {
+                    let image = floats(frame.get_ref(0)?.as_blob()?);
+                    for (concept, best) in concepts.iter().zip(&mut scores) {
+                        ensure!(
+                            image.len() == concept.vector.len(),
+                            "model dimension mismatch"
+                        );
+                        let cosine = image
+                            .iter()
+                            .zip(&concept.vector)
+                            .map(|(a, b)| a * b)
+                            .sum::<f32>();
+                        *best = best.max(cosine);
+                    }
+                }
+                for kind in kinds {
+                    let Some((label, confidence)) = suggestion(kind, &concepts, &scores) else {
+                        continue;
+                    };
+                    count += tx.execute(
+                        "INSERT INTO event_labels(trip,asset,kind,value,confidence)
+                        VALUES(?,?,?,?,?) ON CONFLICT(trip,asset,kind) DO NOTHING",
+                        params![trip, asset, kind.key(), label, confidence],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+}
