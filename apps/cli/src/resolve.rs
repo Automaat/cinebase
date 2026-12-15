@@ -45,9 +45,51 @@ struct Media {
     path: PathBuf,
     proxy: Option<PathBuf>,
     fps: Option<String>,
+    timecode: Option<String>,
     duration_ms: Option<u64>,
     day: Option<i64>,
     event: Option<i64>,
+}
+
+// Convert a camera clock to elapsed 30 fps timeline frames. Drop-frame
+// timecode skips frame numbers, never media samples.
+fn source_origin(timecode: &str, fps: &str) -> Result<f64> {
+    let (num, den) = fps.split_once('/').context("invalid source rate")?;
+    let (num, den) = (num.parse::<u32>()?, den.parse::<u32>()?);
+    ensure!(num > 0 && den > 0, "invalid source rate");
+    let rate = f64::from(num) / f64::from(den);
+    let nominal = rate.round() as u64;
+    let (clock, frame) = timecode
+        .rsplit_once([':', ';'])
+        .context("invalid timecode")?;
+    let mut parts = clock.split(':');
+    let mut field = || {
+        parts
+            .next()
+            .context("missing timecode field")?
+            .parse::<u64>()
+            .context("bad timecode field")
+    };
+    let (hours, minutes, seconds, frame) = (field()?, field()?, field()?, frame.parse::<u64>()?);
+    ensure!(
+        parts.next().is_none() && hours < 24 && minutes < 60 && seconds < 60 && frame < nominal,
+        "invalid camera timecode"
+    );
+    let minutes = hours * 60 + minutes;
+    let mut frames = (minutes * 60 + seconds) * nominal + frame;
+    if timecode.contains(';') {
+        ensure!(
+            matches!((num, den), (30000, 1001) | (60000, 1001)),
+            "unsupported drop-frame rate"
+        );
+        let drop = nominal / 15;
+        ensure!(
+            minutes.is_multiple_of(10) || seconds != 0 || frame >= drop,
+            "skipped drop-frame number"
+        );
+        frames -= (minutes - minutes / 10) * drop;
+    }
+    Ok(frames as f64 * f64::from(FPS) / rate)
 }
 
 fn checked_video(path: &Path, duration: u64) -> Result<cinebase_catalog::Metadata> {
@@ -95,7 +137,8 @@ fn still(db: &Catalog, cache: &Path, dir: &Path, shot: &Shot) -> Result<(PathBuf
     let full = shot.jpeg_digest.as_ref();
     let cached = cache.join(format!("{id}.jpg"));
     let bytes = if let Some(digest) = full {
-        render::finished_jpeg(&cache.join("finishes"), id, digest)?
+        render::finished_jpeg(&cache.join("finishes"), id, digest)
+            .with_context(|| format!("check the exact Lightroom JPEG at CACHE/finishes/{id}.jpg"))?
     } else if cached.is_file() && db.export_digest(id)?.is_none() {
         ensure!(cached.symlink_metadata()?.is_file(), "linked still");
         fs::read(cached)?
@@ -225,6 +268,7 @@ impl Export {
                     path,
                     proxy,
                     fps: info.fps,
+                    timecode: info.timecode,
                     duration_ms: info.duration_ms,
                     day,
                     event,
@@ -244,6 +288,7 @@ impl Export {
                         path,
                         proxy: None,
                         fps: None,
+                        timecode: None,
                         duration_ms: None,
                         day,
                         event,
@@ -256,6 +301,11 @@ impl Export {
 
     pub fn run(&self, db: &Catalog) -> Result<Value> {
         ensure!(!self.output.try_exists()?, "choose a new output directory");
+        ensure!(
+            !self.cut.join("graphics.json").try_exists()?
+                && !self.cut.join("route.json").try_exists()?,
+            "composited graphics and routes require the original cut for editable export. Keep the composite MP4 as a reference"
+        );
         let mut plan: Plan = serde_json::from_slice(&fs::read(self.cut.join("edit.json"))?)?;
         let total = plan.validate(db)?;
         let parent = self
@@ -389,10 +439,16 @@ fn offline(
         let source = &media[&key(s)];
         let file = media_url(&source.path)?;
         let mut clip = timeline::clip(&file, s.frames, json!({"cinebase":shots[i]}));
-        clip["source_range"]["start_time"]["value"] = json!(s.start_ms as f64 * FPS as f64 / 1000.);
+        let origin = match (&source.timecode, &source.fps) {
+            (Some(tc), Some(rate)) => source_origin(tc, rate)?,
+            _ => 0.,
+        };
+        clip["source_range"]["start_time"]["value"] =
+            json!(origin + s.start_ms as f64 * FPS as f64 / 1000.);
         if let Some(ms) = source.duration_ms {
-            clip["media_references"]["DEFAULT_MEDIA"]["available_range"]["duration"]["value"] =
-                json!(ms as f64 * FPS as f64 / 1000.);
+            let range = &mut clip["media_references"]["DEFAULT_MEDIA"]["available_range"];
+            range["start_time"]["value"] = json!(origin);
+            range["duration"]["value"] = json!(ms as f64 * FPS as f64 / 1000.);
         }
         let mut marker = timeline::range(1);
         marker["start_time"] = clip["source_range"]["start_time"].clone();

@@ -15,6 +15,16 @@ fn moment(end_ms: i64) -> Moment {
 }
 
 #[test]
+fn drop_frame_clock_skips_numbers_only() -> Result<()> {
+    let origin = source_origin("00:10:00;00", "30000/1001")?;
+    assert!((origin - 17982. * 1.001).abs() < 0.0001);
+    assert!(source_origin("00:01:00;00", "30000/1001").is_err());
+    assert!(source_origin("00:00:00:30", "30/1").is_err());
+    assert_eq!(source_origin("01:00:00:12", "24/1")?, 108015.);
+    Ok(())
+}
+
+#[test]
 fn isolated_handoff() -> Result<()> {
     if Command::new("ffmpeg").arg("-version").output().is_err() {
         return Ok(());
@@ -40,6 +50,8 @@ fn isolated_handoff() -> Result<()> {
             "aac",
             "-metadata",
             "creation_time=2025-01-01T10:00:00Z",
+            "-timecode",
+            "10:00:00:00",
         ])
         .arg(&source))?;
     let mut entries = cinebase_catalog::scan(&card)?;
@@ -106,8 +118,26 @@ fn isolated_handoff() -> Result<()> {
         music: Some(music),
         luts: None,
     };
+    for file in ["graphics.json", "route.json"] {
+        fs::write(cut.join(file), r#"{"source":"music-x"}"#)?;
+        assert!(
+            export
+                .run(&db)
+                .unwrap_err()
+                .to_string()
+                .contains("original cut")
+        );
+        assert!(!export.output.exists());
+        fs::remove_file(cut.join(file))?;
+    }
     fs::write(&jpg, b"changed")?;
-    assert!(export.run(&db).is_err());
+    assert!(
+        export
+            .run(&db)
+            .unwrap_err()
+            .to_string()
+            .contains("finishes/2.jpg")
+    );
     assert!(!export.output.exists());
     fs::write(&jpg, &jpeg)?;
     let result = export.run(&db)?;
@@ -130,8 +160,17 @@ fn isolated_handoff() -> Result<()> {
         let tracks = doc["tracks"]["children"].as_array().unwrap();
         assert_eq!(tracks.len(), 5);
         let clip = &tracks[0]["children"][0];
-        assert_eq!(clip["source_range"]["start_time"]["value"], 15.);
+        assert_eq!(manifest["media"]["1"]["timecode"], "10:00:00:00");
+        assert_eq!(clip["source_range"]["start_time"]["value"], 1080015.);
+        assert_eq!(
+            clip["markers"][0]["marked_range"]["start_time"]["value"],
+            1080015.
+        );
         let reference = &clip["media_references"]["DEFAULT_MEDIA"];
+        assert_eq!(
+            reference["available_range"]["start_time"]["value"],
+            1080000.
+        );
         assert_eq!(reference["available_range"]["duration"]["value"], 90.);
         assert!(
             reference["target_url"]
