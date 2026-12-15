@@ -133,7 +133,14 @@ fn probe_format(path: &Path, kind: &str, format: Option<&str>) -> Result<Metadat
                     .zip(degrees(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef))
                     .map(|(lat, lon)| [lat, lon]);
                 m.camera = text(exif::Tag::Model);
-                m.captured = text(exif::Tag::DateTimeOriginal).map(|local| {
+                m.captured = text(exif::Tag::DateTimeOriginal).map(|mut local| {
+                    if let Some(sub) = text(exif::Tag::SubSecTimeOriginal)
+                        && !sub.is_empty()
+                        && sub.bytes().all(|v| v.is_ascii_digit())
+                    {
+                        local.push('.');
+                        local.push_str(&sub[..sub.len().min(3)]);
+                    }
                     if let Some(zone) = text(exif::Tag::OffsetTimeOriginal) {
                         let stamped = format!("{}{zone}", local.replace(' ', "T"));
                         if timestamp(&stamped, 0).is_some() {
@@ -179,24 +186,84 @@ pub fn timestamp(raw: &str, offset_minutes: i32) -> Option<i64> {
     timestamp_ms(raw, offset_minutes).map(|ms| ms.div_euclid(1000))
 }
 
-pub(crate) fn timestamp_ms(raw: &str, offset_minutes: i32) -> Option<i64> {
+pub fn timestamp_ms(raw: &str, offset_minutes: i32) -> Option<i64> {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let text = raw.replace(' ', "T");
     if let Ok(date) = OffsetDateTime::parse(&text, &Rfc3339) {
         return Some(date.unix_timestamp() * 1000 + i64::from(date.millisecond()));
     }
-    if text.len() != 19 || !(-840..=840).contains(&offset_minutes) {
+    let fractional = text.as_bytes().get(19) == Some(&b'.')
+        && (21..=29).contains(&text.len())
+        && text.as_bytes()[20..].iter().all(u8::is_ascii_digit);
+    if (text.len() != 19 && !fractional) || !(-840..=840).contains(&offset_minutes) {
         return None;
     }
     OffsetDateTime::parse(&format!("{text}Z"), &Rfc3339)
         .ok()
-        .map(|d| (d.unix_timestamp() - i64::from(offset_minutes) * 60) * 1000)
+        .map(|d| {
+            (d.unix_timestamp() - i64::from(offset_minutes) * 60) * 1000
+                + i64::from(d.millisecond())
+        })
+}
+
+/// Only numeric exposure settings may appear in a public render.
+pub fn exposure_label(jpeg: &[u8]) -> Option<String> {
+    use exif::{In, Reader, Tag, Value};
+    let data = Reader::new()
+        .read_from_container(&mut std::io::Cursor::new(jpeg))
+        .ok()?;
+    let number = |tag| {
+        let Value::Rational(r) = &data.get_field(tag, In::PRIMARY)?.value else {
+            return None;
+        };
+        let v = r.first()?.to_f64();
+        (v.is_finite() && (0.000001..=100_000.).contains(&v)).then_some(v)
+    };
+    let mut parts = Vec::new();
+    if let Some(mm) = number(Tag::FocalLength) {
+        parts.push(format!("{mm:.0} mm"));
+    }
+    if let Some(f) = number(Tag::FNumber) {
+        parts.push(format!("f/{f:.1}"));
+    }
+    if let Some(t) = number(Tag::ExposureTime) {
+        parts.push(shutter_label(t));
+    }
+    if let Some(iso) = data
+        .get_field(Tag::PhotographicSensitivity, In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .filter(|n| *n > 0)
+    {
+        parts.push(format!("ISO {iso}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn shutter_label(seconds: f64) -> String {
+    let reciprocal = 1. / seconds;
+    if seconds < 1. && (reciprocal - reciprocal.round()).abs() < 1e-8 {
+        format!("1/{reciprocal:.0} s")
+    } else {
+        format!("{seconds} s")
+    }
+}
+
+#[test]
+fn shutter_labels_preserve_fractional_seconds() {
+    assert_eq!(shutter_label(0.4), "0.4 s");
+    assert_eq!(shutter_label(0.3), "0.3 s");
+    assert_eq!(shutter_label(10. / 4000.), "1/400 s");
+    assert_eq!(shutter_label(1.5), "1.5 s");
 }
 
 #[test]
 fn camera_wall_time_and_explicit_offsets_agree() {
     let utc = timestamp("2025-06-02T00:12:34.000Z", 0).unwrap();
     assert_eq!(timestamp("2025-06-02 02:12:34", 120), Some(utc));
+    assert_eq!(
+        timestamp_ms("2025-06-02 02:12:34.457", 120),
+        Some(utc * 1000 + 457)
+    );
     assert_eq!(timestamp("2025-06-01T20:12:34-04:00", 120), Some(utc));
     assert_eq!(timestamp("2025-06-01 20:12:34", -240), Some(utc));
     assert_eq!(timestamp("no date", 120), None);

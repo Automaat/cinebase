@@ -297,14 +297,16 @@ async fn pick(State(app): State<App>, Json(data): Json<(Pick, bool)>) -> Web<Jso
 }
 
 async fn image(State(app): State<App>, Path(id): Path<i64>) -> Web<Response> {
-    let data = app
-        .db
-        .lock()
-        .map_err(failed)?
-        .studio_image(id)
-        .map_err(failed)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    if let Some(path) = app.cache(id, "jpg") {
+    let (data, export) = {
+        let db = app.db.lock().map_err(failed)?;
+        (
+            db.studio_image(id)
+                .map_err(failed)?
+                .ok_or(StatusCode::NOT_FOUND)?,
+            db.export_digest(id).map_err(failed)?.is_some(),
+        )
+    };
+    if !export && let Some(path) = app.cache(id, "jpg") {
         return Ok(ServeFile::new(path)
             .oneshot(Request::new(axum::body::Body::empty()))
             .await
