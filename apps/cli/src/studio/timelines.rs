@@ -4,7 +4,9 @@ use super::{
         digest,
         planner::{Brief, Scope},
     },
-    failed, photos,
+    failed,
+    graphics::Design,
+    photos,
     routes::Route,
 };
 use crate::edit::Plan;
@@ -20,6 +22,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path as FsPath;
 
+pub(super) mod review;
 #[cfg(test)]
 mod tests;
 
@@ -223,6 +226,8 @@ struct Document {
     editor: Option<Editor>,
     plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    opening: Option<Design>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     route: Option<Route>,
     locks: BTreeSet<Lock>,
 }
@@ -287,6 +292,7 @@ pub(super) fn initial_story(db: &Catalog, scope: &TimelineScope, plan: Plan) -> 
 enum Change {
     Edit { editor: Editor, plan: Option<Plan> },
     Plan(Plan),
+    Opening(Option<Design>),
     Route(Option<Route>),
     Locks(BTreeSet<Lock>),
     Restore(i64),
@@ -475,6 +481,7 @@ pub(super) fn animation(db: &Catalog, project: Option<i64>) -> Web<Option<Route>
 fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
     let document = load(db, id, version)?;
     let history = db.timeline_history(id).map_err(failed)?;
+    let annotated = db.annotated_versions(id).map_err(failed)?;
     let Ok(scope) = db.timeline_scope(id) else {
         if version.is_none() {
             return Err(StatusCode::CONFLICT);
@@ -486,10 +493,15 @@ fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
     let source = digest(&scope.sources)?;
     Ok(json!({"version":scope.version,"source":source,
         "stale":document.version!=0 && document.source!=source,
-        "draft":document,"history":history}))
+        "draft":document,"history":history,"annotated":annotated}))
 }
 
-fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
+fn prepare(
+    db: &Catalog,
+    id: i64,
+    patch: Patch,
+    cache: Option<&FsPath>,
+) -> Web<(TimelineScope, Document)> {
     let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
     let source = digest(&scope.sources)?;
     if patch.version != scope.version || patch.source != source {
@@ -522,6 +534,12 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             doc.plan = generated.or(plan);
         }
         Change::Plan(plan) => doc.plan = Some(plan),
+        Change::Opening(opening) => {
+            if doc.plan.is_none() {
+                return Err(invalid);
+            }
+            doc.opening = opening;
+        }
         Change::Route(route) => doc.route = route,
         Change::Locks(locks) => doc.locks = locks,
         Change::Restore(version) => {
@@ -533,6 +551,7 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
                 undo = prior.undo;
             }
             doc.plan = prior.plan;
+            doc.opening = prior.opening;
             doc.editor = prior.editor;
             doc.route = prior.route;
         }
@@ -540,6 +559,7 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             undo = None;
             doc.editor = None;
             doc.plan = None;
+            doc.opening = None;
             doc.route = None;
         }
     }
@@ -548,6 +568,7 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
         let route_changed = old["route"] != new["route"];
         if old["editor"] != new["editor"]
             || old["plan"] != new["plan"]
+            || old["opening"] != new["opening"]
             || route_changed
             || doc.source != source
         {
@@ -556,7 +577,11 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
         for lock in &doc.locks {
             let changed = match lock {
                 Lock::Editor => old["editor"] != new["editor"] || route_changed,
-                Lock::Shots => old["plan"]["shots"] != new["plan"]["shots"] || route_changed,
+                Lock::Shots => {
+                    old["plan"]["shots"] != new["plan"]["shots"]
+                        || old["opening"] != new["opening"]
+                        || route_changed
+                }
                 Lock::Audio => {
                     old["plan"]["audio"] != new["plan"]["audio"]
                         || old["plan"]["sound"] != new["plan"]["sound"]
@@ -604,6 +629,20 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
         if let Some(plan) = &doc.plan {
             ids.extend(plan.shots.iter().map(|s| s.asset));
             ids.extend(plan.audio.iter().map(|a| a.asset));
+            for shot in &plan.shots {
+                if let Some(finish) = &shot.finish
+                    && let crate::finishing::Target::Jpeg { id, revision } = &finish.settings.target
+                {
+                    if !scope
+                        .sources
+                        .get(id)
+                        .is_some_and(|s| s.kind == "photo" && &s.revision == revision)
+                    {
+                        return Err(invalid);
+                    }
+                    ids.insert(*id);
+                }
+            }
         }
         match &doc.editor {
             Some(Editor::Album { slides, .. }) => ids.extend(slides.iter().map(|s| s.asset)),
@@ -627,6 +666,11 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
         doc.source = source;
     }
     doc.version = scope.version + 1;
+    Ok((scope, doc))
+}
+
+fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
+    let (scope, doc) = prepare(db, id, patch, cache)?;
     db.append_timeline(&scope, &serde_json::to_string(&doc).map_err(failed)?)
         .map_err(|_| StatusCode::CONFLICT)?;
     Ok(json!(doc))
@@ -651,6 +695,7 @@ pub(super) async fn patch(
     Json(data): Json<Patch>,
 ) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
+        review::validate_opening(&app, &data)?;
         let db = app.db.lock().map_err(failed)?;
         apply(&db, id, data, app.options.cache.as_deref()).map(Json)
     })

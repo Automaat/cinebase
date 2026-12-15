@@ -24,6 +24,29 @@ pub struct TimelineScope {
 }
 
 impl Catalog {
+    pub fn add_timeline_note(
+        &self,
+        project: i64,
+        version: i64,
+        frame: u32,
+        text: &str,
+    ) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO timeline_notes(project,version,frame,body) VALUES(?,?,?,?)",
+            params![project, version, frame, text],
+        )?;
+        Ok(())
+    }
+
+    pub fn timeline_notes(&self, project: i64, version: i64) -> Result<Vec<(u32, String)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT frame,body FROM timeline_notes WHERE project=? AND version=? ORDER BY frame,id",
+        )?;
+        Ok(stmt
+            .query_map(params![project, version], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn project_version(&self, id: i64) -> Result<i64> {
         Ok(self
             .0
@@ -80,6 +103,17 @@ impl Catalog {
         Ok(self.0.query_row(
             "SELECT document FROM project_timelines WHERE project=?1 AND (?2 IS NULL OR version=?2)
              ORDER BY version DESC LIMIT 1", params![project,version], |r|r.get(0)).optional()?)
+    }
+
+    pub fn annotated_versions(&self, project: i64) -> Result<Vec<(i64, i64)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT version,created FROM project_timelines
+             WHERE project=?1 AND version IN (SELECT version FROM timeline_notes WHERE project=?1)
+             ORDER BY version DESC",
+        )?;
+        Ok(stmt
+            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn timeline_history(&self, project: i64) -> Result<Vec<(i64, i64)>> {

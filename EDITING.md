@@ -236,7 +236,34 @@ curl -fsS "$url" |
 - `{"locks":["shots","audio","editor"]}` sets the protected sections. Send an empty list to unlock. `{"restore":2}` revalidates and copies snapshot 2. Use `draft.undo` as the target to walk backwards through content edits until it is null. `"reset"` starts an empty draft against current sources.
 - A successful write returns the new draft. Its `revisions` map records referenced JPEG export digests where available. The project fingerprint also covers indexed capture identity, duration and size. A stale version, changed source or lock conflict returns HTTP 409. Invalid edits return HTTP 422. Read again before retrying and keep both versions for review.
 
-Run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic SQLite reopen, conflict, undo and validation tests.
+#### Private revision review
+
+The timeline response includes `annotated` with version and timestamp pairs for all snapshots that have notes, including those outside the recent history window. Select **Porównaj** to read earlier notes without producing a movie.
+
+Start Studio with the catalog, a trusted `--cache`, FFmpeg and ffprobe. Use the existing [Tailscale peer settings](README.md#cinebase-studio) for a phone. Every allowed Studio peer can read these notes and review copies. Keep the database and cache private. Review plays the saved video plan, including its audio events and sound layers. Separate export effects, music beds and caption files are outside that plan. Slideshows without a video plan retain the text comparison.
+
+- Open **Historia → Odtwórz i oceń**. For a comparison select an earlier version with the same sources and press **Obok siebie**. Use the shared playhead, single-frame buttons and audio switch. The shorter video holds its last frame. Times show minutes, seconds and frames at 30 fps.
+- Expand the desired version’s **Uwagi**, pause and enter up to 500 characters. Tap a saved note to seek both players. Notes stay in SQLite under that version and never enter a plan, agent prompt or movie.
+- Notes, frame steps and trim commands use playback time after speed changes. Trimming a retimed shot keeps the leading speed spans and rounds the last retained source span up to a whole frame. Camera sound and sound layers follow the source cut. Narration follows playback time.
+- Review shows the saved route animation over the opening and picture. Only overlapping shots need a new render when the route changes. The movie shows the route shape. It contains no route file or raw coordinates.
+- In **Popraw montaż** enter one local instruction or paste a complete timeline patch from an agent. The supported forms are `Tytuł 1: Rejs`, `Napis 2: Świt`, `Skróć ujęcie 3 o 1 s`, `Skróć ujęcie 3 o 12 kl` and `Dźwięk 1: -3 dB`. Positions start at one. A trim removes time at the end of the shot, splits or shortens overlapping camera audio, shortens overlapping sound layers and moves later events earlier. Review both tracks and listen at the join. Gain is absolute. Review the diff with **Pokaż zmiany** before **Zastosuj poprawkę**. Use **Cofnij** to append the previous content. On conflict reopen the project and prepare a fresh patch.
+- Unsent notes and instructions remain in memory in the open tab when you lock, undo, restore or reopen the editor. Each note keeps the version and frame where you started typing. You can finish it under **Historia** even while viewing a later version. A successful submission clears only the submitted draft. Failed submissions and newer typing stay in the tab. Reloading or closing the tab clears unsent text. Autosave invalidates previous patch previews, so preview again before applying.
+- Shortening a shot resamples pan and portrait tracking over the retained range and reduces the final still zoom. Review the resulting framing. Changing reel or vlog editor choices rebuilds the plan and can replace manual patches. Lock the revision before leaving it or restore it from history.
+- Move any voice-over that crosses a trim before applying it. Later narration shifts with the cut. For full photo reveals keep the verified Lightroom export available to Studio. Review includes selected exposure labels, viewfinder marks and shutter sounds. Only the encoded review movie is served by the review endpoint.
+- For shot text configure the caption font in `CACHE/director.json`. For **Czołówka** use the existing [travel graphics](#travel-graphics) fonts and optional atlas. The shots lock covers the opening. Its title, kicker, font key and optional route name persist through edits and restore. Keep the corresponding font and atlas files to reproduce it. Only select a route whose shape and labels are safe to show. The private movie visibly draws the route. Coordinates stay on the server.
+
+Use the timeline URL and the same write headers for the following operations.
+
+| Method and suffix | Behavior |
+| --- | --- |
+| `POST /preview` | Send a versioned `plan` or `opening` change. Compare the candidate with the current draft. To accept, send the original request unchanged to the timeline URL. Both calls check source identity, version and locks. |
+| `POST /VERSION/review` | Send `{}` with the saved draft version. The returned `url` serves an MP4 with range support. HTTP 429 means a review render is running. |
+| `GET /VERSION/notes` | Read ordered pairs of frame and text. |
+| `POST /VERSION/notes` | Append e.g. `{"frame":12,"text":"Skrócić?"}` and return the updated pairs. Frames start at zero. |
+
+Set `change` to `{"opening":{"title":"Rejs","kicker":"","font":"FONT_KEY","route":null}}` using keys and optional route names from `GET /api/graphics`. Send `{"opening":null}` to clear it. An opening covers up to four seconds. Review renders 360×640 video or 640×360 for vlogs, using proxies or indexed stills. Under `CACHE/review` Studio reuses encoded shots by media content, settings, font and visible opening, caches the audio mix separately and assembles a new movie by stream copy. Changed source selections require a compatible draft. Stop Studio before clearing this disposable cache.
+
+With FFmpeg installed, run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic reopen, note, conflict, undo, validation and segment reuse tests. Run `mise exec -- cargo test --locked -p cinebase review_rejects_busy_render` for the HTTP checks. Use `node --test apps/cli/tests/timeline-review.test.cjs` with Node 22 or newer for the trim commands. No npm dependencies are required.
 
 ### Private travel routes
 

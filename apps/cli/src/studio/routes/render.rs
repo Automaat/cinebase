@@ -90,67 +90,131 @@ impl Scene {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(in crate::studio) struct Span {
+    at: u32,
+    first: u32,
+    end: u32,
+    length: u32,
+}
+
+impl Span {
+    fn overlay(
+        &self,
+        scene: &Scene,
+        original: &Path,
+        dest: &Path,
+        frames: u32,
+        review: bool,
+    ) -> Result<()> {
+        let (scale, margin) = if review {
+            ("scale=160:96,", 8)
+        } else {
+            ("", 24)
+        };
+        let filter = format!(
+            "[1:v]{scale}setpts=PTS+{}/({FPS}*TB)[art];[0:v][art]overlay={margin}:{margin}:eof_action=pass:repeatlast=0[out]",
+            self.at
+        );
+        let mut cmd = ffmpeg();
+        cmd.args(["-protocol_whitelist", "file", "-i"])
+            .arg(original)
+            .args([
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-video_size",
+                "480x288",
+                "-framerate",
+                &FPS.to_string(),
+                "-i",
+                "pipe:0",
+                "-filter_complex",
+                &filter,
+                "-map",
+                "[out]",
+                "-map",
+                if review { "0:a:0?" } else { "0:a:0" },
+                "-c:a",
+                "copy",
+                "-c:v",
+                "libx264",
+                "-crf",
+                "17",
+                "-preset",
+                "veryfast",
+                "-movflags",
+                "+faststart",
+            ]);
+        if review {
+            cmd.args([
+                "-bf",
+                "0",
+                "-video_track_timescale",
+                "30000",
+                "-map_metadata",
+                "-1",
+            ]);
+        }
+        let mut child = cmd.arg(dest).stdin(Stdio::piped()).spawn()?;
+        let mut stream = child.stdin.take().unwrap();
+        let write = (self.first..self.end).try_for_each(|i| {
+            stream.write_all(
+                scene
+                    .frame(i as f32 / (self.length - 1).max(1) as f32)
+                    .as_raw(),
+            )
+        });
+        drop(stream);
+        let status = child.wait()?;
+        write?;
+        ensure!(status.success(), "route composite failed");
+        check_frames(dest, frames)
+    }
+}
+
 impl Route {
+    pub(in crate::studio) fn review_span(
+        &self,
+        start: u32,
+        frames: u32,
+        total: u32,
+    ) -> Option<Span> {
+        let animation = self.animation.as_ref()?;
+        let length = animation
+            .frames
+            .min(total.saturating_sub(animation.at_frame));
+        let first = start.saturating_sub(animation.at_frame);
+        let end = length.min((start + frames).saturating_sub(animation.at_frame));
+        (first < end).then_some(Span {
+            at: animation.at_frame.saturating_sub(start),
+            first,
+            end,
+            length,
+        })
+    }
+
+    pub(in crate::studio) fn overlay_review(
+        &self,
+        input: &Path,
+        out: &Path,
+        frames: u32,
+        span: &Span,
+    ) -> Result<()> {
+        span.overlay(&Scene::new(self), input, out, frames, true)
+    }
+
     pub(in crate::studio) fn composite(&self, output: &Path, frames: u32) -> Result<()> {
         self.validate()?;
-        let Some(anim) = &self.animation else {
+        let Some(span) = self.review_span(0, frames, frames) else {
             return Ok(());
         };
-        if anim.at_frame >= frames {
-            return Ok(());
-        }
-        let length = anim.frames.min(frames - anim.at_frame);
         let scene = Scene::new(self);
-        let filter = format!(
-            "[1:v]setpts=PTS+{}/({FPS}*TB)[art];[0:v][art]overlay=24:24:eof_action=pass:repeatlast=0[out]",
-            anim.at_frame
-        );
         for name in ["vertical.mp4", "landscape.mp4"] {
             let original = output.join(name);
             let dest = output.join("route.mp4");
-            let mut child = ffmpeg()
-                .args(["-protocol_whitelist", "file", "-i"])
-                .arg(&original)
-                .args([
-                    "-f",
-                    "rawvideo",
-                    "-pix_fmt",
-                    "rgba",
-                    "-video_size",
-                    "480x288",
-                    "-framerate",
-                    &FPS.to_string(),
-                    "-i",
-                    "pipe:0",
-                    "-filter_complex",
-                    &filter,
-                    "-map",
-                    "[out]",
-                    "-map",
-                    "0:a:0",
-                    "-c:a",
-                    "copy",
-                    "-c:v",
-                    "libx264",
-                    "-crf",
-                    "17",
-                    "-preset",
-                    "veryfast",
-                    "-movflags",
-                    "+faststart",
-                ])
-                .arg(&dest)
-                .stdin(Stdio::piped())
-                .spawn()?;
-            let mut stream = child.stdin.take().unwrap();
-            let write = (0..length).try_for_each(|i| {
-                stream.write_all(scene.frame(i as f32 / (length - 1).max(1) as f32).as_raw())
-            });
-            drop(stream);
-            let status = child.wait()?;
-            write?;
-            ensure!(status.success(), "route composite failed");
-            check_frames(&dest, frames)?;
+            span.overlay(&scene, &original, &dest, frames, false)?;
             fs::rename(dest, original)?;
         }
         // Audio remixes rebuild the picture. Keep elapsed time only in the private bundle.

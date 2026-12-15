@@ -153,6 +153,15 @@ CREATE TABLE IF NOT EXISTS project_timelines(
     document TEXT NOT NULL,
     PRIMARY KEY(project,version)
 );
+CREATE TABLE IF NOT EXISTS timeline_notes(
+    id INTEGER PRIMARY KEY,
+    project INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    frame INTEGER NOT NULL CHECK(frame >= 0),
+    body TEXT NOT NULL,
+    FOREIGN KEY(project,version) REFERENCES project_timelines(project,version)
+);
+CREATE INDEX IF NOT EXISTS by_timeline ON timeline_notes(project,version,frame);
 CREATE TABLE IF NOT EXISTS project_outputs(
     project INTEGER NOT NULL REFERENCES projects(id),
     family TEXT NOT NULL,
