@@ -4,6 +4,7 @@ mod events;
 mod grading;
 mod graphics;
 mod ideas;
+mod inbox;
 mod lightroom_sync;
 mod music;
 mod photos;
@@ -11,6 +12,7 @@ mod projects;
 mod sound;
 mod styles;
 mod timelines;
+mod voice;
 use crate::{
     lightroom,
     vision::{Encoder, MODEL},
@@ -61,6 +63,12 @@ pub struct Options {
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
+    /// Dedicated source COLLECTION=/absolute/path. Repeat for more inboxes
+    #[arg(long, requires = "cache")]
+    inbox: Vec<inbox::Inbox>,
+    /// Local whisper-cli, speech.bin and vad.bin directory for inbox videos
+    #[arg(long, requires = "inbox")]
+    inbox_speech: Option<PathBuf>,
 }
 
 struct Studio {
@@ -581,6 +589,20 @@ fn router(app: App) -> Router {
         .route("/api/music", get(music::list).post(music::score))
         .route("/api/sound/{slug}", get(sound::options))
         .route(
+            "/voice.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/voice.js"),
+                )
+            }),
+        )
+        .route(
+            "/api/voice/{source}",
+            post(voice::upload).layer(DefaultBodyLimit::max(crate::sound::voice::LIMIT)),
+        )
+        .route("/api/voice/{source}/{take}", get(voice::audio))
+        .route(
             "/api/vlog",
             post(direction::vlog::create).layer(DefaultBodyLimit::max(16 * 1024)),
         )
@@ -680,6 +702,8 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/library", get(library))
+        .route("/api/imports", get(inbox::list))
+        .route("/api/imports/{id}/{action}", post(inbox::control))
         .route("/api/search", get(search))
         .route("/api/pick", post(pick))
         .route("/image/{id}", get(image))
@@ -732,6 +756,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             "expected an absolute Lightroom MCP launcher path"
         );
     }
+    inbox::check_destinations(&path, &options)?;
     let fonts = options
         .cache
         .as_ref()
@@ -791,11 +816,6 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         report: Mutex::new(Value::Null),
     });
     let options = &app.options;
-    if let Some(root) = options.exports.clone() {
-        let db = Catalog::open(&path)?;
-        let worker = app.clone();
-        std::thread::spawn(move || watch(worker, db, root));
-    }
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -803,6 +823,16 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .block_on(async {
             let routes = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
             let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+            let exports = options
+                .exports
+                .clone()
+                .map(|root| Catalog::open(&path).map(|db| (root, db)))
+                .transpose()?;
+            inbox::start(&path, options)?;
+            if let Some((root, db)) = exports {
+                let worker = app.clone();
+                std::thread::spawn(move || watch(worker, db, root));
+            }
             if options.backups.backup_dir.is_some() {
                 let worker = app.clone();
                 std::thread::spawn(move || backup::schedule(worker));
@@ -908,6 +938,12 @@ mod tests {
             }],
         )
         .unwrap();
+        db.resume_inboxes(&[("card", "/private/card"), ("inactive", "/private/other")])
+            .unwrap();
+        for collection in ["card", "inactive"] {
+            db.queue_arrival(collection, "hidden-path/take.mp4", &"a".repeat(64))
+                .unwrap();
+        }
         let app = Arc::new(Studio {
             lightroom_busy: Mutex::default(),
             fonts: vec![],
@@ -930,11 +966,120 @@ mod tests {
                 model: None,
                 exports: None,
                 collection: "edits".into(),
+                inbox: vec!["card=/private/card".parse().unwrap()],
+                inbox_speech: None,
                 lightroom_mcp: None,
                 cache: Some(dir.path().to_owned()),
             },
         });
         (dir, app)
+    }
+
+    #[test]
+    fn inboxes_exclude_new_catalog_and_backup_destinations() {
+        let (dir, mut app) = test_studio();
+        let options = &mut Arc::get_mut(&mut app).unwrap().options;
+        let root = dir.path().join("card");
+        std::fs::create_dir(&root).unwrap();
+        options.inbox = vec![
+            format!("nas={}", root.canonicalize().unwrap().display())
+                .parse()
+                .unwrap(),
+        ];
+        let db = dir.path().join("local.sqlite");
+        assert!(inbox::check_destinations(&root.join("db.sqlite"), options).is_err());
+        options.backups.backup_dir = Some(root.join("private"));
+        assert!(inbox::check_destinations(&db, options).is_err());
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+        options.backups.backup_dir = Some(dir.path().join("private"));
+        inbox::check_destinations(&db, options).unwrap();
+    }
+
+    #[tokio::test]
+    async fn voice_uploads_are_private_immutable_and_bounded() {
+        use crate::sound::voice;
+        use std::fs;
+        let (dir, studio) = test_studio();
+        let edit = dir.path().join("edits/demo");
+        fs::create_dir_all(&edit).unwrap();
+        let plan = json!({"version":1,"name":"Test","shots":[{"asset":1,"start_ms":0,"frames":30}],"audio":[]});
+        fs::write(edit.join("edit.json"), plan.to_string()).unwrap();
+        let app = router(studio.clone());
+        let req = |path: &str| request("127.0.0.1:8787", "127.0.0.1:5682", path);
+        let upload = |at, marker, bytes: Vec<u8>| {
+            app.clone().oneshot(
+                req(&format!("/api/voice/demo?at_frame={at}"))
+                    .method(Method::POST)
+                    .header("X-Cinebase", marker)
+                    .body(Body::from(bytes))
+                    .unwrap(),
+            )
+        };
+        let wav = voice::fixture(15);
+        assert_eq!(
+            upload(0, "0", wav.clone()).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        for (at, data) in [
+            (0, vec![0; wav.len()]),
+            (0, wav[..44].to_vec()),
+            (30, wav.clone()),
+        ] {
+            assert_eq!(
+                upload(at, "1", data).await.unwrap().status(),
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        let mut next = wav.clone();
+        next[46] = 100;
+        for data in [wav.clone(), wav.clone(), next] {
+            assert_eq!(upload(3, "1", data).await.unwrap().status(), StatusCode::OK);
+        }
+        let Json(options) = sound::options(State(studio.clone()), Path("demo".into()))
+            .await
+            .unwrap();
+        assert_eq!(options["takes"].as_array().unwrap().len(), 2);
+        let take = voice::store(dir.path(), "demo", 3, &wav).unwrap();
+        let path = format!("/api/voice/demo/{}", take.id);
+        let res = app
+            .oneshot(req(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        assert_eq!(
+            axum::body::to_bytes(res.into_body(), wav.len())
+                .await
+                .unwrap(),
+            wav
+        );
+        for (source, at, start, len, gain) in [
+            ("demo", 22, 0, 10, 0),
+            ("demo", 0, 10, 6, 0),
+            ("demo", 0, 0, 1, 7),
+            ("demo", 0, 0, 0, 0),
+            ("other", 0, 0, 1, 0),
+        ] {
+            let request = json!({"source":"demo","sound":{"voice":{"source":source,
+                "take":take.id,"at_frame":at,"start_frame":start,"frames":len,"gain_db":gain}}});
+            let result = music::score(
+                State(studio.clone()),
+                Json(serde_json::from_value(request).unwrap()),
+            )
+            .await;
+            assert_eq!(result.unwrap_err(), StatusCode::BAD_REQUEST);
+        }
+        assert!(voice::read(dir.path(), "../demo", &take.id).is_err());
+        assert!(voice::read(dir.path(), "demo", "../other").is_err());
+        let path = dir
+            .path()
+            .join("voice/demo")
+            .join(format!("{}.wav", take.id));
+        fs::write(path, voice::fixture(14)).unwrap();
+        assert!(voice::read(dir.path(), "demo", &take.id).is_err());
+        assert_eq!(
+            fs::read_to_string(edit.join("edit.json")).unwrap(),
+            plan.to_string()
+        );
     }
 
     #[tokio::test]
@@ -997,13 +1142,32 @@ mod tests {
         assert_eq!(score(missing).await.unwrap_err(), StatusCode::BAD_REQUEST);
         let request = json!({"source":"vlog-test","sound":{"target_lufs":-20},
             "handles":{"event":0,"lead":15,"tail":0}});
+        fs::write(ready.join("edit.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+        fs::write(
+            ready.join("music.json"),
+            json!({
+                "source":"vlog-test","track":"bed.wav","bpm":null,"aligned":0,"ducked":true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let take =
+            crate::sound::voice::store(cache, "vlog-test", 2, &crate::sound::voice::fixture(6))
+                .unwrap();
+        let remix = json!({"source":legacy,"sound":{"voice":{"source":"vlog-test",
+            "take":take.id,"at_frame":2,"start_frame":1,"frames":5,"gain_db":0}}});
         fs::remove_file(track).unwrap();
+        assert_eq!(
+            score(remix.clone()).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
         assert_eq!(
             score(request.clone()).await.unwrap_err(),
             StatusCode::BAD_REQUEST
         );
         app.jobs.lock().unwrap().directing = Some("busy".into());
         fs::write(cache.join("music/bed.wav"), [1]).unwrap();
+        assert_eq!(score(remix).await.unwrap_err(), StatusCode::CONFLICT);
         assert_eq!(score(request).await.unwrap_err(), StatusCode::CONFLICT);
     }
 
@@ -1014,6 +1178,42 @@ mod tests {
         let local = "127.0.0.1:8787";
         let peer = "127.0.0.1:5000";
         let tail = "100.64.0.1:8787";
+        let response = app
+            .clone()
+            .oneshot(
+                request(local, peer, "/api/imports")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let data = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let sources: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(sources.as_array().unwrap().len(), 1);
+        assert_eq!(sources[0]["jobs"][0]["name"], "take.mp4");
+        assert!(!sources.to_string().contains("hidden-path"));
+        for (route, token, status) in [
+            ("/api/imports/1/cancel", "0", 403),
+            ("/api/imports/2/cancel", "1", 409),
+            ("/api/imports/1/cancel", "1", 200),
+            ("/api/imports/1/retry", "1", 200),
+            ("/api/imports/1/retry", "1", 409),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    request(local, peer, route)
+                        .method(Method::POST)
+                        .header("X-Cinebase", token)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
         let events = "/api/events/1";
         let res = app
             .clone()

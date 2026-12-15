@@ -77,10 +77,22 @@ fn video(data: &Value) -> Result<Metadata> {
 }
 
 pub fn probe(path: &Path, kind: &str) -> Result<Metadata> {
+    probe_format(path, kind, None)
+}
+
+pub fn probe_arrival(path: &Path, kind: &str) -> Result<Metadata> {
+    probe_format(path, kind, Some("mov"))
+}
+
+fn probe_format(path: &Path, kind: &str, format: Option<&str>) -> Result<Metadata> {
     let mut m = Metadata::default();
     match kind {
         "video" => {
-            let out = Command::new("ffprobe")
+            let mut probe = Command::new("ffprobe");
+            if let Some(format) = format {
+                probe.args(["-f", format]);
+            }
+            let out = probe
                 .args([
                     "-v",
                     "error",

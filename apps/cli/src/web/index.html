@@ -16,6 +16,7 @@
   <script src="/events.js" defer></script>
   <script src="/grading.js" defer></script>
   <script src="/studio.js" defer></script>
+  <script src="/voice.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
   <script src="/typography.js" defer></script>
@@ -44,6 +45,10 @@
     </div>
   </header>
   <main>
+    <details id="imports" hidden>
+      <summary>Import z NAS <span id="importStatus"></span></summary>
+      <div id="importSources"></div>
+    </details>
     <section id="tripHome" hidden>
       <div class="tripHeading">
         <div>
@@ -726,6 +731,31 @@
             <summary>Obróbka dźwięku</summary>
             <small id="soundStatus" role="status"></small>
             <form id="soundForm" hidden>
+              <details id="voiceDesk">
+                <summary>Narracja</summary>
+                <div id="voiceTools">
+                  <small>Ustaw film w miejscu, w którym ma zacząć się głos. Podczas nagrywania film będzie wyciszony.</small>
+                  <button type="button" id="voiceRecord">Nagraj od tego miejsca</button>
+                  <label>Wczytaj nagranie<input type="file" id="voiceFile" accept="audio/*,.wav,.m4a,.mp3,.webm" /></label>
+                  <small id="voiceStatus" role="status"></small>
+                  <label>Ścieżka narracji<select id="voiceTake"></select></label>
+                  <div id="voiceEdit" hidden>
+                    <div class="soundPair">
+                      <label>Od klatki nagrania<input type="number" min="0" id="voiceStart" required /></label>
+                      <label>Liczba klatek<input type="number" min="1" id="voiceLength" required /></label>
+                      <label>Start w filmie (kl.)<input type="number" min="0" id="voiceAt" required /></label>
+                      <label>Głos (dB)<input type="number" min="-80" max="6" step="any" id="voiceGain" required /></label>
+                    </div>
+                    <small id="voiceTime"></small>
+                    <button type="button" id="voiceHere">Przesuń do bieżącego miejsca</button>
+                    <div class="soundPair">
+                      <button type="button" id="voicePlay">Odsłuchaj głos</button>
+                      <button type="button" id="voiceRetake">Nagraj ponownie</button>
+                    </div>
+                    <small>Utwórz wersję do odsłuchu poniżej, aby zapisać ustawienia i usłyszeć cały miks.</small>
+                  </div>
+                </div>
+              </details>
               <div id="soundCleanup">
                 <label><input id="wind" type="checkbox" /> Ogranicz wiatr</label>
                 <label><input id="denoise" type="checkbox" /> Redukuj szum</label>
