@@ -80,7 +80,7 @@ fn annotations(db: &Catalog, id: i64, version: i64, note: Option<Note>) -> Web<J
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     if let Some(note) = note {
         let text = note.text.trim();
-        if note.frame >= plan.shots.iter().map(|s| s.frames).sum::<u32>()
+        if note.frame >= plan.shots.iter().map(|s| s.play_frames()).sum::<u32>()
             || text.is_empty()
             || text.chars().count() > 500
             || text.chars().any(|c| c.is_control() && c != '\n')
@@ -146,8 +146,16 @@ async fn render(State(app): State<App>, Path((id, version)): Path<(i64, i64)>) -
                 stills.path(),
             )?;
         }
-        let key = copies::make(&db, cache, &plan, scene.as_ref(), portrait, stills.path())
-            .map_err(failed)?;
+        let key = copies::make(
+            &db,
+            cache,
+            &plan,
+            scene.as_ref(),
+            doc.route.as_ref(),
+            portrait,
+            stills.path(),
+        )
+        .map_err(failed)?;
         Ok(Json(json!({"url":format!("/review/{key}")})))
     })
     .await

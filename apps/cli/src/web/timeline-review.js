@@ -20,6 +20,12 @@ function seekReviewFrame(video, target) {
   if (video.currentTime !== target) video.currentTime = target;
 }
 
+function playbackFrames(shot) {
+  return shot.speed?.length
+    ? shot.speed.reduce((n, span) => n + span.output, 0)
+    : shot.frames;
+}
+
 function reviewPlayer(container, versions, path, notes) {
   const pair = element("div", "");
   pair.className = "reviewPair";
@@ -37,7 +43,7 @@ function reviewPlayer(container, versions, path, notes) {
       name,
       base: path + "/" + doc.version,
       version: doc.version,
-      frames: doc.plan.shots.reduce((n, s) => n + s.frames, 0),
+      frames: doc.plan.shots.reduce((n, s) => n + playbackFrames(s), 0),
     };
   });
   const master = tracks.reduce((a, b) => (a.frames > b.frames ? a : b));
@@ -175,10 +181,34 @@ function reviewPlayer(container, versions, path, notes) {
   };
 }
 
-function trimShot(plan, index, length) {
+function trimShot(plan, index, playbackCut) {
   const shot = plan.shots[index];
-  if (!(length > 0 && length < shot.frames))
+  if (!(playbackCut > 0 && playbackCut < playbackFrames(shot)))
     throw Error("Pozostaw przynajmniej jedną klatkę ujęcia.");
+  // Narration uses playback frames. Camera sound and sound layers use source frames.
+  const voice = plan.sound?.voice;
+  if (voice) {
+    const end = plan.shots
+      .slice(0, index + 1)
+      .reduce((n, s) => n + playbackFrames(s), 0);
+    if (voice.at_frame >= end) voice.at_frame -= playbackCut;
+    else if (voice.at_frame + voice.frames > end - playbackCut)
+      throw Error("Przed skróceniem ujęcia przesuń kolidującą narrację.");
+  }
+  let length = playbackCut;
+  if (shot.speed?.length) {
+    let remaining = playbackFrames(shot) - playbackCut;
+    shot.speed = shot.speed.flatMap((span) => {
+      if (!remaining) return [];
+      const output = Math.min(remaining, span.output);
+      remaining -= output;
+      return [
+        { source: Math.ceil((span.source * output) / span.output), output },
+      ];
+    });
+    length = shot.frames - shot.speed.reduce((n, span) => n + span.source, 0);
+    if (!length) return;
+  }
   const end = plan.shots.slice(0, index + 1).reduce((n, s) => n + s.frames, 0);
   const start = end - length;
   const fraction = (shot.frames - length - 1) / (shot.frames - 1);
@@ -212,12 +242,6 @@ function trimShot(plan, index, length) {
       });
     return pieces;
   });
-  const voice = plan.sound?.voice;
-  if (voice) {
-    if (voice.at_frame >= end) voice.at_frame -= length;
-    else if (voice.at_frame + voice.frames > start)
-      throw Error("Przed skróceniem ujęcia przesuń kolidującą narrację.");
-  }
   if (plan.sound?.layers) {
     const shift = (frame) =>
       frame <= start ? frame : Math.max(start, frame - length);
@@ -261,6 +285,9 @@ function reviewDiff(a, b) {
     shots: "Ujęcia",
     audio: "Dźwięk",
     frames: "Liczba klatek",
+    speed: "Tempo",
+    source: "Klatki źródłowe",
+    output: "Klatki odtwarzania",
     gain_db: "Głośność (dB)",
     title: "Tytuł",
     subtitle: "Napis",

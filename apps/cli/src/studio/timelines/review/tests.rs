@@ -68,6 +68,36 @@ fn notes_are_scoped_to_immutable_frames_and_never_appear_in_a_plan() {
 }
 
 #[test]
+fn notes_follow_playback_frames_of_the_original_revision() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "vlog");
+    let mut value = plan();
+    let note = |frame| {
+        Some(Note {
+            frame,
+            text: "last".into(),
+        })
+    };
+    for (version, output) in [(2, 60), (3, 5)] {
+        value["shots"][0]["speed"] = json!([{"source":15,"output":output}]);
+        write(&db, id, json!({"plan":value})).unwrap();
+        let last = output + 29;
+        assert_eq!(
+            annotations(&db, id, version, note(last)).unwrap().0,
+            json!([[last, "last"]])
+        );
+        assert_eq!(
+            annotations(&db, id, version, note(last + 1)).unwrap_err(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        annotations(&db, id, 2, None).unwrap().0,
+        json!([[89, "last"]])
+    );
+}
+
+#[test]
 fn preview_keeps_history_and_rechecks_locks_and_the_original_version() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let id = setup(&mut db, "reel");
@@ -159,7 +189,7 @@ fn photo_reveal_invalidates_previous_picture_and_shutter_mix() -> Result<()> {
     let shot = json!({"asset":3,"frames":15,"start_ms":0,"fit":true,"jpeg_digest":digest,"reveal":{"full":true}});
     let mut plan: Plan =
         serde_json::from_value(json!({"name":"Reveal","version":1,"shots":[shot,shot]}))?;
-    let make = |plan: &Plan| copies::make(&db, root, plan, None, true, root);
+    let make = |plan: &Plan| copies::make(&db, root, plan, None, None, true, root);
     let count = || fs::read_dir(root.join("review/segments")).unwrap().count();
     let a = make(&plan)?;
     assert_eq!(count(), 2);
@@ -182,7 +212,7 @@ fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<(
     setup(&mut db, "reel");
     let dir = tempfile::tempdir()?;
     let cache = dir.path();
-    let make = |plan: &Plan| copies::make(&db, cache, plan, None, true, cache);
+    let make = |plan: &Plan| copies::make(&db, cache, plan, None, None, true, cache);
     let source = |color: &str| {
         run(ffmpeg()
             .args([
@@ -220,18 +250,35 @@ fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<(
     assert_ne!(make(&plan)?, c);
     assert_eq!(count(), 8);
     let scene = graphics::Scene::sample();
-    let with_opening = copies::make(&db, cache, &plan, Some(&scene), true, cache)?;
+    let with_opening = copies::make(&db, cache, &plan, Some(&scene), None, true, cache)?;
     assert_eq!(count(), 10);
     assert_eq!(
-        copies::make(&db, cache, &plan, Some(&scene), true, cache)?,
+        copies::make(&db, cache, &plan, Some(&scene), None, true, cache)?,
         with_opening
     );
     plan.shots[1].start_ms = 2000;
     assert_ne!(
-        copies::make(&db, cache, &plan, Some(&scene), true, cache)?,
+        copies::make(&db, cache, &plan, Some(&scene), None, true, cache)?,
         with_opening
     );
     assert_eq!(count(), 11);
+    // A one-frame lead followed by a retimed shot. The route starts on the second shot.
+    plan.shots[0].frames = 1;
+    plan.shots[1].speed = vec![crate::timing::Span {
+        source: 27,
+        output: 45,
+    }];
+    let landscape = |route| copies::make(&db, cache, &plan, Some(&scene), route, false, cache);
+    let plain = landscape(None)?;
+    let before = count();
+    let route = serde_json::from_value(json!({"correction_s":0,"segments":[[
+        {"utc_ms":0,"x":0,"y":0},{"utc_ms":5000,"x":20,"y":30}
+    ]],"animation":{"at_frame":1,"frames":30}}))?;
+    let animated = landscape(Some(&route))?;
+    assert_ne!(animated, plain);
+    assert_eq!(count(), before + 1);
+    crate::render::check_frames(&root.join(format!("{animated}.mp4")), 46)?;
+    assert!(!root.join("route.json").exists());
     assert_eq!(fs::read(root.join(format!("{a}.mp4")))?, original);
     Ok(())
 }

@@ -121,6 +121,43 @@ test("note submissions target the original snapshot and clear only the submitted
   assert.equal(pending()[1].value, "draft 10");
 });
 
+test("retimed trims move narration on playback and camera audio on source time", () => {
+  const plan = {
+    shots: [
+      {
+        frames: 40,
+        speed: [
+          { source: 20, output: 10 },
+          { source: 20, output: 60 },
+        ],
+      },
+      { frames: 30 },
+    ],
+    audio: [event(0, 40), event(40, 30)],
+    sound: { voice: { at_frame: 70, frames: 10 } },
+  };
+  const cut = (frames) =>
+    structuredClone(
+      instructionPatch(
+        "Skróć ujęcie 1 o " + frames + " kl",
+        { plan },
+        2,
+        "demo",
+      ).change.plan,
+    );
+  const result = cut(30);
+  assert.equal(result.shots[0].frames, 30);
+  assert.deepEqual(result.shots[0].speed, [
+    { source: 20, output: 10 },
+    { source: 10, output: 30 },
+  ]);
+  assert.deepEqual(result.audio, [event(0, 30), event(30, 30)]);
+  assert.equal(result.sound.voice.at_frame, 40);
+  assert.deepEqual(cut(65).shots[0].speed, [{ source: 10, output: 5 }]);
+  assert.deepEqual(cut(1).audio, plan.audio);
+  assert.throws(() => cut(70), /klatkę/);
+});
+
 test("trim shifts later narration and rejects a cut through a take", () => {
   const cut = (at_frame) =>
     instructionPatch(

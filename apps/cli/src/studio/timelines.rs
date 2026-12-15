@@ -7,6 +7,7 @@ use super::{
     failed,
     graphics::Design,
     photos,
+    routes::Route,
 };
 use crate::edit::Plan;
 use anyhow::{Result, ensure};
@@ -226,6 +227,8 @@ struct Document {
     plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     opening: Option<Design>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<Route>,
     locks: BTreeSet<Lock>,
 }
 
@@ -235,6 +238,7 @@ enum Change {
     Edit { editor: Editor, plan: Option<Plan> },
     Plan(Plan),
     Opening(Option<Design>),
+    Route(Option<Route>),
     Locks(BTreeSet<Lock>),
     Restore(i64),
     Reset,
@@ -250,6 +254,149 @@ pub(super) struct Patch {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Preview {
+    version: i64,
+    source: String,
+}
+
+fn selected_plan(db: &Catalog, id: i64, data: &Preview) -> Web<(Plan, Option<Route>, u32)> {
+    let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
+    let doc = load(db, id, None)?;
+    if scope.version != data.version
+        || doc.source != data.source
+        || digest(&scope.sources)? != data.source
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let plan = doc.plan.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let frames = plan
+        .validate(db)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let route = doc.route.filter(|r| r.animation.is_some());
+    if let Some(layer) = &route {
+        layer.validate().map_err(|_| StatusCode::CONFLICT)?;
+    }
+    Ok((plan, route, frames))
+}
+
+#[derive(Serialize, PartialEq)]
+struct PreviewInputs {
+    director: Option<Vec<u8>>,
+    sounds: Vec<(u64, std::time::SystemTime)>,
+}
+
+impl PreviewInputs {
+    fn read(cache: &FsPath, plan: &Plan) -> Result<Self> {
+        let director = match std::fs::read(cache.join("director.json")) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self {
+            director,
+            sounds: plan.sound.stamps(cache)?,
+        })
+    }
+
+    fn slug(&self, id: i64, data: &Preview, plan: &Plan) -> Web<String> {
+        let hash = digest(&(id, data.version, &data.source, plan, self))?;
+        Ok(format!("timeline-{}", &hash[..24]))
+    }
+}
+
+pub(super) async fn preview(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(data): Json<Preview>,
+) -> Web<Json<Value>> {
+    use super::{direction, ideas::Config};
+    use crate::{captions, render::Render};
+    use std::fs;
+
+    let path = app.path.clone();
+    let cache = direction::cache(&app)?.to_owned();
+    let (plan, route, frames, inputs, slug) = tokio::task::spawn_blocking(move || -> Web<_> {
+        let db = Catalog::read_view(&path).map_err(failed)?;
+        let (plan, route, frames) = selected_plan(&db, id, &data)?;
+        let inputs = PreviewInputs::read(&cache, &plan).map_err(failed)?;
+        let mut slug = inputs.slug(id, &data, &plan)?;
+        if let Some(layer) = &route {
+            slug = format!("timeline-{}", &digest(&("route-v1", slug, layer))?[..24]);
+        }
+        Ok((plan, route, frames, inputs, slug))
+    })
+    .await
+    .map_err(failed)??;
+    let path = app.path.clone();
+    let worker = app.clone();
+    direction::schedule(app, slug.clone(), move |cache| {
+        let db = Catalog::read_view(&path)?;
+        let root = cache.join("edits");
+        fs::create_dir_all(&root)?;
+        let stage = tempfile::tempdir_in(&root)?;
+        let output = stage.path().join("preview");
+        let file = stage.path().join("plan.json");
+        fs::write(&file, serde_json::to_vec(&plan)?)?;
+        if plan.shots.iter().any(|shot| shot.jpeg_digest.is_some()) {
+            photos::stage_stills(&worker, &db.studio_items()?, &plan, stage.path()).map_err(
+                |status| anyhow::anyhow!("could not prepare Lightroom export: {status}"),
+            )?;
+        }
+        let cfg: Option<Config> = inputs
+            .director
+            .as_deref()
+            .map(serde_json::from_slice)
+            .transpose()?;
+        let face = cfg.as_ref().map_or(0, |c| c.caption_face);
+        let font = cfg.as_ref().map(|c| c.caption_font.clone());
+        let luts = plan.shots.iter().find_map(|s| match &s.look {
+            crate::edit::Look::Lut { name, .. } => cfg
+                .as_ref()?
+                .luts
+                .values()
+                .find(|p| p.file_stem().is_some_and(|x| x == name.as_str()))
+                .and_then(|p| p.parent())
+                .map(FsPath::to_owned),
+            _ => None,
+        });
+        Render {
+            plan: file,
+            cache: cache.to_owned(),
+            output: output.clone(),
+            masters: None,
+            font: font.clone(),
+            face,
+            music: None,
+            luts,
+            finish: false,
+            hd: false,
+        }
+        .render_with_stills(&db, stage.path())?;
+        if let Some(layer) = route {
+            layer.composite(&output, frames)?;
+        }
+        if font.is_some() && !captions::timeline(&db, &plan)?.is_empty() {
+            captions::Captions {
+                folder: output.clone(),
+                font,
+                face,
+                cues: None,
+            }
+            .run(&db)?;
+        }
+        ensure!(
+            PreviewInputs::read(cache, &plan)? == inputs,
+            "preview inputs changed"
+        );
+        let dest = root.join(slug);
+        ensure!(!dest.try_exists()?, "preview already exists");
+        fs::rename(output, dest)?;
+        Ok(())
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     version: Option<i64>,
 }
@@ -260,6 +407,20 @@ fn load(db: &Catalog, id: i64, version: Option<i64>) -> Web<Document> {
         None if version.is_none() => Ok(Document::default()),
         None => Err(StatusCode::NOT_FOUND),
     }
+}
+
+pub(super) fn animation(db: &Catalog, project: Option<i64>) -> Web<Option<Route>> {
+    let Some(id) = project else { return Ok(None) };
+    let doc = load(db, id, None)?;
+    let Some(route) = doc.route.filter(|r| r.animation.is_some()) else {
+        return Ok(None);
+    };
+    let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
+    if doc.source != digest(&scope.sources)? {
+        return Ok(None);
+    }
+    route.validate().map_err(|_| StatusCode::CONFLICT)?;
+    Ok(Some(route))
 }
 
 fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
@@ -293,6 +454,11 @@ fn prepare(
     }
     let mut doc = load(db, id, None)?;
     let old = json!(doc);
+    let original_timing = doc
+        .plan
+        .as_ref()
+        .map(crate::timing::Timing::new)
+        .unwrap_or_default();
     let invalid = StatusCode::UNPROCESSABLE_ENTITY;
     let unlock = matches!(patch.change, Change::Locks(_));
     if doc.version != 0
@@ -301,7 +467,8 @@ fn prepare(
     {
         return Err(StatusCode::CONFLICT);
     }
-    let mut undo = (doc.plan.is_some() || doc.editor.is_some()).then_some(doc.version);
+    let mut undo =
+        (doc.plan.is_some() || doc.editor.is_some() || doc.route.is_some()).then_some(doc.version);
     match patch.change {
         Change::Edit { editor, plan } => {
             let generated = editor.validate(db, &scope, cache).map_err(|_| invalid)?;
@@ -318,6 +485,7 @@ fn prepare(
             }
             doc.opening = opening;
         }
+        Change::Route(route) => doc.route = route,
         Change::Locks(locks) => doc.locks = locks,
         Change::Restore(version) => {
             let prior = load(db, id, Some(version))?;
@@ -330,28 +498,34 @@ fn prepare(
             doc.plan = prior.plan;
             doc.opening = prior.opening;
             doc.editor = prior.editor;
+            doc.route = prior.route;
         }
         Change::Reset => {
             undo = None;
             doc.editor = None;
             doc.plan = None;
             doc.opening = None;
+            doc.route = None;
         }
     }
     if !unlock {
         let new = json!(doc);
+        let route_changed = old["route"] != new["route"];
         if old["editor"] != new["editor"]
             || old["plan"] != new["plan"]
             || old["opening"] != new["opening"]
+            || route_changed
             || doc.source != source
         {
             doc.undo = undo;
         }
         for lock in &doc.locks {
             let changed = match lock {
-                Lock::Editor => old["editor"] != new["editor"],
+                Lock::Editor => old["editor"] != new["editor"] || route_changed,
                 Lock::Shots => {
-                    old["plan"]["shots"] != new["plan"]["shots"] || old["opening"] != new["opening"]
+                    old["plan"]["shots"] != new["plan"]["shots"]
+                        || old["opening"] != new["opening"]
+                        || route_changed
                 }
                 Lock::Audio => {
                     old["plan"]["audio"] != new["plan"]["audio"]
@@ -361,6 +535,11 @@ fn prepare(
             if changed {
                 return Err(StatusCode::CONFLICT);
             }
+        }
+        if let Some(route) = &doc.route
+            && (scope.kind == "album" || route.validate().is_err())
+        {
+            return Err(invalid);
         }
         if let Some(plan) = &doc.plan {
             if scope.kind == "album"
@@ -379,6 +558,14 @@ fn prepare(
                 return Err(invalid);
             }
             plan.validate(db).map_err(|_| invalid)?;
+            if doc.locks.contains(&Lock::Audio)
+                && (!plan.audio.is_empty()
+                    || !plan.sound.layers.is_empty()
+                    || plan.sound.voice.is_some())
+                && crate::timing::Timing::new(plan) != original_timing
+            {
+                return Err(StatusCode::CONFLICT);
+            }
             if let Some(voice) = &plan.sound.voice {
                 voice.stamp(cache.ok_or(invalid)?).map_err(|_| invalid)?;
             }

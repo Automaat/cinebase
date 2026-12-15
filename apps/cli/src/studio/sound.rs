@@ -74,13 +74,15 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
         let file = cut_file(cache, &slug, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
         let plan: Plan = serde_json::from_slice(&fs::read(&file).map_err(failed)?).map_err(failed)?;
         let db = Catalog::read_view(&app.path).map_err(failed)?;
-        let total = plan.validate(&db).map_err(failed)?;
+        let playback = plan.validate(&db).map_err(failed)?;
+        let timing = crate::timing::Timing::new(&plan);
+        let total: u32 = plan.shots.iter().map(|s| s.frames).sum();
         let mut events = Vec::new();
         for s in &plan.audio {
             let duration = db.indexed_duration(s.asset).map_err(failed)?;
             let available = |ms: i64| (ms * i64::from(FPS) / 1000).min(i64::from(total)) as u32;
             events.push(json!({
-                "at":s.at_frame, "speech":s.speech,
+                "at":timing.frame(s.at_frame), "speech":s.speech,
                 "lead":s.at_frame.min(available(s.start_ms)),
                 "tail":(total - s.at_frame - s.frames).min(available(duration - s.start_ms).saturating_sub(s.frames))
             }));
@@ -89,7 +91,9 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
         let source = super::music::info(file.parent().ok_or(StatusCode::NOT_FOUND)?)
             .map_or(slug, |mix| mix.source);
         let takes = crate::sound::voice::list(cache, &source);
-        Ok(Json(json!({"files":library(cache),"events":events,"hints":suggestions(&cards),"sound":plan.sound,"source":source,"takes":takes,"frames":total})))
+        Ok(Json(json!({"files":library(cache),"events":events,"hints":suggestions(&cards),
+            "sound":plan.sound,"source":source,"takes":takes,"frames":playback,
+            "timing":timing,"source_frames":total})))
     }).await.map_err(failed)?
 }
 

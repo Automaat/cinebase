@@ -1,8 +1,8 @@
 use super::graphics::{LENGTH, Scene};
 use crate::{
     edit::{Look, Plan},
-    render::{Render, check_frames, ffmpeg, run},
-    studio::ideas::Config,
+    render::{Render, check_frames, concat_entry, ffmpeg, run},
+    studio::{ideas::Config, routes::Route},
     titles,
 };
 use anyhow::{Context, Result, ensure};
@@ -18,7 +18,7 @@ use std::{
 fn key(value: impl Serialize) -> Result<String> {
     Ok(format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&("review-v2", value))?)
+        Sha256::digest(serde_json::to_vec(&("review-v3", value))?)
     ))
 }
 
@@ -86,6 +86,7 @@ pub(super) fn make(
     cache: &Path,
     plan: &Plan,
     scene: Option<&Scene>,
+    route: Option<&Route>,
     portrait: bool,
     stills: &Path,
 ) -> Result<String> {
@@ -130,6 +131,11 @@ pub(super) fn make(
     let media = inputs(db, cache, plan)?;
     let layers = sounds(cache, plan)?;
     let art = scene.map(Scene::fingerprint);
+    let route = route.filter(|r| r.animation.is_some());
+    if let Some(route) = route {
+        route.validate()?;
+    }
+    let route_key = route.map(key).transpose()?;
     let mut offset = 0;
     let mut parts = Vec::new();
     let mut luts = BTreeMap::new();
@@ -167,16 +173,18 @@ pub(super) fn make(
             .filter(|_| offset < LENGTH)
             .map(|id| (id, offset, total.min(LENGTH)));
         let face = font.as_ref().filter(|_| text(shot)).map(|(h, i, _)| (h, i));
+        let span = route.and_then(|r| r.review_span(offset, shot.play_frames(), total));
         let id = key((
             dimensions,
             shot,
             &media[&shot.asset],
             face,
             opening,
+            span.as_ref().map(|s| (&route_key, s)),
             Render::viewfinder(plan, i),
         ))?;
-        parts.push((id, offset));
-        offset += shot.frames;
+        parts.push((id, offset, span));
+        offset += shot.play_frames();
     }
     let audio_inputs = plan
         .audio
@@ -186,6 +194,7 @@ pub(super) fn make(
     let audio = key((
         &plan.audio,
         &plan.sound,
+        crate::timing::Timing::new(plan),
         audio_inputs,
         &layers,
         total,
@@ -199,11 +208,11 @@ pub(super) fn make(
     render.validate_sources(db, plan)?;
     let mut list = String::new();
     let mut pending = BTreeMap::new();
-    for (i, (shot, (id, start))) in plan.shots.iter().zip(&parts).enumerate() {
+    for (i, (shot, (id, start, span))) in plan.shots.iter().zip(&parts).enumerate() {
         let file = format!("{id}.mp4");
         let target = clips.join(&file);
         let path = tmp.join(&file);
-        list.push_str(&format!("file '{file}'\n"));
+        list.push_str(&concat_entry(&file, *start, shot.play_frames()));
         if path.exists() {
             continue;
         }
@@ -215,20 +224,27 @@ pub(super) fn make(
             render.luts = Some(luts[&(shot.asset, name, sha256)].clone());
         }
         let opening = scene.filter(|_| *start < LENGTH);
+        let base = tmp.join(format!("base-{i}.mp4"));
+        let picture = if span.is_some() { &base } else { &path };
         let raw = tmp.join(format!("raw-{i}.mp4"));
         render.segment(
             db,
             shot,
-            if opening.is_some() { &raw } else { &path },
+            if opening.is_some() { &raw } else { picture },
             dimensions,
             &crate::render::Resources {
                 font: font.as_ref().map(|(_, _, f)| f),
                 stills,
+                // Cached shots can later be spliced next to a single-frame cut.
+                short_cuts: true,
             },
             Render::viewfinder(plan, i),
         )?;
         if let Some(scene) = opening {
-            scene.overlay_span(&raw, &path, shot.frames, *start, total)?;
+            scene.overlay_span(&raw, picture, shot.play_frames(), Some((*start, total)))?;
+        }
+        if let (Some(route), Some(span)) = (route, span) {
+            route.overlay_review(picture, &path, shot.play_frames(), span)?;
         }
         pending.insert(path, target);
     }

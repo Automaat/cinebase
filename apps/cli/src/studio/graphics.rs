@@ -216,7 +216,7 @@ impl Scene {
     }
 
     fn overlay(&self, source: &Path, out: &Path, frames: u32) -> Result<()> {
-        self.overlay_span(source, out, frames, 0, frames)
+        self.overlay_span(source, out, frames, None)
     }
 
     pub(super) fn overlay_span(
@@ -224,17 +224,20 @@ impl Scene {
         source: &Path,
         out: &Path,
         frames: u32,
-        start: u32,
-        total: u32,
+        segment: Option<(u32, u32)>,
     ) -> Result<()> {
+        let (start, total) = segment.unwrap_or((0, frames));
         let length = LENGTH.min(total);
         let size = format!("{}x{}", self.background.width(), self.background.height());
         let mut cmd = ffmpeg();
         cmd.args(["-protocol_whitelist","file","-i"]).arg(source)
         .args(["-f","rawvideo","-pix_fmt","rgba","-video_size",&size,"-framerate",&FPS.to_string(),"-i","pipe:0",
         "-filter_complex","[1:v][0:v]scale2ref[art][movie];[movie][art]overlay=eof_action=pass:repeatlast=0[out]",
-        "-map","[out]","-map","0:a:0?","-c:a","copy","-c:v","libx264","-crf","17","-preset","veryfast","-movflags","+faststart","-video_track_timescale","30000"])
-        .arg(out).stdin(Stdio::piped());
+        "-map","[out]","-map","0:a:0?","-c:a","copy","-c:v","libx264","-crf","17","-preset","veryfast","-movflags","+faststart","-video_track_timescale","30000"]);
+        if segment.is_some() {
+            cmd.args(["-bf", "0"]);
+        }
+        cmd.arg(out).stdin(Stdio::piped());
         let mut child = cmd.spawn()?;
         let mut stream = child.stdin.take().unwrap();
         let write = (start..length.min(start + frames))
