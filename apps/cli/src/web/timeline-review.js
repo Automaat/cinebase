@@ -26,7 +26,7 @@ function playbackFrames(shot) {
     : shot.frames;
 }
 
-function reviewPlayer(container, versions, path, notes) {
+function reviewPlayer(container, versions, path, notes, preferences) {
   const pair = element("div", "");
   pair.className = "reviewPair";
   const tracks = versions.map((doc, i) => {
@@ -139,7 +139,7 @@ function reviewPlayer(container, versions, path, notes) {
     }
     message.textContent = "";
     container.append(transport);
-    for (const { base, name, frames, version } of tracks) {
+    for (const [index, { base, name, frames, version }] of tracks.entries()) {
       const url = base + "/notes";
       const box = element("details", "");
       box.open = base === tracks.at(-1).base;
@@ -160,6 +160,10 @@ function reviewPlayer(container, versions, path, notes) {
       notes.attach(box, version, saved, show, pause, () =>
         Math.min(+seek.value, frames - 1),
       );
+      box.append(action("Oceń ujęcie w tej klatce", () => {
+        pause();
+        preferences.focus(versions[index], Math.min(+seek.value, frames - 1));
+      }));
       container.append(box);
     }
   }
@@ -433,7 +437,7 @@ function reviewNotes(path, drafts, onNote) {
   };
 }
 
-function timelineReview(root, path, timeline, onNote, apply) {
+function timelineReview(root, path, timeline, onNote, apply, preferences) {
   if (!reviewDrafts.has(path))
     reviewDrafts.set(path, { notes: new Map(), sending: new Set() });
   const drafts = reviewDrafts.get(path);
@@ -464,7 +468,7 @@ function timelineReview(root, path, timeline, onNote, apply) {
         return toast("Nie udało się odczytać wersji.");
       }
     }
-    stop = reviewPlayer(panel, versions, path, notes);
+    stop = reviewPlayer(panel, versions, path, notes, preferences);
   }
   const buttons = element("div", "");
   buttons.append(action("Odtwórz i oceń", () => open(false)));
@@ -499,6 +503,9 @@ function timelineReview(root, path, timeline, onNote, apply) {
       result.append(
         element("p", compareTimeline(doc, next)),
         element("pre", diff),
+        action("Oceń propozycję agenta", () =>
+          preferences.focus(doc, 0, editorialProposal(doc, next)),
+        ),
         action("Zastosuj poprawkę", () =>
           apply(patch, () => {
             if (instruction && drafts.instruction === instruction) {

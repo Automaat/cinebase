@@ -20,6 +20,15 @@ mod tests;
 pub(in crate::studio) fn routes() -> Router<App> {
     Router::new()
         .route(
+            "/preferences.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../../web/preferences.js"),
+                )
+            }),
+        )
+        .route(
             "/timeline-review.js",
             get(|| async {
                 (
