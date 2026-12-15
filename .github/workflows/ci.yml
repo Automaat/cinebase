@@ -40,6 +40,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
           cargo test --locked -p cinebase render::audio_tests
+          cargo test --locked -p cinebase resolve::tests
           cargo test --locked -p cinebase route_survives_music_and_voice_remixes
           cargo test --locked -p cinebase font_versions_and_safe_edges
           cargo test --locked -p cinebase synthetic_finishing -- --ignored

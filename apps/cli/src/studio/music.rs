@@ -28,7 +28,7 @@ pub(super) fn info(dir: &Path) -> Option<Mix> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
-pub(super) fn tracks(cache: &Path) -> Vec<String> {
+pub(crate) fn tracks(cache: &Path) -> Vec<String> {
     let dir = cache.join("music");
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return vec![];
@@ -217,7 +217,7 @@ fn envelope(plan: &Plan) -> String {
     format!("1-0.72*min(1,{})", ramps.join("+"))
 }
 
-pub(super) fn bed(source: &Path, out: &Path, plan: &Plan, frames: u32) -> Result<()> {
+pub(crate) fn bed(source: &Path, out: &Path, plan: &Plan, frames: u32) -> Result<()> {
     crate::render::require_audio(source, false)?;
     let seconds = f64::from(frames) / f64::from(FPS);
     let mut cmd = ffmpeg();

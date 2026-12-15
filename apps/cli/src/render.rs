@@ -152,6 +152,30 @@ pub(crate) fn concat_entry(file: &str, at: u32, frames: u32) -> String {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Bus {
+    Mix,
+    Dialogue,
+    Ambience,
+    Fx,
+    Music,
+}
+
+pub(crate) fn finished_jpeg(root: &Path, id: i64, digest: &str) -> Result<Vec<u8>> {
+    let source = root.join(format!("{id}.jpg"));
+    let meta = source.symlink_metadata()?;
+    ensure!(
+        root.symlink_metadata()?.is_dir() && meta.is_file() && meta.len() <= 128 * 1024 * 1024,
+        "invalid JPEG source"
+    );
+    let bytes = fs::read(source)?;
+    ensure!(
+        bytes.starts_with(&[255, 216]) && format!("{:x}", Sha256::digest(&bytes)) == digest,
+        "JPEG changed"
+    );
+    Ok(bytes)
+}
+
 impl Render {
     pub(crate) fn viewfinder(plan: &Plan, i: usize) -> bool {
         plan.shots
@@ -206,103 +230,150 @@ impl Render {
     }
 
     pub(crate) fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
-        let mut cmd = ffmpeg();
-        let mut filters = Vec::new();
-        let mut pads = String::new();
-        let timing = crate::timing::Timing::new(plan);
-        for (i, s) in plan.audio.iter().enumerate() {
-            input(&mut cmd, &self.source(s.asset), s.start_ms);
-            let at = timing.frame(s.at_frame);
-            let d = (timing.frame(s.at_frame + s.frames) - at) as f64 / FPS as f64;
-            let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
-            let cleanup = plan.sound.filters(s.speech);
-            let delay = at * SAMPLES;
-            let source_d = s.frames as f64 / FPS as f64;
-            let speed = audio_speed(i, &timing.parts(s.at_frame, s.frames));
-            filters.push(format!("[{i}:a:0]atrim=duration={source_d},asetpts=PTS-STARTPTS,{cleanup}aresample=48000,aformat=channel_layouts=stereo,{speed}volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
-            pads.push_str(&format!("[a{i}]"));
-        }
-        let seconds = total as f64 / FPS as f64;
-        if let Some(path) = &self.music {
-            input(&mut cmd, path, 0);
-            let start = (seconds - 1.2).max(0.);
-            filters.push(format!("[{}:a:0]atrim=duration={seconds},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={start}:d={}[bed]",plan.audio.len(),seconds-start));
-            pads.push_str("[bed]");
-        }
-        let stamps = plan.sound.stamps(&self.cache)?;
-        for layer in &plan.sound.layers {
-            let i = filters.len();
-            let path = self.cache.join("sounds").join(&layer.file);
-            require_audio(&path, true)?;
-            if layer.ambient {
-                cmd.args(["-stream_loop", "-1"]);
-            }
-            cmd.args(["-f", "wav"]);
-            input(&mut cmd, &path, 0);
-            let at = timing.frame(layer.at_frame);
-            let samples = (timing.frame(layer.at_frame + layer.frames) - at) * SAMPLES;
-            let delay = at * SAMPLES;
-            let fade = (samples / 4).min(if layer.ambient { 12000 } else { 240 });
-            filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
-            pads.push_str(&format!("[a{i}]"));
-        }
-        if let Some(voice) = &plan.sound.voice {
-            let i = filters.len();
-            cmd.args(["-f", "wav"]);
-            input(&mut cmd, &voice.path(&self.cache), 0);
-            let start = voice.start_frame * SAMPLES;
-            let end = start + voice.frames * SAMPLES;
-            let delay = voice.at_frame * SAMPLES;
-            let gain = voice.gain_db;
-            let fade_out = end - start - 240;
-            filters.push(format!("[{i}:a:0]atrim=start_sample={start}:end_sample={end},asetpts=N/SR/TB,pan=stereo|c0=c0|c1=c0,volume={gain}dB,afade=t=in:ns=240,afade=t=out:ss={fade_out}:ns=240,adelay={delay}S:all=1[a{i}]"));
-            pads.push_str(&format!("[a{i}]"));
-        }
-        let mut frame = 0;
-        for shot in &plan.shots {
-            if shot.reveal.as_ref().is_some_and(|r| r.shutter) {
-                let i = filters.len();
-                let delay = frame * SAMPLES;
-                filters.push(format!("anoisesrc=color=white:seed=59:r=48000:d=0.11,highpass=f=1800,volume='0.18*(exp(-95*t)+if(gte(t,0.055),exp(-110*(t-0.055)),0))':eval=frame,adelay={delay}S:all=1[click{i}]"));
-                pads.push_str(&format!("[click{i}]"));
-            }
-            frame += shot.play_frames();
-        }
-        let n = filters.len();
-        if n == 0 {
-            filters.push("anullsrc=r=48000:cl=stereo[mix]".into());
+        mix_bus(
+            plan,
+            &self.cache,
+            &dir.join("mix.wav"),
+            total,
+            Bus::Mix,
+            self.music.as_deref(),
+            |id| self.source(id),
+        )
+    }
+}
+
+pub(crate) fn mix_bus(
+    plan: &Plan,
+    cache: &Path,
+    dest: &Path,
+    total: u32,
+    bus: Bus,
+    music: Option<&Path>,
+    source: impl Fn(i64) -> PathBuf,
+) -> Result<()> {
+    let includes = |kind| bus == Bus::Mix || bus == kind;
+    let mut cmd = ffmpeg();
+    let mut filters = Vec::new();
+    let mut pads = String::new();
+    let timing = crate::timing::Timing::new(plan);
+    for s in &plan.audio {
+        if !includes(if s.speech {
+            Bus::Dialogue
         } else {
-            // Pin the sample clock before trimming. loudnorm negotiates 192 kHz upstream.
-            filters.push(format!("{pads}amix=inputs={n}:normalize=0:duration=longest,alimiter=limit=0.94:level=false:latency=true,aformat=sample_rates=48000,apad[mix]"));
+            Bus::Ambience
+        }) {
+            continue;
         }
-        let samples = total * SAMPLES;
-        let master = plan.sound.target_lufs.map_or_else(String::new, |target| {
+        let i = filters.len();
+        input(&mut cmd, &source(s.asset), s.start_ms);
+        let at = timing.frame(s.at_frame);
+        let d = (timing.frame(s.at_frame + s.frames) - at) as f64 / FPS as f64;
+        let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
+        let cleanup = plan.sound.filters(s.speech);
+        let delay = at * SAMPLES;
+        let source_d = s.frames as f64 / FPS as f64;
+        let speed = audio_speed(i, &timing.parts(s.at_frame, s.frames));
+        filters.push(format!("[{i}:a:0]atrim=duration={source_d},asetpts=PTS-STARTPTS,{cleanup}aresample=48000,aformat=channel_layouts=stereo,{speed}volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
+        pads.push_str(&format!("[a{i}]"));
+    }
+    let seconds = total as f64 / FPS as f64;
+    if let Some(path) = music.filter(|_| includes(Bus::Music)) {
+        input(&mut cmd, path, 0);
+        let start = (seconds - 1.2).max(0.);
+        filters.push(format!("[{}:a:0]atrim=duration={seconds},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={start}:d={}[bed]",filters.len(),seconds-start));
+        pads.push_str("[bed]");
+    }
+    let stamps = plan.sound.stamps(cache)?;
+    for layer in &plan.sound.layers {
+        if !includes(if layer.ambient {
+            Bus::Ambience
+        } else {
+            Bus::Fx
+        }) {
+            continue;
+        }
+        let i = filters.len();
+        let path = cache.join("sounds").join(&layer.file);
+        require_audio(&path, true)?;
+        if layer.ambient {
+            cmd.args(["-stream_loop", "-1"]);
+        }
+        cmd.args(["-f", "wav"]);
+        input(&mut cmd, &path, 0);
+        let at = timing.frame(layer.at_frame);
+        let samples = (timing.frame(layer.at_frame + layer.frames) - at) * SAMPLES;
+        let delay = at * SAMPLES;
+        let fade = (samples / 4).min(if layer.ambient { 12000 } else { 240 });
+        filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
+        pads.push_str(&format!("[a{i}]"));
+    }
+    if let Some(voice) = plan
+        .sound
+        .voice
+        .as_ref()
+        .filter(|_| includes(Bus::Dialogue))
+    {
+        let i = filters.len();
+        cmd.args(["-f", "wav"]);
+        input(&mut cmd, &voice.path(cache), 0);
+        let start = voice.start_frame * SAMPLES;
+        let end = start + voice.frames * SAMPLES;
+        let delay = voice.at_frame * SAMPLES;
+        let gain = voice.gain_db;
+        let fade_out = end - start - 240;
+        filters.push(format!("[{i}:a:0]atrim=start_sample={start}:end_sample={end},asetpts=N/SR/TB,pan=stereo|c0=c0|c1=c0,volume={gain}dB,afade=t=in:ns=240,afade=t=out:ss={fade_out}:ns=240,adelay={delay}S:all=1[a{i}]"));
+        pads.push_str(&format!("[a{i}]"));
+    }
+    let mut frame = 0;
+    for shot in &plan.shots {
+        if includes(Bus::Fx) && shot.reveal.as_ref().is_some_and(|r| r.shutter) {
+            let i = filters.len();
+            let delay = frame * SAMPLES;
+            filters.push(format!("anoisesrc=color=white:seed=59:r=48000:d=0.11,highpass=f=1800,volume='0.18*(exp(-95*t)+if(gte(t,0.055),exp(-110*(t-0.055)),0))':eval=frame,adelay={delay}S:all=1[click{i}]"));
+            pads.push_str(&format!("[click{i}]"));
+        }
+        frame += shot.play_frames();
+    }
+    let n = filters.len();
+    if n == 0 {
+        filters.push("anullsrc=r=48000:cl=stereo[mix]".into());
+    } else {
+        // Pin the sample clock before trimming. loudnorm negotiates 192 kHz upstream.
+        filters.push(format!("{pads}amix=inputs={n}:normalize=0:duration=longest,alimiter=limit=0.94:level=false:latency=true,aformat=sample_rates=48000,apad[mix]"));
+    }
+    let samples = total * SAMPLES;
+    let master = plan
+        .sound
+        .target_lufs
+        .filter(|_| bus == Bus::Mix)
+        .map_or_else(String::new, |target| {
             format!(
                 ",loudnorm=I={target}:TP=-2:LRA=9,aresample=48000,apad,atrim=end_sample={samples}"
             )
         });
-        filters.push(format!("[mix]atrim=end_sample={samples}{master}[out]"));
-        cmd.args([
-            "-filter_complex",
-            &filters.join(";"),
-            "-map",
-            "[out]",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-c:a",
-            "pcm_s16le",
-        ])
-        .arg(dir.join("mix.wav"));
-        run(&mut cmd)?;
-        ensure!(
-            plan.sound.stamps(&self.cache)? == stamps,
-            "sound library changed during render"
-        );
-        Ok(())
-    }
+    filters.push(format!("[mix]atrim=end_sample={samples}{master}[out]"));
+    cmd.args([
+        "-filter_complex",
+        &filters.join(";"),
+        "-map",
+        "[out]",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+    ])
+    .arg(dest);
+    run(&mut cmd)?;
+    ensure!(
+        plan.sound.stamps(cache)? == stamps,
+        "sound library changed during render"
+    );
+    Ok(())
+}
 
+impl Render {
     pub(crate) fn segment(
         &self,
         db: &Catalog,
@@ -320,18 +391,7 @@ impl Render {
         if photo {
             let jpg = self.cache.join(format!("{}.jpg", s.asset));
             let path = if let Some(digest) = &s.jpeg_digest {
-                let source = resources.stills.join(format!("{}.jpg", s.asset));
-                let meta = source.symlink_metadata()?;
-                ensure!(
-                    meta.is_file() && meta.len() <= 128 * 1024 * 1024,
-                    "invalid JPEG source"
-                );
-                let bytes = fs::read(source)?;
-                ensure!(
-                    bytes.starts_with(&[255, 216])
-                        && format!("{:x}", Sha256::digest(&bytes)) == *digest,
-                    "JPEG changed"
-                );
+                let bytes = finished_jpeg(resources.stills, s.asset, digest)?;
                 if s.reveal.as_ref().is_some_and(|r| r.exif)
                     && let Some(label) = cinebase_catalog::exposure_label(&bytes)
                 {
