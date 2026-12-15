@@ -7,6 +7,7 @@ mod ideas;
 mod inbox;
 mod lightroom_sync;
 mod music;
+pub(crate) use music::{bed as music_bed, tracks as music_tracks};
 mod photos;
 mod projects;
 mod sound;

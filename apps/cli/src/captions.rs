@@ -140,7 +140,7 @@ fn strip(font: &FontArc, text: &str) -> RgbaImage {
     overlay
 }
 
-fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+pub(crate) fn srt(cards: &[Card]) -> String {
     let mut srt = String::new();
     for (i, c) in cards.iter().enumerate() {
         srt.push_str(&format!(
@@ -151,7 +151,11 @@ fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32
             lines(&c.text).join("\n")
         ));
     }
-    fs::write(dir.join("speech.srt"), srt)?;
+    srt
+}
+
+fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+    fs::write(dir.join("speech.srt"), srt(cards))?;
     fs::write(dir.join("cues.json"), serde_json::to_vec_pretty(cards)?)?;
     composite(dir, vertical, cards, frames, Layout::Strip, |_, text| {
         Ok(text.map_or_else(|| RgbaImage::new(864, 192), |t| strip(font, t)))

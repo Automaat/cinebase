@@ -137,6 +137,32 @@ Preserve the entire output folder. Each OTIO file links to individual rendered s
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
 
+### Private Resolve Studio handoff
+
+Open **Montaż w DaVinci Resolve Studio** below the player to see the command for the selected cut. Run it on the machine with the catalog, cache, FFmpeg and mounted originals. Use a new private destination outside the edit, repository and any served directory.
+
+```sh
+cinebase --db /private/catalog.sqlite resolve /private/cache/edits/v02 /private/cache /private/finish-v02 --trip 1 --source demo=/Volumes/NAS/demo --luts /private/luts
+python3 /private/finish-v02/resolve.py
+```
+
+- Repeat `--source COLLECTION=ROOT` for each video collection, including audio-only sources. The root must reproduce the scanned relative paths. Re-export to a new folder to change mounts. Keep the NAS online for preflight and delivery. The exporter checks file sizes, duration and frame rate, refuses suspected variable-rate media and validates any `CACHE/ID.mp4` proxy. Verify original checksums before export. The bundle records SHA-256 from export time onward.
+- Use `--trip` for corrected day and event bins. Unmatched assets go into Undated / Unassigned. Full photo reveals require the exact `CACHE/finishes/ID.jpg` and plan digest. Other photos use the render cache or indexed preview. The bundle contains metadata-free PNGs. It never needs a RAW file. Keep the whole bundle private, including its NAS paths, proxy paths, titles, audio, subtitles and LUTs.
+- Supply the same `--music` file used for a CLI render. The plan does not record that argument. Studio music and vlog revisions use the track named in their sidecar. Check the returned `music` flag. The four stereo 48 kHz stems start at frame zero and run for the whole cut, including silent tracks. Dialogue includes speech and voice-over. Ambience includes other camera audio and looping beds. FX includes one-shots and shutter sounds. Each stem uses its own limiter. Recheck master loudness against the original `mix.wav`.
+- Both new OTIO files use 30 fps, source trims with the remaining media available as handles, shot markers and four audio tracks. The original cut still contains the baked reference OTIOs and mix. Use these if the editor cannot import source trims, effects or metadata. Keep relative files beside their timeline.
+
+Running `resolve.py` without arguments checks the bundle and exact sample counts offline. To try the bridge, install Resolve Studio and Python 3.11 or newer. In Resolve preferences, enable local external scripting only. Follow the installed Developer/Scripting README for `RESOLVE_SCRIPT_API`, `RESOLVE_SCRIPT_LIB` and the Modules directory on `PYTHONPATH`. Use a separate test library and synthetic media first. Close every project and stay in Project Manager. Run one command, inspect the new project, then close it before starting the other orientation.
+
+```sh
+python3 /private/finish-v02/resolve.py --create-new landscape
+python3 /private/finish-v02/resolve.py --create-new vertical
+```
+
+- Each invocation creates a uniquely named project and checks its identity before changes. Avoid switching projects during import. A rejected operation stops the script and can leave an incomplete new project. It never loads, deletes or retries an existing project.
+- Compare the 3840 × 2160 or 2160 × 3840 timeline with the corresponding preview. Check frame zero, every cut, final frame, source handles, proxy links, audio sync and visible crop. Disable proxies for 4K output and confirm Resolve uses the NAS originals. Source and still resolution limit detail.
+- The bridge sets editable fit or fill, initial focus and a first-node CDL approximation of exposure and RGB gains. Use the markers and `handoff.json` to recreate animated pans, zooms, stabilization, titles, fades, viewfinder and Log preview. Apply the verified grade cubes manually before the CDL. Place imported `speech.srt` at the timeline start on a subtitle track. Compare the grade on a calibrated display.
+- `cargo test --locked -p cinebase resolve::tests` with FFmpeg and Python exercises synthetic timings, missing media, both orientations and a simulated Resolve API. A live import still requires Resolve Studio. The offline checks do not certify SDK behavior.
+
 ## Studio projects
 
 - Open a trip and use **Materiały** for browsing and search. Use **Wybór** to compare suggested takes or manage named selections. For trip 1 the direct links are `/#trip-1`, `/#trip-1/selects`, `/#trip-1/boards` and `/#trip-1/projects`.

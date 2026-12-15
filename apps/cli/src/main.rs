@@ -11,6 +11,7 @@ mod lightroom;
 mod mcp;
 mod propose;
 mod render;
+mod resolve;
 mod review;
 mod sound;
 mod studio;
@@ -78,6 +79,8 @@ enum Command {
     Reframe(framing::Reframe),
     /// Render two previews and editable timelines offline
     Render(render::Render),
+    /// Export a private, source-linked Resolve handoff from a rendered cut
+    Resolve(resolve::Export),
     /// Print edited speech cues, or burn them into a new vertical copy with --font
     Captions(captions::Captions),
     /// Inspect timed speech and scene suggestions
@@ -209,6 +212,9 @@ fn main() -> Result<()> {
     if let Command::Studio(options) = args.command {
         return studio::serve(args.db, options);
     }
+    if let Command::Resolve(options) = args.command {
+        return print_json(options.run(&Catalog::read_view(&args.db)?)?);
+    }
     let mut db = Catalog::open(&args.db).context("open local catalog")?;
     match args.command {
         Command::Scan {
@@ -316,7 +322,11 @@ fn main() -> Result<()> {
             model.as_deref(),
             &mut lightroom::Seen::default(),
         )?),
-        Command::Studio(_) | Command::Mcp { .. } | Command::Backup(_) | Command::Restore { .. } => {
+        Command::Resolve(_)
+        | Command::Studio(_)
+        | Command::Mcp { .. }
+        | Command::Backup(_)
+        | Command::Restore { .. } => {
             unreachable!()
         }
         Command::Import { collection } => {

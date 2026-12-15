@@ -693,6 +693,21 @@ body:has(dialog[open]) {
   padding: 8px;
   text-decoration: none;
 }
+#resolveHelp {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+#resolveHelp summary {
+  padding-block: 10px;
+  color: var(--gold);
+  cursor: pointer;
+}
+#resolveCommand {
+  display: block;
+  padding: 10px;
+  background: var(--bg);
+  user-select: all;
+}
 #insights summary {
   color: var(--gold);
   cursor: pointer;
