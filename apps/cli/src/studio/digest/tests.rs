@@ -39,7 +39,11 @@ fn rejects_remote_endpoints_and_observes_quiet_boundaries() {
 fn daily_delivery_retries_and_resumes_without_private_data() -> Result<()> {
     let (_dir, mut app) = test_studio();
     let db = Catalog::open(&app.path)?;
-    assert!(matches!(tick(&app, &db, &at(12))?, Delivery::Disabled));
+    let mut pending = PendingReceipt::default();
+    assert!(matches!(
+        tick(&app, &db, &at(12), &mut pending)?,
+        Delivery::Disabled
+    ));
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let target = format!("{}/test", listener.local_addr()?.port());
@@ -48,10 +52,21 @@ fn daily_delivery_retries_and_resumes_without_private_data() -> Result<()> {
         .options
         .notifications
         .push_ntfy = Some(target.parse().unwrap());
-    assert!(matches!(tick(&app, &db, &at(12))?, Delivery::Waiting));
+    assert!(matches!(
+        tick(&app, &db, &at(12), &mut pending)?,
+        Delivery::Waiting
+    ));
     db.inbox_health("card", false)?;
-    assert!(matches!(tick(&app, &db, &at(6))?, Delivery::Quiet));
-    let send = |db: &Catalog, time: &ZonedDateTime, status: &str| {
+    assert!(matches!(
+        tick(&app, &db, &at(6), &mut pending)?,
+        Delivery::Quiet
+    ));
+    Arc::get_mut(&mut app).unwrap().options.backups.backup_dir = Some(_dir.path().join("backups"));
+    app.backup
+        .lock()
+        .unwrap()
+        .finish(Err(anyhow::anyhow!("publish failed")));
+    let send = |db: &Catalog, time: &ZonedDateTime, status: &str, pending: &mut PendingReceipt| {
         std::thread::scope(|scope| {
             let response = scope.spawn(|| {
                 let start = std::time::Instant::now();
@@ -89,19 +104,58 @@ fn daily_delivery_retries_and_resumes_without_private_data() -> Result<()> {
                 )
                 .unwrap();
             });
-            let result = tick(&app, db, time);
+            let result = tick(&app, db, time, pending);
             response.join().unwrap();
             result
         })
     };
-    assert!(send(&db, &at(7), "503 Unavailable").is_err());
-    send(&db, &at(8), "200 OK")?;
+    assert!(matches!(
+        send(&db, &at(7), "503 Unavailable", &mut pending)?,
+        Delivery::Failed
+    ));
+    let readonly = Catalog::read_only(&app.path)?;
+    assert!(matches!(
+        send(&readonly, &at(8), "200 OK", &mut pending)?,
+        Delivery::Unsaved
+    ));
+    for hour in 9..=11 {
+        assert!(matches!(
+            tick(&app, &readonly, &at(hour), &mut pending)?,
+            Delivery::Unsaved
+        ));
+        assert!(listener.accept().is_err());
+    }
+    assert!(matches!(
+        tick(&app, &db, &at(12), &mut pending)?,
+        Delivery::Sent
+    ));
+    assert!(pending.0.is_none());
     drop(db);
     let reopened = Catalog::open(&app.path)?;
-    assert!(matches!(tick(&app, &reopened, &at(9))?, Delivery::Sent));
+    *app.backup.lock().unwrap() = Default::default();
+    app.backup.lock().unwrap().begin(None);
+    assert!(matches!(
+        tick(&app, &reopened, &at(13), &mut pending)?,
+        Delivery::Waiting
+    ));
+    app.backup
+        .lock()
+        .unwrap()
+        .finish(Err(anyhow::anyhow!("publish failed")));
+    assert!(matches!(
+        tick(&app, &reopened, &at(14), &mut pending)?,
+        Delivery::Sent
+    ));
+    assert!(listener.accept().is_err());
     reopened.inbox_health("card", true)?;
-    send(&reopened, &at(10), "200 OK")?;
-    send(&reopened, &at(10).tomorrow()?, "200 OK")?;
+    assert!(matches!(
+        send(&reopened, &at(15), "200 OK", &mut pending)?,
+        Delivery::Sent
+    ));
+    assert!(matches!(
+        send(&reopened, &at(15).tomorrow()?, "200 OK", &mut pending)?,
+        Delivery::Sent
+    ));
     Ok(())
 }
 

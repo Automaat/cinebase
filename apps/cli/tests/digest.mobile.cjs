@@ -61,6 +61,13 @@ test("mobile trip inbox survives disconnection and refreshes on resume", async (
     await card.getByText("dzisiaj: 25", { exact: false }).waitFor();
     assert.doesNotMatch(await card.innerText(), /Podłącz ponownie/);
     assert.match(await page.locator("#digestStatus").innerText(), /Studio ponowi próbę/);
+    fixture.delivery = "unsaved";
+    await resume();
+    await page.getByText("Studio ponowi zapis potwierdzenia", { exact: false }).waitFor();
+    assert.doesNotMatch(await page.locator("#digestStatus").innerText(), /ntfy/);
+    fixture.delivery = "unavailable";
+    await resume();
+    await page.getByText("Sprawdź czas systemowy", { exact: false }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

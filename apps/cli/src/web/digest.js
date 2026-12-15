@@ -62,6 +62,8 @@ function initDigest() {
     quiet: "Cisza nocna. Powiadomienia wstrzymane.",
     sent: "Powiadomienie przekazane do ntfy.",
     failed: "Brak potwierdzenia z ntfy. Studio ponowi próbę.",
+    unsaved: "Powiadomienie wysłane. Studio ponowi zapis potwierdzenia. Sprawdź wolne miejsce i dostęp do katalogu.",
+    unavailable: "Nie można przygotować powiadomienia. Sprawdź czas systemowy i dostęp do katalogu.",
   };
   let request, snapshot;
   async function refresh() {

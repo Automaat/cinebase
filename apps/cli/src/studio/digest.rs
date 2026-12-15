@@ -80,6 +80,8 @@ pub(super) enum Delivery {
     Quiet,
     Sent,
     Failed,
+    Unsaved,
+    Unavailable,
 }
 
 fn day(db: &Catalog, now: &ZonedDateTime) -> Result<BTreeMap<String, Imports>> {
@@ -179,11 +181,35 @@ impl Relay {
     }
 }
 
-fn tick(app: &App, db: &Catalog, now: &ZonedDateTime) -> Result<Delivery> {
+#[derive(Default)]
+struct PendingReceipt(Option<(String, String)>);
+
+impl PendingReceipt {
+    fn flush(&mut self, db: &Catalog) -> bool {
+        if let Some((destination, fingerprint)) = &self.0
+            && db.record_notification(destination, fingerprint).is_err()
+        {
+            eprintln!("Studio push: delivered, cannot save receipt to catalog");
+            return false;
+        }
+        self.0 = None;
+        true
+    }
+}
+
+fn tick(
+    app: &App,
+    db: &Catalog,
+    now: &ZonedDateTime,
+    pending: &mut PendingReceipt,
+) -> Result<Delivery> {
     let config = &app.options.notifications;
     let Some(relay) = &config.push_ntfy else {
         return Ok(Delivery::Disabled);
     };
+    if !pending.flush(db) {
+        return Ok(Delivery::Unsaved);
+    }
     if config
         .quiet_hours
         .unwrap_or(Quiet(22, 7))
@@ -196,28 +222,31 @@ fn tick(app: &App, db: &Catalog, now: &ZonedDateTime) -> Result<Delivery> {
         .backup
         .lock()
         .map_err(|_| anyhow::anyhow!("backup unavailable"))?
-        .report();
+        .notification_state();
     // Wait for the first health check instead of publishing restart transients.
     if app
         .options
         .inbox
         .iter()
         .any(|s| imports.get(&s.collection).and_then(|i| i.online).is_none())
-        || (app.options.backups.backup_dir.is_some() && backup["enabled"] != true)
+        || (app.options.backups.backup_dir.is_some() && backup.is_none())
     {
         return Ok(Delivery::Waiting);
     }
-    let snapshot = (
-        now.date().to_string(),
-        imports,
-        &backup["failed"],
-        &backup["lastSuccess"],
-    );
+    let (failed, last) = backup.unwrap_or_default();
+    let snapshot = (now.date().to_string(), imports, failed, last);
     let fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&snapshot)?));
     let destination = format!("{:x}", Sha256::digest(&relay.0));
     if db.notification_receipt(&destination)?.as_ref() != Some(&fingerprint) {
-        relay.send()?;
-        db.record_notification(&destination, &fingerprint)?;
+        if relay.send().is_err() {
+            // Transport errors can include the private topic in the URL.
+            eprintln!("Studio push: local relay did not confirm delivery");
+            return Ok(Delivery::Failed);
+        }
+        pending.0 = Some((destination, fingerprint));
+        if !pending.flush(db) {
+            return Ok(Delivery::Unsaved);
+        }
     }
     Ok(Delivery::Sent)
 }
@@ -243,11 +272,22 @@ pub(super) fn start(app: &App) -> Result<()> {
         .name("notifications".into())
         .spawn(move || {
             let _lock = lock;
+            let mut pending = PendingReceipt::default();
             loop {
                 let result = TimeZone::try_system()
                     .map_err(anyhow::Error::from)
-                    .and_then(|tz| tick(&worker, &db, &ZonedDateTime::new(Timestamp::now(), tz)));
-                *worker.delivery.lock().unwrap() = result.unwrap_or(Delivery::Failed);
+                    .and_then(|tz| {
+                        tick(
+                            &worker,
+                            &db,
+                            &ZonedDateTime::new(Timestamp::now(), tz),
+                            &mut pending,
+                        )
+                    });
+                *worker.delivery.lock().unwrap() = result.unwrap_or_else(|_| {
+                    eprintln!("Studio push: cannot read local time or catalog state");
+                    Delivery::Unavailable
+                });
                 std::thread::sleep(Duration::from_secs(60));
             }
         })?;
