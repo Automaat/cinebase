@@ -1,5 +1,6 @@
 use crate::{
     edit::{FPS, Look, Plan, Shot},
+    sound::SAMPLES,
     timeline, titles,
 };
 use ab_glyph::FontArc;
@@ -157,13 +158,9 @@ impl Render {
             input(&mut cmd, &self.source(s.asset), s.start_ms);
             let d = s.frames as f64 / FPS as f64;
             let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
-            let speech = if s.speech {
-                "highpass=f=90,loudnorm=I=-16:LRA=8:TP=-2,"
-            } else {
-                ""
-            };
-            let delay = s.at_frame * 1600;
-            filters.push(format!("[{i}:a:0]atrim=duration={d},asetpts=PTS-STARTPTS,{speech}aresample=48000,aformat=channel_layouts=stereo,volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
+            let cleanup = plan.sound.filters(s.speech);
+            let delay = s.at_frame * SAMPLES;
+            filters.push(format!("[{i}:a:0]atrim=duration={d},asetpts=PTS-STARTPTS,{cleanup}aresample=48000,aformat=channel_layouts=stereo,volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
             pads.push_str(&format!("[a{i}]"));
         }
         let seconds = total as f64 / FPS as f64;
@@ -173,13 +170,34 @@ impl Render {
             filters.push(format!("[{}:a:0]atrim=duration={seconds},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={start}:d={}[bed]",plan.audio.len(),seconds-start));
             pads.push_str("[bed]");
         }
+        let stamps = plan.sound.stamps(&self.cache)?;
+        for layer in &plan.sound.layers {
+            let i = filters.len();
+            if layer.ambient {
+                cmd.args(["-stream_loop", "-1"]);
+            }
+            cmd.args(["-f", "wav"]);
+            input(&mut cmd, &self.cache.join("sounds").join(&layer.file), 0);
+            let samples = layer.frames * SAMPLES;
+            let delay = layer.at_frame * SAMPLES;
+            let fade = (samples / 4).min(if layer.ambient { 12000 } else { 240 });
+            filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
+            pads.push_str(&format!("[a{i}]"));
+        }
         let n = filters.len();
         if n == 0 {
             filters.push("anullsrc=r=48000:cl=stereo[mix]".into());
         } else {
-            filters.push(format!("{pads}amix=inputs={n}:normalize=0:duration=longest,alimiter=limit=0.94:level=false:latency=true,apad[mix]"));
+            // Pin the sample clock before trimming. loudnorm negotiates 192 kHz upstream.
+            filters.push(format!("{pads}amix=inputs={n}:normalize=0:duration=longest,alimiter=limit=0.94:level=false:latency=true,aformat=sample_rates=48000,apad[mix]"));
         }
-        filters.push(format!("[mix]atrim=end_sample={}[out]", total * 1600));
+        let samples = total * SAMPLES;
+        let master = plan.sound.target_lufs.map_or_else(String::new, |target| {
+            format!(
+                ",loudnorm=I={target}:TP=-2:LRA=9,aresample=48000,apad,atrim=end_sample={samples}"
+            )
+        });
+        filters.push(format!("[mix]atrim=end_sample={samples}{master}[out]"));
         cmd.args([
             "-filter_complex",
             &filters.join(";"),
@@ -193,7 +211,12 @@ impl Render {
             "pcm_s16le",
         ])
         .arg(dir.join("mix.wav"));
-        run(&mut cmd)
+        run(&mut cmd)?;
+        ensure!(
+            plan.sound.stamps(&self.cache)? == stamps,
+            "sound library changed during render"
+        );
+        Ok(())
     }
 
     fn segment(
@@ -436,6 +459,9 @@ fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
     }
     chain
 }
+#[cfg(test)]
+mod audio_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

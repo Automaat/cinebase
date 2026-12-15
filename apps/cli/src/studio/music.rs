@@ -231,82 +231,146 @@ pub(super) fn bed(source: &Path, out: &Path, plan: &Plan, frames: u32) -> Result
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     source: String,
+    #[serde(default)]
     track: String,
+    sound: Option<crate::sound::Finish>,
+    handles: Option<super::sound::Handles>,
 }
 
 pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> Web<Json<Value>> {
     let db_path = app.path.clone();
+    let render_db = db_path.clone();
     let cache = direction::cache(&app)?.to_owned();
-    let (id, plan, track, cfg, cues) = tokio::task::spawn_blocking(move || -> Web<_> {
-        let file = cut_file(&cache, &data.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
-        if data.source.starts_with("music-")
-            || data.source.starts_with("graphics-")
-            || !tracks(&cache).contains(&data.track)
-        {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        let track = cache.join("music").join(&data.track);
-        let stamp = track.metadata().map_err(failed)?;
-        let plan: Plan =
-            serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
-        let config = fs::read(cache.join("director.json")).map_err(failed)?;
-        let cfg: Config = serde_json::from_slice(&config).map_err(failed)?;
-        let cues = if let Some(srt) = cut_file(&cache, &data.source, "speech.srt") {
-            let path = srt.with_file_name("cues.json");
-            if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-                return Err(StatusCode::CONFLICT);
+    let (id, plan, track, cfg, cues, stamps, align_picture) =
+        tokio::task::spawn_blocking(move || -> Web<_> {
+            let file = cut_file(&cache, &data.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
+            let align_picture = data.sound.is_none() && data.handles.is_none();
+            if data.source.starts_with("music-")
+                || data.source.starts_with("graphics-")
+                || (align_picture && data.track.is_empty())
+            {
+                return Err(StatusCode::BAD_REQUEST);
             }
-            Some(fs::read(path).map_err(failed)?)
-        } else {
-            None
-        };
-        let hash = direction::digest(&(
-            "music-v1",
-            &data.source,
-            &data.track,
-            stamp.len(),
-            stamp.modified().map_err(failed)?,
-            &plan,
-            &config,
-            &cues,
-        ))?;
-        Ok((
-            format!("music-{hash}"),
-            plan,
-            (data, track, stamp),
-            cfg,
-            cues,
-        ))
-    })
-    .await
-    .map_err(failed)??;
+            let mut name = data.track;
+            if name.is_empty()
+                && let Some(file) = cut_file(&cache, &data.source, "vlog.json")
+            {
+                let vlog: Value =
+                    serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
+                name = vlog["track"].as_str().unwrap_or_default().to_owned();
+            }
+            let track = if name.is_empty() {
+                None
+            } else {
+                if !tracks(&cache).contains(&name) {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+                let path = cache.join("music").join(&name);
+                let stamp = path.symlink_metadata().map_err(failed)?;
+                Some((path, stamp.len(), stamp.modified().map_err(failed)?))
+            };
+            let mut plan: Plan =
+                serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
+            let db = Catalog::read_view(&db_path).map_err(failed)?;
+            let total = plan.validate(&db).map_err(failed)?;
+            if let Some(handles) = data.handles {
+                handles
+                    .extend(&mut plan, total)
+                    .map_err(|_| StatusCode::BAD_REQUEST)?;
+            }
+            if let Some(sound) = data.sound {
+                plan.sound = sound;
+            }
+            plan.validate(&db).map_err(|_| StatusCode::BAD_REQUEST)?;
+            let stamps = plan
+                .sound
+                .stamps(&cache)
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            let config = fs::read(cache.join("director.json")).map_err(failed)?;
+            let cfg: Config = serde_json::from_slice(&config).map_err(failed)?;
+            let cues = if let Some(srt) = cut_file(&cache, &data.source, "speech.srt") {
+                let path = srt.with_file_name("cues.json");
+                if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                    return Err(StatusCode::CONFLICT);
+                }
+                Some(fs::read(path).map_err(failed)?)
+            } else {
+                None
+            };
+            let hash = if align_picture
+                && plan.sound.is_empty()
+                && let Some((_, len, time)) = &track
+            {
+                direction::digest(&(
+                    "music-v1",
+                    &data.source,
+                    &name,
+                    len,
+                    time,
+                    &plan,
+                    &config,
+                    &cues,
+                ))?
+            } else {
+                direction::digest(&(
+                    "music-v2",
+                    &data.source,
+                    &name,
+                    track.as_ref().map(|(_, len, time)| (len, time)),
+                    &stamps,
+                    align_picture,
+                    &plan,
+                    &config,
+                    &cues,
+                ))?
+            };
+            Ok((
+                format!("music-{hash}"),
+                plan,
+                (data.source, name, track),
+                cfg,
+                cues,
+                stamps,
+                align_picture,
+            ))
+        })
+        .await
+        .map_err(failed)??;
     let slug = id.clone();
     direction::schedule(app, id, move |cache| {
-        let db = Catalog::read_view(&db_path)?;
-        let (request, path, stamp) = track;
+        let db = Catalog::read_view(&render_db)?;
+        let (source, name, track) = track;
         let mut plan = plan;
         let total = plan.validate(&db)?;
-        let grid = analyze(&path)?;
+        let grid = track
+            .as_ref()
+            .filter(|_| align_picture)
+            .map(|(path, ..)| analyze(path))
+            .transpose()?
+            .flatten();
         let aligned = grid.as_ref().map_or(0, |g| align(&mut plan, g));
         ensure!(plan.validate(&db)? == total, "timing changed");
         let meta = Mix {
-            source: request.source,
-            track: request.track,
+            source,
+            track: name,
             bpm: grid.map(|g| g.bpm),
             aligned,
-            ducked: plan.audio.iter().any(|a| a.speech),
+            ducked: track.is_some() && plan.audio.iter().any(|a| a.speech),
         };
         let root = cache.join("edits");
         let stage = tempfile::tempdir_in(&root)?;
-        let music = stage.path().join("bed.wav");
-        bed(&path, &music, &plan, total)?;
-        let current = path.symlink_metadata()?;
-        ensure!(
-            current.is_file()
-                && current.len() == stamp.len()
-                && current.modified()? == stamp.modified()?,
-            "track changed during render"
-        );
+        let music = if let Some((path, len, modified)) = track {
+            let music = stage.path().join("bed.wav");
+            bed(&path, &music, &plan, total)?;
+            let current = path.symlink_metadata()?;
+            ensure!(
+                current.is_file() && current.len() == len && current.modified()? == modified,
+                "track changed during render"
+            );
+            Some(music)
+        } else {
+            None
+        };
         let title = format!("♫ {}", plan.name);
         if title.len() <= 200 {
             plan.name = title
@@ -330,11 +394,12 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             masters: None,
             font: Some(cfg.caption_font.clone()),
             face: cfg.caption_face,
-            music: Some(music),
+            music,
             luts,
             hd: false,
         }
         .render(&db)?;
+        ensure!(plan.sound.stamps(cache)? == stamps, "sound library changed");
         if let Some(bytes) = cues {
             let file = stage.path().join("cues.json");
             fs::write(&file, bytes)?;
@@ -397,6 +462,26 @@ mod tests {
         p.audio[0].speech = false;
         assert_eq!(envelope(&p), "1");
     }
+    #[test]
+    fn duck_over_extended_speech_and_keep_legacy_requests() {
+        let legacy: Request =
+            serde_json::from_value(serde_json::json!({"source":"demo","track":"bed.wav"})).unwrap();
+        assert!(legacy.sound.is_none() && legacy.handles.is_none());
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "source":"demo","track":"bed.wav","sound":{"isolate":true},
+            "handles":{"event":0,"lead":15,"tail":30}
+        }))
+        .unwrap();
+        let mut plan = plan();
+        plan.audio[0].at_frame = 30;
+        plan.audio[0].frames = 60;
+        request.handles.unwrap().extend(&mut plan, 180).unwrap();
+        assert_eq!(
+            envelope(&plan),
+            "1-0.72*min(1,clip(min((t+0.18-0.5)/0.18,(4+0.45-t)/0.45),0,1))"
+        );
+    }
+
     #[test]
     fn skip_unsafe_edits() {
         for n in 0..4 {

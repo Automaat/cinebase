@@ -84,7 +84,7 @@ fn project(sound: &Sound, cue: &Cue, cards: &mut Vec<Card>) {
     }
 }
 
-fn timeline(db: &Catalog, plan: &Plan) -> Result<Vec<Card>> {
+pub(crate) fn timeline(db: &Catalog, plan: &Plan) -> Result<Vec<Card>> {
     let mut cards = Vec::new();
     for sound in plan.audio.iter().filter(|s| s.speech) {
         for cue in db.speech(sound.asset)? {

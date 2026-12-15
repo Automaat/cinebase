@@ -5,6 +5,7 @@ mod lightroom_sync;
 mod music;
 mod photos;
 mod projects;
+mod sound;
 mod styles;
 use crate::{
     lightroom,
@@ -549,6 +550,7 @@ fn router(app: App) -> Router {
         )
         .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
+        .route("/api/sound/{slug}", get(sound::options))
         .route(
             "/api/vlog",
             post(direction::vlog::create).layer(DefaultBodyLimit::max(16 * 1024)),

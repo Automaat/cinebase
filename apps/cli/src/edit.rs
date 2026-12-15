@@ -18,6 +18,8 @@ pub struct Plan {
     pub shots: Vec<Shot>,
     #[serde(default)]
     pub audio: Vec<Sound>,
+    #[serde(default, skip_serializing_if = "crate::sound::Finish::is_empty")]
+    pub sound: crate::sound::Finish,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Default, Clone)]
@@ -188,6 +190,7 @@ impl Plan {
             total += s.frames;
         }
         ensure!(total <= 18000, "maximum preview is ten minutes");
+        self.sound.validate(total)?;
         for a in &self.audio {
             ensure!(
                 !check_range(db, a.asset, a.start_ms, a.frames)?
@@ -277,6 +280,7 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
         name: o.name,
         shots: Vec::new(),
         audio: Vec::new(),
+        sound: Default::default(),
     };
     let mut at = 0;
     for pick in picks {
