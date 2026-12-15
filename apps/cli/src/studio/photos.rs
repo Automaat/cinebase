@@ -357,6 +357,7 @@ fn render(
         face: 0,
         music: None,
         luts: lut.and_then(|p| p.parent().map(|p| p.to_owned())),
+        finish: true,
         hd: true,
     }
     .render(db)

@@ -30,6 +30,8 @@ private/
 *.[gG][pP][xX]
 *.[tT][cC][xX]
 *.[fF][iI][tT]
+*.[cC][uU][bB][eE]
+finishing.json
 *.wav
 *.wav.json
 *.bin

@@ -348,6 +348,8 @@ fn prepare(app: &App, input: &Input) -> Web<Job> {
         .unwrap_or_default();
     let (mut plan, chapters) = assemble(input, &days, &look);
     let tracked = tracking::apply(&mut plan, &app.tracks, None);
+    let overrides = crate::finishing::load(cache).map_err(failed)?;
+    crate::finishing::attach(&db, cache, &mut plan, &overrides).map_err(failed)?;
     let frames = plan.validate(&db).map_err(failed)?;
     if frames < 60 * FPS {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -412,6 +414,7 @@ impl Job {
                 .luts
                 .get(&self.collection)
                 .and_then(|p| p.parent().map(Path::to_owned)),
+            finish: false,
             hd: false,
         }
         .render(&self.db)?;

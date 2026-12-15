@@ -58,6 +58,7 @@ impl Config {
                 .luts
                 .get(collection)
                 .and_then(|p| p.parent().map(|p| p.to_owned())),
+            finish: false,
             hd: false,
         }
         .render(db)?;
@@ -257,6 +258,7 @@ pub(super) fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
         start_ms,
         frames,
         look,
+        finish: None,
         focus_x: 0.5,
         focus_y: 0.5,
         pan: vec![],
@@ -384,12 +386,14 @@ fn generate(app: &App, id: i64) -> Result<()> {
     ensure!(root.symlink_metadata()?.is_dir(), "invalid edits folder");
     let stage = tempfile::tempdir_in(&root)?;
     let mut outputs = vec![];
+    let overrides = crate::finishing::load(cache)?;
     for (v, opening) in ['a', 'b', 'c'].into_iter().zip(variants) {
         let slug = slug(id, v);
         let output = stage.path().join(&slug);
         ensure!(!root.join(&slug).try_exists()?, "existing edit");
         plan.name = format!("{} · {}", b.title, v.to_ascii_uppercase());
         plan.shots[0] = opening;
+        crate::finishing::attach(&db, cache, &mut plan, &overrides)?;
         cfg.render(&db, &b.collection, &plan, cache, &output, None)?;
         outputs.push((output, root.join(slug)));
     }
