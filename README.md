@@ -29,6 +29,8 @@ Open the HTML file locally. Each tile contains an inline JPEG and the relative p
 
 ## First cuts
 
+Follow the [reel and chaptered vlog runbook](TRAVEL.md) to test the complete workflow with synthetic footage or prepare a private pilot. Open **Projekty → Rolka i vlog** to check proxies, resume projects and review finished movies.
+
 [Build a private edit](EDITING.md) with local speech cues, scene suggestions, ordered selections, animated stills, independent audio, vertical and landscape renders and an OpenTimelineIO bundle. Studio can play finished previews and select spoken ranges. [Direct a story](EDITING.md#direct-a-story) from spoken topics, score cutaways, assign local camera LUTs and refine portrait framing.
 
 Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, make a captioned photo reveal or export an ordered 4:5 carousel.

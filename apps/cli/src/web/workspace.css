@@ -407,10 +407,30 @@ main,
 #projectStatus:not(:empty) {
   margin: 12px 0;
 }
+#journeySteps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#journeySteps section {
+  padding: 14px;
+  background: var(--panel);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+#journeySteps button, #journeyRefresh {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  margin: 4px 6px 0 0;
+}
+#journey,
 #publications,
 #slate {
   margin: 14px 0;
 }
+#journey summary,
 #publications summary,
 #slate summary {
   cursor: pointer;

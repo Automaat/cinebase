@@ -38,7 +38,9 @@ jobs:
           CINEBASE_TEST_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core lsof
+          cargo build --locked -p cinebase
+          python3 apps/cli/tests/travel_workflow.py target/debug/cinebase "$CINEBASE_TEST_FONT"
           cargo test --locked -p cinebase render::audio_tests
           cargo test --locked -p cinebase resolve::tests
           cargo test --locked -p cinebase route_survives_music_and_voice_remixes

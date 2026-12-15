@@ -17,7 +17,7 @@ function studio() {
     };
   }
   const $ = id => elements[id] ??= element(id);
-  const state = { trip: { id: 1 }, items: [{ id: 3, duration: 3000 }] };
+  const state = { projects: true, trip: { id: 1 }, items: [{ id: 3, duration: 3000 }] };
   const writes = [];
   const context = {
     $, state, element, inTrip: () => true, tripImage: () => element("img"),

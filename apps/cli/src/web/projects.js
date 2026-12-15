@@ -164,12 +164,12 @@ function showAlbum(a) {
   $("albumReview").showModal();
 }
 let slateRequest = 0;
-async function loadSlate() {
+async function loadSlate(format) {
   const trip = state.trip?.id;
   const request = ++slateRequest;
   const grid = $("slateGrid");
   const status = $("slateStatus");
-  const current = () => trip === state.trip?.id && request === slateRequest;
+  const current = () => trip === state.trip?.id && request === slateRequest && state.projects;
   grid.replaceChildren();
   if (!trip || !$("slate").open) return;
   status.textContent = "Dobieram ujęcia z wydarzeń…";
@@ -238,16 +238,91 @@ async function loadSlate() {
       approve.disabled = story.beats.some(b => !items.has(b.asset));
       card.append(approve);
       grid.append(card);
+      if (format && story.format === format) {
+        card.open = true;
+        heading.focus();
+        heading.scrollIntoView();
+      }
     }
+    if (format && !stories.some((s) => s.format === format))
+      status.textContent = format === "vlog"
+        ? "Brak propozycji vloga. Sprawdź, czy masz co najmniej dwa nagrania z różnych wydarzeń."
+        : "Brak propozycji rolki. Sprawdź nagrania i wybór ujęć.";
   } catch {
     if (current()) status.textContent = "Nie udało się pobrać planu. Otwórz go ponownie.";
   }
+}
+
+let requestedStory;
+function showJourney(entries) {
+  const steps = $("journeySteps");
+  steps.replaceChildren();
+  function step(label, hint) {
+    const box = element("section", "");
+    box.append(element("strong", label), element("p", hint));
+    steps.append(box);
+    return box;
+  }
+  const videos = state.items.filter((item) => item.kind === "video");
+  const available = new Set(state.playable);
+  const ready = videos.filter((item) => available.has(item.id)).length;
+  const sources = step(
+    "1 · Materiały",
+    !videos.length
+      ? "Dodaj nagrania do wyjazdu. Sprawdź przypisanie źródeł i import."
+      : ready < videos.length
+        ? "Brakuje kopii podglądowych. Sprawdź import i uzupełnij pamięć podręczną na komputerze."
+        : "Sprawdź kolejność nagrań. Do vloga z rozdziałami wybierz co najmniej dwa wydarzenia.",
+  );
+  sources.append(
+    action("Skrzynka wyjazdów", () => {
+      $("tripDigest").open = true;
+      $("tripDigest").scrollIntoView();
+    }),
+    action("Wydarzenia", () => $("eventTab").click()),
+  );
+  let films = 0;
+  for (const [kind, label] of [["reel", "2 · Rolka"], ["vlog", "3 · Vlog"]]) {
+    const projects = entries.filter(({ p }) => p.id && p.kind === kind && p.trip === state.trip.id);
+    const saved = projects[0]?.p;
+    const finished = projects.filter((e) => e.versions.length)
+      .sort((a, b) => b.versions[0].modified - a.versions[0].modified)[0];
+    const movie = finished?.versions[0];
+    if (movie) films++;
+    const box = step(label, saved
+      ? saved.title + " · W historii sprawdź wersję i dodaj uwagi. Zablokuj oś i zmontuj zapisaną wersję."
+      : "Otwórz plan wyjazdu i sprawdź ujęcia przed zatwierdzeniem historii.");
+    if (saved) box.append(action("Wróć do projektu", () => editProject(saved)));
+    if (movie) {
+      const chapters = kind === "vlog" ? " · Rozdziały: " + movie.chapters.length : "";
+      box.append(action("Ostatni film · " + finished.p.title + chapters, () =>
+        showCuts(null, movie.slug, null, finished.versions.map((v) => v.slug))));
+    }
+    box.append(action(kind === "reel" ? "Zaplanuj rolkę" : "Zaplanuj vlog", () => {
+      const format = kind === "reel" ? "cinematic" : "vlog";
+      if ($("slate").open) loadSlate(format);
+      else {
+        requestedStory = format;
+        $("slate").open = true;
+      }
+      $("slate").scrollIntoView();
+    }));
+  }
+  if (films) step("4 · Kontrola na komputerze",
+    "Otwórz film i sprawdź kadr, dźwięk oraz napisy. Wybierz Prywatny pakiet ZIP lub instrukcję montażu w DaVinci Resolve Studio. Nic nie jest publikowane.");
+  $("journeyStatus").textContent = "Podglądy: " + ready + "/" + videos.length +
+    " · Formaty z filmem: " + films + "/2";
 }
 
 async function loadProjects(request) {
   const trip = state.trip?.id || 0;
   if (projectTrip !== trip) {
     resetPublications(trip);
+    $("journey").hidden = !trip;
+    $("journey").open = false;
+    $("journeySteps").replaceChildren();
+    $("journeyStatus").textContent = "Wczytuję…";
+    requestedStory = null;
     $("slate").hidden = !trip;
     $("slate").open = false;
     $("slateGrid").replaceChildren();
@@ -319,6 +394,7 @@ async function loadProjects(request) {
         Math.max(b.p.modified || 0, b.versions[0]?.modified || 0) -
         Math.max(a.p.modified || 0, a.versions[0]?.modified || 0),
     );
+    if (trip) showJourney(entries);
     const filters = [
       ["all", "Wszystkie", () => true],
       ["draft", "Szkice", (e) => !e.versions.length],
@@ -347,9 +423,12 @@ async function loadProjects(request) {
     }
     paint();
   } catch {
-    if (request === sequence)
+    if (request === sequence) {
+      $("journeySteps").replaceChildren();
+      $("journeyStatus").textContent = "Brak połączenia · odśwież stan";
       $("projectStatus").textContent =
         "Nie udało się odczytać projektów. Odśwież stronę.";
+    }
   }
 }
 
@@ -537,7 +616,14 @@ function drawFiles() {
 }
 function initProjects() {
   initPublications();
-  $("slate").ontoggle = loadSlate;
+  $("journeyRefresh").onclick = () => load().catch(() => {
+    $("journeySteps").replaceChildren();
+    $("journeyStatus").textContent = "Brak połączenia · odśwież stan";
+  });
+  $("slate").ontoggle = () => {
+    loadSlate(requestedStory);
+    requestedStory = null;
+  };
   $("newProject").onclick = () => maker(null);
   $("manualPanel").ontoggle = () => {
     if ($("projectMaker").open) drawFiles();
