@@ -264,6 +264,7 @@ impl Render {
         out: &Path,
         dimensions: (u32, u32),
         font: Option<&FontArc>,
+        short_cuts: bool,
     ) -> Result<()> {
         let (w, h) = dimensions;
         let photo = db.get(s.asset)?.kind == "photo";
@@ -300,6 +301,11 @@ impl Render {
         if s.fade_out {
             let ramp = 0.65_f64.min(duration);
             chain.push_str(&format!(",fade=t=out:st={}:d={ramp}", duration - ramp));
+        }
+        // A one- or two-frame segment cannot carry x264's two-frame reorder delay.
+        // Use the same decode clock across the entire stream-copy sequence.
+        if short_cuts {
+            cmd.args(["-bf", "0"]);
         }
         cmd.args([
             "-filter_complex",
@@ -355,9 +361,10 @@ impl Render {
         let shots = dir.join(name);
         fs::create_dir(&shots)?;
         let mut list = String::new();
+        let short_cuts = plan.shots.iter().any(|shot| shot.play_frames() < 3);
         for (i, s) in plan.shots.iter().enumerate() {
             let file = format!("{i:03}.mp4");
-            self.segment(db, s, &shots.join(&file), dimensions, font)
+            self.segment(db, s, &shots.join(&file), dimensions, font, short_cuts)
                 .with_context(|| format!("render {name} shot {i}, capture {}", s.asset))?;
             // MP4 rounds duration to milliseconds. One-frame JPEG shots would accumulate drift.
             let seconds = f64::from(s.play_frames()) / f64::from(FPS);

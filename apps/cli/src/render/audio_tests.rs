@@ -227,9 +227,34 @@ fn short_motion_and_ordered_jpegs_have_exact_cuts() -> Result<()> {
     }
     .render(&db)?;
     for orientation in ["vertical", "landscape"] {
+        let movie = output.join(format!("{orientation}.mp4"));
+        let timestamps = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "packet=pts,dts,duration:stream=time_base,avg_frame_rate",
+                "-of",
+                "json",
+            ])
+            .arg(&movie)
+            .output()?;
+        ensure!(timestamps.status.success(), "probe failed");
+        let info: Value = serde_json::from_slice(&timestamps.stdout)?;
+        assert_eq!(info["streams"][0]["time_base"], "1/30000");
+        assert_eq!(info["streams"][0]["avg_frame_rate"], "30/1");
+        let packets = info["packets"].as_array().unwrap();
+        assert_eq!(packets.len(), 21);
+        for (i, packet) in packets.iter().enumerate() {
+            assert_eq!(packet["pts"], i * 1000);
+            assert_eq!(packet["dts"], i * 1000);
+            assert_eq!(packet["duration"], 1000);
+        }
         let result = ffmpeg()
             .arg("-i")
-            .arg(output.join(format!("{orientation}.mp4")))
+            .arg(movie)
             .args([
                 "-an",
                 "-vf",
