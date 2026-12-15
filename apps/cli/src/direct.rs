@@ -299,6 +299,8 @@ impl Director<'_> {
                     subtitle: beat.subtitle,
                     fade_out: false,
                     fit: false,
+                    reveal: None,
+                    jpeg_digest: None,
                 });
                 at += beat.frames;
             }

@@ -56,7 +56,11 @@ pub fn overlay(font: &FontArc, shot: &Shot, width: u32, height: u32) -> RgbaImag
         &mut image,
         font,
         &shot.subtitle,
-        mid + unit * 0.075,
+        if shot.reveal.as_ref().is_some_and(|r| r.exif) {
+            height as f32 * 0.86
+        } else {
+            mid + unit * 0.075
+        },
         unit * 0.038,
         0.18,
         232,

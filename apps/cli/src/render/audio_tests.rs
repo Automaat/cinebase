@@ -208,6 +208,7 @@ fn short_motion_and_ordered_jpegs_have_exact_cuts() -> Result<()> {
     for asset in [2, 3, 2, 3, 3, 2, 2, 3, 2, 3] {
         shots.push(json!({"asset":asset,"start_ms":0,"frames":1,"fit":true}));
     }
+    shots[3]["reveal"] = json!({"viewfinder":true, "shutter":true});
     fs::write(
         &plan,
         serde_json::to_vec(&json!({"version":1,"name":"Motion","shots":shots}))?,
@@ -226,6 +227,20 @@ fn short_motion_and_ordered_jpegs_have_exact_cuts() -> Result<()> {
         hd: false,
     }
     .render(&db)?;
+    let mix = ffmpeg()
+        .arg("-i")
+        .arg(output.join("mix.wav"))
+        .args(["-ac", "1", "-f", "s16le", "pipe:1"])
+        .output()?;
+    ensure!(mix.status.success(), "shutter decode failed");
+    let onset = mix
+        .stdout
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|s| i16::from_le_bytes(*s).unsigned_abs() > 100)
+        .context("missing shutter")?;
+    assert!(onset.abs_diff(12 * 1600) < 240, "shutter at {onset}");
     for orientation in ["vertical", "landscape"] {
         let movie = output.join(format!("{orientation}.mp4"));
         let timestamps = Command::new("ffprobe")
@@ -282,6 +297,61 @@ fn short_motion_and_ordered_jpegs_have_exact_cuts() -> Result<()> {
         let clips = &otio["tracks"]["children"][0]["children"];
         assert_eq!(clips[0]["source_range"]["duration"]["value"], 8.);
         assert_eq!(clips[1]["source_range"]["duration"]["value"], 3.);
+    }
+    Ok(())
+}
+
+#[test]
+fn long_jpeg_sequence_preserves_every_packet_timestamp() -> Result<()> {
+    if !available() {
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let jpg = root.join("still.jpg");
+    image::GrayImage::from_pixel(100, 100, image::Luma([128])).save(&jpg)?;
+    run(ffmpeg()
+        .arg("-i")
+        .arg(jpg)
+        .args([
+            "-c:v",
+            "libx264",
+            "-bf",
+            "0",
+            "-r",
+            "30",
+            "-frames:v",
+            "1",
+            "-video_track_timescale",
+            "30000",
+        ])
+        .arg(root.join("still.mp4")))?;
+    let list: String = (0..150).map(|i| concat_entry("still.mp4", i, 1)).collect();
+    fs::write(root.join("clips.txt"), list)?;
+    let output = root.join("joined.mp4");
+    run(ffmpeg()
+        .args(["-f", "concat", "-safe", "1", "-i"])
+        .arg(root.join("clips.txt"))
+        .args(["-c:v", "copy"])
+        .arg(&output))?;
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "packet=pts,duration",
+            "-of",
+            "json",
+        ])
+        .arg(output)
+        .output()?;
+    ensure!(probe.status.success(), "probe failed");
+    let info: Value = serde_json::from_slice(&probe.stdout)?;
+    let packets = info["packets"].as_array().unwrap();
+    assert_eq!(packets.len(), 150);
+    for (i, p) in packets.iter().enumerate() {
+        assert_eq!(p["pts"], i * 1000);
+        assert_eq!(p["duration"], 1000);
     }
     Ok(())
 }

@@ -543,6 +543,10 @@
         <img id="photoHero" alt="Wybrane zdjęcie" hidden />
         <div id="photoStrip"></div>
         <small id="photoMeta"></small>
+        <div id="photoAlternates" hidden>
+          <label>Podmień gotowy JPEG<select id="photoAlternate"></select></label>
+            <small>Zmienisz tylko zdjęcie. Sprawdź kadr i parametry nowej wersji.</small>
+        </div>
         <details class="advanced" id="clockSettings">
           <summary>Źródła i czas</summary>
           <label>Nagrania<select id="photoVideos"></select></label>
@@ -576,13 +580,30 @@
               value="Zanim powstało to zdjęcie"
           /></label>
           <div id="photoSequence"></div>
+          <p id="matchNotice" role="status"></p>
+          <details class="advanced" id="revealOptions">
+            <summary>Finał i efekty</summary>
+            <label><input id="finder" type="checkbox" /> Wizjer przed zdjęciem</label>
+            <label><input id="shutter" type="checkbox" /> Błysk i dźwięk migawki</label>
+            <label><input id="fullJpeg" type="checkbox" /> JPEG w pełnej rozdzielczości</label>
+            <label><input id="showExif" type="checkbox" /> Animowane parametry EXIF</label>
+            <small id="exposure"></small>
+          </details>
           <div class="photoPair">
             <small id="storyLength"></small
             ><button class="accent" id="photoRender">Montuj rolkę</button>
           </div>
           <div id="storyResult" hidden></div>
-          <details class="advanced">
-            <summary>Dodaj inne ujęcia</summary>
+          <details class="advanced" id="batchStories">
+            <summary>Seria rolek</summary>
+            <small>Dodaj gotowy montaż, wybierz następne zdjęcie i powtórz. Kolejka działa do zamknięcia edytora.</small>
+            <button id="queueStory">Dodaj do serii</button>
+            <div id="storyQueue"></div>
+            <button id="renderBatch" class="accent">Montuj serię</button>
+            <p id="batchStatus" role="status"></p>
+          </details>
+          <details class="advanced" id="otherClips">
+            <summary>Wybierz ujęcie</summary>
             <small
               >Wybierz wypowiedź lub niemą przebitkę. Sprawdź podgląd przed
               dodaniem.</small
@@ -595,6 +616,8 @@
               hidden
             ></video>
             <div id="photoClips"></div>
+            <label>Wybierz ręcznie z kolekcji<select id="manualVideo"></select></label>
+            <button id="manualClip">Dodaj fragment</button>
           </details>
         </div>
         <div id="albumPanel" hidden>

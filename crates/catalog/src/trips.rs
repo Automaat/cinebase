@@ -72,6 +72,7 @@ impl Catalog {
             )?;
             tx.last_insert_rowid()
         } else {
+            crate::events::labels::protect_detached_companions(&tx, trip)?;
             let updated = tx.execute(
                 "UPDATE trips SET name=?,offset_minutes=?,cover=?,version=version+1
                  WHERE id=? AND version=?",

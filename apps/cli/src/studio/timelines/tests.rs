@@ -256,6 +256,41 @@ fn speed_curves_follow_source_bounds_locks_and_history() {
 }
 
 #[test]
+fn preview_identity_tracks_director_and_sound_changes() {
+    use std::fs;
+    let cache = tempfile::tempdir().unwrap();
+    let root = cache.path();
+    fs::create_dir(root.join("sounds")).unwrap();
+    let wav = root.join("sounds/effect.wav");
+    fs::write(&wav, crate::sound::voice::fixture(30)).unwrap();
+    let plan: Plan = serde_json::from_value(json!({"version":1,"name":"Motion",
+        "shots":[{"asset":1,"start_ms":0,"frames":60}],
+        "sound":{"layers":[{"file":"effect.wav","gain_db":0,"at_frame":0,"frames":30}]}
+    }))
+    .unwrap();
+    let request = Preview {
+        version: 2,
+        source: "one".into(),
+    };
+    let slug = || {
+        PreviewInputs::read(root, &plan)
+            .unwrap()
+            .slug(1, &request, &plan)
+            .unwrap()
+    };
+    let initial = slug();
+    fs::write(root.join("director.json"), r#"{"caption_font":"a.ttf"}"#).unwrap();
+    let a = slug();
+    assert_ne!(a, initial);
+    fs::write(root.join("director.json"), r#"{"caption_font":"b.ttf"}"#).unwrap();
+    let b = slug();
+    assert_ne!(b, a);
+    assert_eq!(b, slug());
+    fs::write(&wav, crate::sound::voice::fixture(60)).unwrap();
+    assert_ne!(slug(), b);
+}
+
+#[test]
 fn narration_uses_playback_bounds_and_protects_the_locked_curve() {
     use crate::sound::voice;
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();

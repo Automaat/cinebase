@@ -50,6 +50,8 @@ enum Editor {
     },
     Photo {
         hero: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reveal: Option<crate::edit::Reveal>,
         name: String,
         collection: String,
         offset: i32,
@@ -104,6 +106,7 @@ impl Editor {
             }
             Self::Photo {
                 hero,
+                reveal,
                 name,
                 collection: videos,
                 offset,
@@ -141,7 +144,7 @@ impl Editor {
                         db,
                         project.project,
                         cache,
-                        *hero,
+                        (*hero, reveal.clone()),
                         if name.trim().is_empty() { "JPEG" } else { name },
                         videos,
                         clips,
@@ -261,6 +264,31 @@ fn selected_plan(db: &Catalog, id: i64, data: &Preview) -> Web<Plan> {
     Ok(plan)
 }
 
+#[derive(Serialize, PartialEq)]
+struct PreviewInputs {
+    director: Option<Vec<u8>>,
+    sounds: Vec<(u64, std::time::SystemTime)>,
+}
+
+impl PreviewInputs {
+    fn read(cache: &FsPath, plan: &Plan) -> Result<Self> {
+        let director = match std::fs::read(cache.join("director.json")) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self {
+            director,
+            sounds: plan.sound.stamps(cache)?,
+        })
+    }
+
+    fn slug(&self, id: i64, data: &Preview, plan: &Plan) -> Web<String> {
+        let hash = digest(&(id, data.version, &data.source, plan, self))?;
+        Ok(format!("timeline-{}", &hash[..24]))
+    }
+}
+
 pub(super) async fn preview(
     State(app): State<App>,
     Path(id): Path<i64>,
@@ -271,15 +299,18 @@ pub(super) async fn preview(
     use std::fs;
 
     let path = app.path.clone();
-    let (plan, slug) = tokio::task::spawn_blocking(move || -> Web<_> {
+    let cache = direction::cache(&app)?.to_owned();
+    let (plan, inputs, slug) = tokio::task::spawn_blocking(move || -> Web<_> {
         let db = Catalog::read_view(&path).map_err(failed)?;
         let plan = selected_plan(&db, id, &data)?;
-        let hash = digest(&(id, data.version, &data.source, &plan))?;
-        Ok((plan, format!("timeline-{}", &hash[..24])))
+        let inputs = PreviewInputs::read(&cache, &plan).map_err(failed)?;
+        let slug = inputs.slug(id, &data, &plan)?;
+        Ok((plan, inputs, slug))
     })
     .await
     .map_err(failed)??;
     let path = app.path.clone();
+    let worker = app.clone();
     direction::schedule(app, slug.clone(), move |cache| {
         let db = Catalog::read_view(&path)?;
         let root = cache.join("edits");
@@ -288,12 +319,16 @@ pub(super) async fn preview(
         let output = stage.path().join("preview");
         let file = stage.path().join("plan.json");
         fs::write(&file, serde_json::to_vec(&plan)?)?;
-        let config = cache.join("director.json");
-        let cfg: Option<Config> = if config.is_file() {
-            Some(serde_json::from_slice(&fs::read(config)?)?)
-        } else {
-            None
-        };
+        if plan.shots.iter().any(|shot| shot.jpeg_digest.is_some()) {
+            photos::stage_stills(&worker, &db.studio_items()?, &plan, stage.path()).map_err(
+                |status| anyhow::anyhow!("could not prepare Lightroom export: {status}"),
+            )?;
+        }
+        let cfg: Option<Config> = inputs
+            .director
+            .as_deref()
+            .map(serde_json::from_slice)
+            .transpose()?;
         let face = cfg.as_ref().map_or(0, |c| c.caption_face);
         let font = cfg.as_ref().map(|c| c.caption_font.clone());
         let luts = plan.shots.iter().find_map(|s| match &s.look {
@@ -318,7 +353,7 @@ pub(super) async fn preview(
             finish: false,
             hd: false,
         }
-        .render(&db)?;
+        .render_with_stills(&db, stage.path())?;
         if font.is_some() && !captions::timeline(&db, &plan)?.is_empty() {
             captions::Captions {
                 folder: output.clone(),
@@ -328,6 +363,10 @@ pub(super) async fn preview(
             }
             .run(&db)?;
         }
+        ensure!(
+            PreviewInputs::read(cache, &plan)? == inputs,
+            "preview inputs changed"
+        );
         let dest = root.join(slug);
         ensure!(!dest.try_exists()?, "preview already exists");
         fs::rename(output, dest)?;

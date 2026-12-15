@@ -44,6 +44,12 @@ function compareTimeline(a, b) {
   return changes.length ? "Zmiany: " + changes.join(", ") : "Bez zmian";
 }
 
+function compareSequencePhotos(a, b) {
+  const file = (item) => item.path.split("/").pop();
+  return file(a).localeCompare(file(b), "pl", { numeric: true }) ||
+    a.path.localeCompare(b.path, "pl", { numeric: true }) || a.id - b.id;
+}
+
 function timingControls(project, doc, save) {
   const panel = element("details", "");
   panel.className = "timing";
@@ -169,7 +175,7 @@ function timingControls(project, doc, save) {
     video.onchange();
   }
   const photos = items.filter((i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path))
-    .sort((a, b) => a.path.localeCompare(b.path, "pl", { numeric: true }));
+    .sort(compareSequencePhotos);
   if (photos.length) {
     const still = menu("Wybierz JPEG");
     for (const item of photos) still.add(new Option(name(item), item.id));

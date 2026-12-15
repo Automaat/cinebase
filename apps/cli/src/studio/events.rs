@@ -1,5 +1,5 @@
 use super::{App, Json, Path, State, StatusCode, Web, failed};
-use cinebase_catalog::events::{EventEdit, EventIndex};
+use cinebase_catalog::events::{EventEdit, EventIndex, labels::LabelKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -7,6 +7,8 @@ pub(super) struct Timeline {
     #[serde(flatten)]
     index: EventIndex,
     map: Vec<(i64, f64, f64)>,
+    species: Vec<&'static str>,
+    places: Vec<&'static str>,
 }
 
 // Project onto a local plane. Never send absolute coordinates to clients.
@@ -49,6 +51,8 @@ pub(super) async fn list(State(app): State<App>, Path(trip): Path<i64>) -> Web<J
             .trip_events(trip)
             .map_err(|_| StatusCode::NOT_FOUND)?;
         Ok(Json(Timeline {
+            species: LabelKind::Species.choices().collect(),
+            places: LabelKind::Place.choices().collect(),
             map: project(&index),
             index,
         }))
