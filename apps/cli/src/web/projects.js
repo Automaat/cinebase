@@ -164,12 +164,19 @@ function showAlbum(a) {
   $("albumReview").showModal();
 }
 let slateRequest = 0;
+let requestedStory;
+function resetSlate() {
+  ++slateRequest;
+  requestedStory = null;
+  $("slate").open = false;
+  $("slateGrid").replaceChildren();
+}
 async function loadSlate(format) {
   const trip = state.trip?.id;
   const request = ++slateRequest;
   const grid = $("slateGrid");
   const status = $("slateStatus");
-  const current = () => trip === state.trip?.id && request === slateRequest && state.projects;
+  const current = () => trip === state.trip?.id && request === slateRequest;
   grid.replaceChildren();
   if (!trip || !$("slate").open) return;
   status.textContent = "Dobieram ujęcia z wydarzeń…";
@@ -240,8 +247,10 @@ async function loadSlate(format) {
       grid.append(card);
       if (format && story.format === format) {
         card.open = true;
-        heading.focus();
-        heading.scrollIntoView();
+        if (state.projects) {
+          heading.focus();
+          heading.scrollIntoView();
+        }
       }
     }
     if (format && !stories.some((s) => s.format === format))
@@ -253,7 +262,6 @@ async function loadSlate(format) {
   }
 }
 
-let requestedStory;
 function showJourney(entries) {
   const steps = $("journeySteps");
   steps.replaceChildren();
@@ -322,11 +330,7 @@ async function loadProjects(request) {
     $("journey").open = false;
     $("journeySteps").replaceChildren();
     $("journeyStatus").textContent = "Wczytuję…";
-    requestedStory = null;
     $("slate").hidden = !trip;
-    $("slate").open = false;
-    $("slateGrid").replaceChildren();
-    ++slateRequest;
     projectTrip = trip;
     projectFilter = "all";
     $("projectGrid").replaceChildren();

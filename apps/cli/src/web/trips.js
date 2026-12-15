@@ -142,6 +142,7 @@ function tripView() {
   state.scopeKey = JSON.stringify([trip?.id, trip?.version, names]);
   state.name = trip?.name || "Biblioteka";
   if (changed) {
+    resetSlate();
     state.board = "Moja selekcja";
     state.focusDay = null;
     $("form").hidden = $("filterTray").hidden = true;
