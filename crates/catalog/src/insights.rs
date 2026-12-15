@@ -52,6 +52,16 @@ impl Catalog {
 
     pub fn set_speech(&mut self, asset: i64, cues: &[Cue]) -> Result<()> {
         let tx = self.0.transaction()?;
+        Self::write_speech(&tx, asset, cues)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn write_speech(
+        tx: &rusqlite::Transaction<'_>,
+        asset: i64,
+        cues: &[Cue],
+    ) -> Result<()> {
         let windows=tx.prepare("SELECT moment_id,start_ms,end_ms FROM indexed_media WHERE id=? AND kind='video' ORDER BY start_ms")?
             .query_map([asset],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let duration = windows.last().map_or(0, |w| w.2);
@@ -77,7 +87,6 @@ impl Catalog {
             )?;
         }
         tx.execute("INSERT INTO speech(asset,cues) VALUES(?,?) ON CONFLICT(asset) DO UPDATE SET cues=excluded.cues",params![asset,serde_json::to_string(cues)?])?;
-        tx.commit()?;
         Ok(())
     }
 

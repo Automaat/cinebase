@@ -83,46 +83,7 @@ pub fn transcribe(db: &mut Catalog, o: Transcribe) -> Result<serde_json::Value> 
         let tmp = tempfile::tempdir()?;
         let root = o.results.as_deref().unwrap_or(tmp.path());
         if o.results.is_none() {
-            let mut whisper = Command::new(o.engine.join("whisper-cli"));
-            whisper
-                .arg("-m")
-                .arg(o.engine.join("speech.bin"))
-                .args(["--vad", "-vm"])
-                .arg(o.engine.join("vad.bin"))
-                .args([
-                    "-l",
-                    &o.language,
-                    "-t",
-                    "6",
-                    "-bs",
-                    "2",
-                    "-bo",
-                    "2",
-                    "-np",
-                    "-oj",
-                    "-ml",
-                    "62",
-                    "-sow",
-                ]);
-            for (id, _, input) in batch {
-                let wav = root.join(format!("{id}.wav"));
-                let status = Command::new("ffmpeg")
-                    .args([
-                        "-nostdin",
-                        "-v",
-                        "error",
-                        "-protocol_whitelist",
-                        "file",
-                        "-i",
-                    ])
-                    .arg(input)
-                    .args(["-ac", "1", "-ar", "16000"])
-                    .arg(&wav)
-                    .status()?;
-                ensure!(status.success(), "cannot decode audio for {id}");
-                whisper.arg(wav);
-            }
-            ensure!(whisper.output()?.status.success(), "Whisper failed");
+            whisper(&o.engine, &o.language, root, batch)?;
         }
         for (id, duration, _) in batch {
             let cues = read(&root.join(format!("{id}.wav.json")), *duration)?;
@@ -131,6 +92,53 @@ pub fn transcribe(db: &mut Catalog, o: Transcribe) -> Result<serde_json::Value> 
         }
     }
     Ok(serde_json::json!({"processed":pending.len(),"with_speech":spoken,"missing":missing}))
+}
+
+fn whisper(
+    engine: &Path,
+    language: &str,
+    root: &Path,
+    batch: &[(i64, i64, PathBuf)],
+) -> Result<()> {
+    let mut whisper = Command::new(engine.join("whisper-cli"));
+    whisper
+        .arg("-m")
+        .arg(engine.join("speech.bin"))
+        .args(["--vad", "-vm"])
+        .arg(engine.join("vad.bin"))
+        .args([
+            "-l", language, "-t", "6", "-bs", "2", "-bo", "2", "-np", "-oj", "-ml", "62", "-sow",
+        ]);
+    for (id, _, input) in batch {
+        let wav = root.join(format!("{id}.wav"));
+        let status = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
+            .arg(input)
+            .args(["-ac", "1", "-ar", "16000"])
+            .arg(&wav)
+            .status()?;
+        ensure!(status.success(), "cannot decode audio for {id}");
+        whisper.arg(wav);
+    }
+    ensure!(whisper.output()?.status.success(), "Whisper failed");
+
+    Ok(())
+}
+
+pub fn recognize(engine: &Path, input: &Path, duration: i64) -> Result<Vec<Cue>> {
+    if cinebase_catalog::probe(input, "video")?.audio.is_empty() {
+        return Ok(vec![]);
+    }
+    let dir = input.parent().context("missing staging directory")?;
+    whisper(engine, "pl", dir, &[(0, duration, input.to_owned())])?;
+    read(&dir.join("0.wav.json"), duration)
 }
 
 // Relative edge energy and exposure on the same size preview, not a focus verdict.
