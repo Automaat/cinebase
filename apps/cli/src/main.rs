@@ -57,6 +57,8 @@ enum Command {
     Transcribe(enrich::Transcribe),
     /// Assign travel scene suggestions and relative thumbnail quality
     Classify { model: PathBuf },
+    /// Suggest wildlife and broad place labels from a trip's local SigLIP index
+    SuggestLabels { trip: i64, model: PathBuf },
     /// Assemble a versioned plan from a board or ordered queries
     Draft(edit::Draft),
     /// Measure motion, exposure and texture on cached video at four samples per second
@@ -222,6 +224,12 @@ fn main() -> Result<()> {
         }
         Command::Transcribe(o) => print_json(enrich::transcribe(&mut db, o)?),
         Command::Classify { model } => print_json(enrich::classify(&mut db, &model)?),
+        Command::SuggestLabels { trip, model } => {
+            let mut encoder = vision::Encoder::new(Some(&model), false)?;
+            print_json(db.suggest_labels(trip, vision::MODEL, |prompt| {
+                encoder.text(prompt)?.context("missing model")
+            })?)
+        }
         Command::Reframe(o) => print_json(framing::reframe(&db, o)?),
         Command::Propose(o) => print_json(propose::propose(&db, o)?),
         Command::Direct(o) => print_json(direct::direct(&db, o)?),
