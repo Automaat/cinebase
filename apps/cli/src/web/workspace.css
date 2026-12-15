@@ -45,6 +45,7 @@ main,
 #sync {
   margin-left: 0;
 }
+#tripDigest,
 #imports {
   margin-block: 14px;
   padding-inline: 16px;
@@ -52,12 +53,40 @@ main,
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
+#tripDigest summary,
 #imports summary {
   cursor: pointer;
   padding-block: 14px;
   font-weight: 600;
 }
-#importStatus, #importSources p {
+#digestGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+  padding-block: 12px 16px;
+}
+#digestGroups article {
+  min-width: 0;
+  padding: 14px;
+  background: var(--soft);
+  border-radius: var(--radius);
+}
+#digestGroups h3 {
+  margin: 0 0 8px;
+}
+#digestGroups p + p {
+  margin-top: 6px;
+}
+#digestGroups a, #digestGroups button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  color: var(--gold);
+  padding: 6px 12px 6px 0;
+  white-space: normal;
+  text-align: left;
+}
+#digestStatus, #importStatus, #importSources p {
   color: var(--muted);
 }
 #importSources {

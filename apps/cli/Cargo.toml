@@ -21,6 +21,8 @@ axum = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
 tower = { version = "0.5", features = ["util"] }
 sha2 = "0.10"
+jiff = { version = "1", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
+ureq = { version = "3", default-features = false }
 rustix = { version = "1", features = ["fs"] }
 ort = { version = "=2.0.0-rc.15", optional = true }
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }

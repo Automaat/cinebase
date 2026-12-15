@@ -123,6 +123,27 @@ ssh archive 'find /media/trip -type f -printf "%s\0%P\0"' | mise run cinebase im
 
 Check the pipeline exit status. A malformed record rejects the batch. A dropped connection on a record boundary can leave a partial collection. Re-run the import after reconnecting.
 
+## Daily trip inbox
+
+Open **Skrzynka wyjazdów** on any Studio screen. Studio groups NAS imports and manual manifest batches by trip and keeps unassigned jobs separate. Today follows the Studio host calendar. It counts every successful NAS file, including those outside the recent job list. Manifest totals cover all batches. Retry failed NAS jobs under **Import z NAS**, or run `cinebase work JOB_ID` for a failed manifest. Reconnect missing shares at the configured path.
+
+The event counts show which events have a rendered JPEG, speech or cutaways. One event can have all three. Check **Wydarzenia** for gaps. Empty collections have no indexed event material. The backup age and push status apply to the whole library. While the panel is open it reads the private `GET /api/digest` snapshot every 30 seconds. If Studio disconnects, the panel marks its last in-memory data as stale and refreshes on reconnect or resume. Reopening the browser requires a connection.
+
+### Optional private push
+
+Delivery is off by default. For phone notifications, run a trusted self-hosted ntfy relay with an HTTP publishing listener on loopback. Restrict subscriber access to your private network and devices, disable upstream forwarding and choose an opaque, non-identifying topic. Subscribe the phone to that topic on your own relay. Use the same database, cache and source flags as usual, adding the following options to Studio.
+
+```sh
+cinebase --db /private/catalog.sqlite studio --cache /private/cache \
+  --push-ntfy 8080/local-example --quiet-hours 22-07
+```
+
+- Studio posts only the fixed message “Otwórz Studio, aby sprawdzić podsumowanie.” to `127.0.0.1:PORT/TOPIC`. Topics accept 1–64 ASCII letters, digits, underscores or hyphens. Studio ignores HTTP proxies and refuses redirects. The relay can observe the topic and timing. Keep personal details out of the topic.
+- While running, Studio checks once a minute. It sends one daily reminder and coalesces changes in import results, source availability and backup results. Quiet hours use whole hours on the Studio host, inclusive at the start and exclusive at the end. The default is 22–07. The next eligible check sends the latest state. Start Studio without both options to disable delivery.
+- A successful HTTP response records a fingerprint in the catalog per destination across restarts. On failure the inbox stays available and Studio retries the latest state. A lost acknowledgement can cause a repeat. Phone delivery and offline retention depend on the private relay. Use one notifier per database.
+
+Run `cargo test --locked --workspace digest` for synthetic catalog and loopback delivery tests. With Playwright and its Chromium browser installed, run `node --test apps/cli/tests/digest.mobile.cjs` to check narrow screens, offline fallback and resume with intercepted requests.
+
 ## Private Studio backups
 
 Use the built binary on macOS or Linux. Choose a dedicated directory on private local storage, separate from the catalog, cache, source media, exports and repository. The parent must exist. Cinebase creates the final directory with mode `0700` and rejects existing directories accessible to other users. Allow room for the snapshot and the new archive alongside older backups.

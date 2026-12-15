@@ -4,6 +4,7 @@ mod captures;
 mod culling;
 pub mod events;
 pub use culling::{Cull, CullDecision, CullFlag, Recommendation};
+pub mod digest;
 mod ideas;
 pub mod ingest;
 pub use ideas::{Idea, Inspiration};
