@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path as FsPath;
 
+pub(super) mod kit;
 pub(super) mod review;
 #[cfg(test)]
 mod tests;
@@ -370,18 +371,27 @@ pub(super) async fn preview(
 
     let path = app.path.clone();
     let cache = direction::cache(&app)?.to_owned();
-    let (plan, route, frames, inputs, slug) = tokio::task::spawn_blocking(move || -> Web<_> {
-        let db = Catalog::read_view(&path).map_err(failed)?;
-        let (plan, route, frames) = selected_plan(&db, id, &data)?;
-        let inputs = PreviewInputs::read(&cache, &plan).map_err(failed)?;
-        let mut slug = inputs.slug(id, &data, &plan)?;
-        if let Some(layer) = &route {
-            slug = format!("timeline-{}", &digest(&("route-v1", slug, layer))?[..24]);
-        }
-        Ok((plan, route, frames, inputs, slug))
-    })
-    .await
-    .map_err(failed)??;
+    let (plan, route, frames, inputs, slug, locked) =
+        tokio::task::spawn_blocking(move || -> Web<_> {
+            let db = Catalog::read_view(&path).map_err(failed)?;
+            let (plan, route, frames) = selected_plan(&db, id, &data)?;
+            let inputs = PreviewInputs::read(&cache, &plan).map_err(failed)?;
+            let mut slug = inputs.slug(id, &data, &plan)?;
+            if let Some(layer) = &route {
+                slug = format!("timeline-{}", &digest(&("route-v1", slug, layer))?[..24]);
+            }
+            let doc = load(&db, id, None)?;
+            let locked = doc.locks.len() == 3;
+            if locked {
+                slug = format!(
+                    "timeline-{}",
+                    &digest(&(kit::VERSION, slug, &doc.opening))?[..24]
+                );
+            }
+            Ok((plan, route, frames, inputs, slug, locked.then_some(data)))
+        })
+        .await
+        .map_err(failed)??;
     let path = app.path.clone();
     let worker = app.clone();
     direction::schedule(app, slug.clone(), move |cache| {
@@ -429,6 +439,9 @@ pub(super) async fn preview(
         .render_with_stills(&db, stage.path())?;
         if let Some(layer) = route {
             layer.composite(&output, frames)?;
+        }
+        if let Some(revision) = &locked {
+            kit::seal(&db, id, revision, &output, cache, &worker.fonts)?;
         }
         if font.is_some() && !captions::timeline(&db, &plan)?.is_empty() {
             captions::Captions {

@@ -26,6 +26,7 @@
   <script src="/graphics.js" defer></script>
   <script src="/typography.js" defer></script>
   <script src="/tracks.js" defer></script>
+  <script src="/kit.js" defer></script>
   <script src="/photography.js" defer></script>
   <script src="/direction.js" defer></script>
   <script src="/vlog.js" defer></script>
@@ -770,6 +771,28 @@
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
       <button id="tracksOpen">Napisy PL / EN i okładki</button>
+      <details class="advanced" id="kit">
+        <summary>Prywatny pakiet ZIP</summary>
+        <p id="kitHint"></p>
+        <fieldset id="kitFields">
+          <label>Tytuły · po jednym w wierszu
+            <textarea id="kitTitles" rows="2" maxlength="400"></textarea>
+          </label>
+          <label>Opis
+            <textarea id="kitDescription" rows="3" maxlength="2000"></textarea>
+          </label>
+          <label>Tagi · oddziel przecinkami
+            <input id="kitTags" maxlength="500" />
+          </label>
+          <button id="kitCheck">Sprawdź film i użyj bieżącego kadru</button>
+          <div id="kitResult" role="status"></div>
+          <canvas id="kitCover" aria-label="Wybrana okładka" hidden></canvas>
+          <div id="kitApproval" hidden>
+            <p>Sprawdź twarze, głosy, adresy i miejsca widoczne w filmie i na okładce. Kontrola tekstu jest częściowa.</p>
+            <button class="accent" id="kitDownload">Zatwierdź i pobierz ZIP</button>
+          </div>
+        </fieldset>
+      </details>
       <details id="gradeReport" hidden>
         <summary>Kontrola obrazu · 9:16</summary>
         <div id="gradeNotes"></div>

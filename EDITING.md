@@ -409,6 +409,29 @@ Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts
 - Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping, colors and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. Shorten text that needs a size below 24 px. **Zapisz styl na urządzeniu** saves both treatments under a name in this browser and origin. Reusing the name updates the preset. The heading and dialogue text stay out of presets. Reuse a preset on another cut under **Zapisane style** with the same font versions installed.
 - **Eksportuj 9:16 z oryginalnymi napisami** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
 
+## Private export kit
+
+Install FFmpeg and ffprobe on the Studio host. The FFmpeg build needs H.264, AAC, MJPEG, the `filter_units` bitstream filter and `volumedetect`. Use a private cache and temporary directory with space for two copies of the movie and the ZIP. Keep the proxies, saved mix inputs and referenced Lightroom JPEG exports available. Only rendered JPEG photographs are supported. No account or network service is needed.
+
+1. In **Projekty**, open a saved timeline, including one created from a trip story. Check the grade, crop, timing, opening graphics and mix in the plan. Choose **Zablokuj**, then **Montuj zapisaną wersję**. Re-render existing locked projects once to create the private file hashes. Separate music, style and graphics variants remain outside the locked timeline.
+2. In the preview, use **Napisy PL / EN i okładki** to save any subtitle changes. Choose **9:16** or **16:9**, pause on the cover frame and open **Prywatny pakiet ZIP**. Enter up to five title options, a description and comma-separated tags. These fields stay in the open page and clear when switching cuts.
+3. Use **Sprawdź film i użyj bieżącego kadru**. Studio decodes the selected 720p MP4, checks framing, frame count, duration and audio sync, and reports missing or fast captions, silence and grading warnings. It checks both saved tracks against the output timeline. Without saved tracks the render's cue sheet supplies Polish captions when available. Repair a damaged render by unlocking, checking the media and locking a new revision.
+4. Review the clean film, JPEG, text and warnings before choosing **Zatwierdź i pobierz ZIP**. Playback with burnt captions still exports a clean portrait film and separate SRT files. To pick a different frame, seek and run the check again. Changed inputs require fresh approval. Nothing is published.
+
+The local text check blocks common coordinate, Plus Code, contact, street address, credential and file path patterns. Studio checks each shot’s title and subtitle together with any opening graphics visible during that shot. It also checks for sensitive text split across subtitle cues. Each copy field stays separate. The scanner ignores invisible marks during detection and preserves the approved text in the ZIP. It recognizes common shutter speeds, apertures and countdowns. Ambiguous words and measurements trigger a reminder to review the text.
+
+The check can flag ordinary numbers or miss personal details. It cannot recognize faces, read signs, interpret speech or judge whether a location is identifiable. Check the entire film and soundtrack manually, including maps and photo overlays. The ZIP remains private media. Store it outside the repository.
+
+The archive contains only `film.mp4`, `cover.jpg`, `copy.json` and nonempty `pl.srt` and `en.srt` tracks. Studio strips source tags, chapters and H.264 supplemental data when remuxing the rendered picture and mix. It generates the cover from the selected output frame. The original bundle, catalog, paths, notes and file hashes stay on the host.
+
+Use `POST /api/kits/{slug}` with `X-Cinebase: 1` and JSON like the following.
+
+```json
+{"landscape":false,"frame":12,"copy":{"titles":["Wybrzeże","Coast"],"description":"Nad wodą","tags":["morze"]}}
+```
+
+The frame is zero-based at 30 fps. A blocking report contains `error`. A successful report includes the base64 JPEG, caption counts, warnings and an opaque `approval` value. After review, repeat the same request with that value in the top-level `approval` field. Accept only `application/zip` as a download. A changed approval returns HTTP 409. Run `mise exec -- cargo test --locked -p cinebase timelines::kit` and `node --test apps/cli/tests/kit.test.cjs` for synthetic checks.
+
 ## Bilingual captions and cover frames
 
 Open **Projekty → Napisy PL / EN i okładki** on a finished cut. Studio reads the rendered plan at 30 fps. A new render has its own tracks. Editing these captions leaves the project timeline, original cues and videos intact.
