@@ -32,7 +32,7 @@ pub(crate) enum Language {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Tracks {
+pub(in crate::studio) struct Tracks {
     pl: Vec<Card>,
     en: Vec<Card>,
 }
@@ -163,6 +163,7 @@ pub(crate) struct Request {
     language: Language,
     cards: Vec<Card>,
     action: Action,
+    preset: Option<Design>,
 }
 
 pub(crate) async fn edit(
@@ -176,13 +177,23 @@ pub(crate) async fn edit(
             language,
             mut cards,
             action,
+            preset,
         } = request;
         validate(&cards, source.frames).map_err(|_| INVALID)?;
         if cards.is_empty() && !matches!(action, Action::Save { .. }) {
             return Err(INVALID);
         }
+        let check_preset = |cards: &[Card]| -> Web<()> {
+            if let Some(design) = &preset {
+                design
+                    .check_portrait(&app.fonts, cards)
+                    .map_err(|_| INVALID)?;
+            }
+            Ok(())
+        };
         let result = match action {
             Action::Save { revision } => {
+                check_preset(&cards)?;
                 json!({"revision":Tracks::save(&source, language, cards, &revision)?})
             }
             Action::Srt => json!({"srt":subtitles(&cards)}),
@@ -194,11 +205,15 @@ pub(crate) async fn edit(
                     &mut cards,
                     source.frames,
                 )?;
+                check_preset(&cards)?;
                 json!({"cards":cards})
             }
             Action::Render(design) => {
                 let _lock = app.styling.try_lock().map_err(|_| StatusCode::CONFLICT)?;
                 source.check(&app, &design)?;
+                design
+                    .check_portrait(&app.fonts, &cards)
+                    .map_err(|_| INVALID)?;
                 source.cards = cards;
                 json!({"id":source.publish(&app, &design).map_err(failed)?})
             }

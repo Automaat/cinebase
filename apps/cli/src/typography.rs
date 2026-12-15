@@ -88,6 +88,23 @@ pub struct Design {
 }
 
 impl Design {
+    pub fn check_portrait(
+        &self,
+        fonts: &[Typeface],
+        cards: &[crate::captions::Card],
+    ) -> Result<()> {
+        self.validate(fonts)?;
+        if !self.heading.trim().is_empty() {
+            self.title
+                .layout(self.title.resolve(fonts)?, &normalize(&self.heading), 1080)?;
+        }
+        let font = self.dialogue.resolve(fonts)?;
+        for card in cards {
+            self.dialogue.layout(font, &normalize(&card.text), 1080)?;
+        }
+        Ok(())
+    }
+
     pub fn cover(&self, fonts: &[Typeface], landscape: bool) -> Result<RgbaImage> {
         self.validate(fonts)?;
         let mut frame = if landscape {
@@ -160,6 +177,16 @@ fn wrap(text: &str, available: f32, width: impl Fn(&str) -> f32) -> Vec<&str> {
     vec![text]
 }
 
+fn normalize(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+struct Layout<'a> {
+    rows: Vec<&'a str>,
+    size: f32,
+    width: u32,
+}
+
 impl Style {
     fn validate(&self, title: bool) -> Result<()> {
         let positions = if title { 18..=44 } else { 60..=78 };
@@ -182,17 +209,18 @@ impl Style {
             .context("font version unavailable")
     }
 
-    fn draw(&self, frame: &mut RgbaImage, fonts: &[Typeface], text: &str) -> Result<()> {
-        let font = self.resolve(fonts)?;
-        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    fn layout<'a>(&self, font: &FontArc, text: &'a str, frame_width: u32) -> Result<Layout<'a>> {
         ensure!(
-            normalized.chars().all(|c| font.glyph_id(c).0 != 0),
+            text.chars().all(|c| font.glyph_id(c).0 != 0),
             "missing glyph"
         );
-        let text = normalized.as_str();
-        let size = self.size as f32;
+        let size = if frame_width == 1920 {
+            self.size.min(104)
+        } else {
+            self.size
+        } as f32;
         let spacing = self.tracking as f32 / 100.;
-        let limit = (frame.width() - 2 * (frame.width() * self.margin / 100 + 34)) as f32;
+        let limit = (frame_width - 2 * (frame_width * self.margin / 100 + 34)) as f32;
         let width = |s: &str| measure(font, s, size, spacing);
         let rows = if self.wrap {
             wrap(text, limit, width)
@@ -200,15 +228,20 @@ impl Style {
             vec![text]
         };
         let widest = rows.iter().map(|s| width(s)).fold(1., f32::max);
-        let mut size = size * (limit / widest).min(1.);
-        if frame.height() < frame.width() {
-            size = size.min(104.);
-        }
+        let size = size * (limit / widest).min(1.);
         ensure!(size >= 24., "text too wide for safe area");
+        let width = (widest.min(limit).ceil() as u32 + 66).next_multiple_of(2);
+        Ok(Layout { rows, size, width })
+    }
+
+    fn draw(&self, frame: &mut RgbaImage, fonts: &[Typeface], text: &str) -> Result<()> {
+        let font = self.resolve(fonts)?;
+        let normalized = normalize(text);
+        let Layout { rows, size, width } = self.layout(font, &normalized, frame.width())?;
+        let spacing = self.tracking as f32 / 100.;
         let scaled = font.as_scaled(size);
         let step = size * 0.94;
         let height = (rows.len() as f32 * step).ceil() as u32 + 42;
-        let width = (widest.min(limit).ceil() as u32 + 66).next_multiple_of(2);
         let mut glyphs = RgbaImage::new(width, height);
         let base =
             (height as f32 - (rows.len() - 1) as f32 * step + scaled.ascent() + scaled.descent())
@@ -366,6 +399,18 @@ mod tests {
                 })
             );
         }
+        let plate = design.title.layout(&fonts[0].font, "Mazury", 1920).unwrap();
+        let measured = measure(&fonts[0].font, "Mazury", plate.size, 0.12);
+        assert_eq!(plate.size, 104.);
+        assert!((66.0..68.0).contains(&(plate.width as f32 - measured)));
+        let cards = [crate::captions::Card {
+            start: 0,
+            end: 30,
+            text: "Łódź na wodzie ".repeat(12),
+        }];
+        crate::captions::validate(&cards, 30).unwrap();
+        assert!(design.check_portrait(&fonts, &cards).is_err());
+        assert!(design.paint(&fonts, false, Some(&cards[0].text)).is_err());
         design.heading = "W".repeat(64);
         assert!(design.cover(&fonts, false).is_err());
         design.heading.clear();

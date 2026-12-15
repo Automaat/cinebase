@@ -66,6 +66,9 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     fs::write(cache.join("edits/cut/edit.json"), edit)?;
     fs::write(cache.join("edits/cut/choice.json"), br#""a""#)?;
     fs::write(cache.join("edits/cut/captions/cues.json"), b"[]")?;
+    let tracks =
+        r#"{"pl":[{"start":0,"end":30,"text":"Łódź"}],"en":[{"start":0,"end":30,"text":"Boat"}]}"#;
+    fs::write(cache.join("edits/cut/tracks.json"), tracks)?;
     for name in [
         ".env",
         "credentials.json",
@@ -96,6 +99,10 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
         br#""a""#
     );
     assert!(dest.join("cache/edits/cut/captions/cues.json").is_file());
+    assert_eq!(
+        fs::read_to_string(dest.join("cache/edits/cut/tracks.json"))?,
+        tracks
+    );
     assert!(!dest.join("cache/edits/cut/vertical.mp4").exists());
     #[cfg(unix)]
     {

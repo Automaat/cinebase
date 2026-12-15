@@ -105,12 +105,15 @@
       ({ design }) => available(design.title) && available(design.dialogue),
     );
     brand.replaceChildren(...brands.map((b) => new Option(b.name)));
-    if (!brands.length)
-      brand.add(new Option(data.fonts.length ? "Zapisz styl" : "Brak krojów"));
+    brand.add(new Option(data.fonts.length ? "Bez stylu" : "Brak krojów"));
     $("trackStyle").disabled = !data.fonts.length;
-    $("trackRender").disabled = !brands.length;
-    $("trackHeading").disabled = !brands.length;
+    brand.onchange();
   }
+  brand.onchange = () => {
+    $("trackRender").disabled = !design();
+    $("trackHeading").disabled = !design();
+    $("trackDownload").hidden = true;
+  };
   function loadMovie() {
     const time = movie.currentTime || 0;
     movie.onloadedmetadata = () => {
@@ -185,6 +188,10 @@
     try {
       await work();
     } catch (e) {
+      if (e.status === 422)
+        return message(
+          "Sprawdź zakresy klatek i znaki. Skróć napisy lub zmień styl, jeśli tekst nie mieści się w kadrze.",
+        );
       message(
         e.status === 409
           ? "Konflikt lub trwający eksport. Zachowaj napisy jako SRT i otwórz ponownie."
@@ -195,7 +202,13 @@
     }
   }
   function request(action) {
-    return api(path(), { language: language.value, cards: cards(), action });
+    const preset = action === "translate" || action.save ? design() : undefined;
+    return api(path(), {
+      language: language.value,
+      cards: cards(),
+      action,
+      preset,
+    });
   }
   $("trackSave").onclick = () =>
     run(async () => {
@@ -237,7 +250,8 @@
       if (data.translator) {
         try {
           translated = (await request("translate")).cards;
-        } catch {
+        } catch (e) {
+          if (e.status !== 502 && e.status !== 503) throw e;
           data.translator = false;
           list();
           return message("Tłumacz niedostępny. Zachowano obie ścieżki.");
@@ -261,7 +275,7 @@
       const ctx = canvas.getContext("2d");
       ctx.drawImage(movie, 0, 0, canvas.width, canvas.height);
       const frame = Math.floor(movie.currentTime * 30);
-      const heading = $("trackHeading").value.trim();
+      const heading = design() ? $("trackHeading").value.trim() : "";
       if (heading) {
         const response = await fetch("/api/styles/" + slug + "/cover", {
           method: "POST",

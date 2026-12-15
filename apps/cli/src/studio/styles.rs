@@ -191,6 +191,9 @@ pub(super) async fn export(
         let _lock = app.styling.try_lock().map_err(|_| StatusCode::CONFLICT)?;
         let source = Source::read(&app, &slug)?;
         source.check(&app, &design)?;
+        design
+            .check_portrait(&app.fonts, &source.cards)
+            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         let id = source.publish(&app, &design).map_err(failed)?;
         Ok(Json(json!({"id":id})))
     })
