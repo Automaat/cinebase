@@ -38,6 +38,7 @@ mod privacy;
 mod tests;
 
 type Issue = &'static str;
+pub(super) const VERSION: u32 = 3;
 type Check<T> = std::result::Result<T, Issue>;
 
 pub(in crate::studio) fn routes() -> Router<App> {
@@ -59,6 +60,8 @@ pub(in crate::studio) fn routes() -> Router<App> {
 
 #[derive(Serialize, Deserialize)]
 struct Seal {
+    #[serde(default)]
+    version_id: u32,
     project: i64,
     version: i64,
     source: String,
@@ -87,6 +90,25 @@ fn current(db: &Catalog, id: i64, revision: &Preview) -> Check<(Document, u32)> 
     Ok((doc, frames))
 }
 
+fn private_opening(plan: &Plan, opening: &[String]) -> bool {
+    let mut start = 0;
+    for shot in &plan.shots {
+        if start >= crate::studio::graphics::LENGTH {
+            break;
+        }
+        let labels: Vec<_> = opening
+            .iter()
+            .map(String::as_str)
+            .chain([shot.title.as_str(), shot.subtitle.as_str()])
+            .collect();
+        if privacy::private_frame(&labels) {
+            return true;
+        }
+        start += shot.play_frames();
+    }
+    false
+}
+
 pub(super) fn seal(
     db: &Catalog,
     project: i64,
@@ -98,15 +120,20 @@ pub(super) fn seal(
     let (doc, frames) = current(db, project, revision).map_err(anyhow::Error::msg)?;
     let mut private_scene = false;
     if let Some(design) = doc.opening {
+        let plan = doc
+            .plan
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing plan"))?;
         for name in ["vertical.mp4", "landscape.mp4"] {
             let scene = design.timeline_scene(cache, fonts, name == "vertical.mp4")?;
-            private_scene |= privacy::private_frame(&scene.labels);
+            private_scene |= private_opening(plan, &scene.labels);
             let out = dir.join("opening.mp4");
             scene.overlay_span(&dir.join(name), &out, frames, None)?;
             fs::rename(out, dir.join(name))?;
         }
     }
     let seal = Seal {
+        version_id: VERSION,
         project,
         version: revision.version,
         source: revision.source.clone(),
@@ -222,6 +249,9 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
     }
     let seal: Seal =
         serde_json::from_slice(&fs::read(record).map_err(|_| "missing")?).map_err(|_| "damaged")?;
+    if seal.version_id != VERSION {
+        return Err("unlocked");
+    }
     let db = Catalog::read_view(&app.path).map_err(|_| "missing")?;
     let (doc, frames) = current(&db, seal.project, &seal.preview())?;
     if req.frame >= frames {

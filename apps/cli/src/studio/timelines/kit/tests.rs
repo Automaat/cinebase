@@ -61,6 +61,32 @@ fn silent_or_missing_audio_and_damaged_outputs() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn opening_checks_only_overlapping_shots() {
+    for (opening, title, subtitle) in [
+        (["52.23", "Port"], "21.01", ""),
+        (["Port", "111 222"], "", "+48 555"),
+    ] {
+        let labels = opening.map(String::from);
+        for (start, private) in [(0, true), (60, true), (120, false), (150, false)] {
+            let mut shots = vec![];
+            if start > 0 {
+                shots.push(json!({"asset":1,"start_ms":0,"frames":start}));
+            }
+            shots.push(
+                json!({"asset":1,"start_ms":0,"frames":90,"title":title,"subtitle":subtitle}),
+            );
+            let plan: Plan =
+                serde_json::from_value(json!({"version":1,"name":"Travel","shots":shots})).unwrap();
+            assert_eq!(
+                private_opening(&plan, &labels),
+                private,
+                "{opening:?} at {start}"
+            );
+        }
+    }
+}
+
 async fn post(app: &App, body: &Value) -> (StatusCode, Vec<u8>) {
     let request = Http::post("/api/kits/timeline-test")
         .header("Host", "localhost:8787")
@@ -156,7 +182,7 @@ async fn only_approved_clean_files_leave_the_locked_render() -> Result<()> {
     assert_eq!(inspect_text(&scene, &plan, &empty), Err("privateTitle"));
     let mut cues = json!({"pl":[{"start":0,"end":25,"text":"Woda"}],"en":[{"start":0,"end":25,"text":"Water"}]});
     fs::write(&tracks, cues.to_string())?;
-    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wakacje 2025","2026"],"description":"Road trip along the coast · 14.06.2025 👨‍👩‍👧 ❤️‍🔥","tags":["morze"]}});
+    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wakacje 2025","2026"],"description":"Road trip along the coast · 14.06.2025 👨‍👩‍👧 ❤️‍🔥 · f/2.8 i 1/250 s · 10 9 8 7 6 5 4 3 2 1 0","tags":["morze"]}});
     let (status, bytes) = post(&app, &body).await;
     assert_eq!(status, StatusCode::OK);
     let report: Value = serde_json::from_slice(&bytes)?;

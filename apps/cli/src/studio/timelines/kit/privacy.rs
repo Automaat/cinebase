@@ -31,18 +31,31 @@ pub(super) fn sensitive(text: &str) -> bool {
     });
     static MEASURE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)(?:\b|\d)(?:km/h|m/s|mi/h)\b|\b\d{1,3},\d{3}\s+(?:m|km|ft)\b|\b\d{1,2}/\d{1,2}\b",
+            r"(?i)(?:\b|\d)(?:km/h|m/s|mi/h)\b|\b\d{1,3},\d{3}\s+(?:m|km|ft)\b|\b\d{1,4}/\d{1,5}\b|\bf/\d{1,2}(?:[.,]\d{1,2})?\b",
         )
         .unwrap()
     });
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\b(?:(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:19|20)\d{2}-\d{2}-\d{2})\b").unwrap()
     });
-    static NUMBERS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"/|\d+[.,]\s*\d{3,}|(?:\d[\s().+-]*){7}").unwrap());
+    static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/|\d+[.,]\s*\d{3,}").unwrap());
+    static PHONE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\+?(?:\d[\s().+-]*){6,}\d").unwrap());
     // Test coordinate pairs before exempting dates and explicit measurements.
-    PRIVATE.is_match(text)
-        || NUMBERS.is_match(&DATE.replace_all(&MEASURE.replace_all(text, "unit"), "date"))
+    if PRIVATE.is_match(text) {
+        return true;
+    }
+    let units = MEASURE.replace_all(text, "unit");
+    let scan = DATE.replace_all(&units, "date");
+    NUMBERS.is_match(&scan)
+        || PHONE.find_iter(&scan).any(|run| {
+            let parts: Vec<_> = run.as_str().split_whitespace().collect();
+            !matches!(parts.last(), Some(&"0" | &"1"))
+                || parts.iter().any(|s| {
+                    s.len() > 2 || s.starts_with('+') || (s.len() > 1 && s.starts_with('0'))
+                })
+                || !sequence(&parts)
+        })
 }
 
 pub(super) fn ambiguous(text: &str) -> bool {
@@ -150,6 +163,24 @@ mod tests {
         assert!(private_cues(
             ["5", "5", "5", "1", "2", "3", "4"].into_iter()
         ));
+    }
+
+    #[test]
+    fn allow_photography_and_inline_counts_without_hiding_private_values() {
+        for safe in [
+            "Migawka 1/250 s",
+            "f/2.8",
+            "f/2.8 i 1/60",
+            "Sezon 2025/26",
+            "10 9 8 7 6 5 4 3 2 1 0",
+            "Za chwilę 7 6 5 4 3 2 1 start",
+        ] {
+            assert!(!sensitive(safe), "{safe}");
+            for private in ["+48 555 111 222", "52.2345, 21.0123", "/Users/test/video"] {
+                assert!(sensitive(&format!("{safe} · {private}")));
+            }
+        }
+        assert!(sensitive("9 8 7 6 5 4 3 1"));
     }
 
     #[test]
