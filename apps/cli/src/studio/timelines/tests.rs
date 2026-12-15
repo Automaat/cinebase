@@ -165,6 +165,10 @@ fn legacy_project_reopens_with_order_and_immutable_history() {
     drop(db);
     let db = Catalog::open(&path).unwrap();
     let reopened = inspect(&db, id, None).unwrap();
+    assert_eq!(before["namespace"], reopened["namespace"]);
+    assert_eq!(before["namespace"].as_str().unwrap().len(), 32);
+    let other = Catalog::open(&dir.path().join("other")).unwrap();
+    assert_ne!(before["namespace"], other.studio_namespace().unwrap());
     assert_eq!(reopened["draft"], first);
     assert_eq!(first["editor"]["slides"][0]["asset"], 4);
     assert_eq!(first["editor"]["slides"][0]["focus"], 35);

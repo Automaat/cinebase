@@ -763,6 +763,27 @@ main,
 .timelineReview button {
   background: #ffffff0d;
 }
+.preferences {
+  border-block: 1px solid #ffffff24;
+  padding: 4px 0;
+  margin-bottom: 12px;
+}
+.preferences label {
+  display: grid;
+  gap: 4px;
+  margin-block: 10px;
+}
+.preferences select {
+  width: 100%;
+  min-width: 0;
+}
+.preferences div {
+  margin-block: 12px;
+}
+.preferences button {
+  flex: 1 1 140px;
+  text-align: center;
+}
 .timelineReview .reviewPair {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);

@@ -492,6 +492,7 @@ fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
     };
     let source = digest(&scope.sources)?;
     Ok(json!({"version":scope.version,"source":source,
+        "namespace":db.studio_namespace().map_err(failed)?,
         "stale":document.version!=0 && document.source!=source,
         "draft":document,"history":history,"annotated":annotated}))
 }
