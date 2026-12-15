@@ -8,10 +8,27 @@ fn stdio_search_is_bounded_and_offline() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("offline.db");
     let mut db = Catalog::open(&path).unwrap();
-    let files =
+    let mut files =
         inventory(concat!("10\0first.jpg\0", "10\0second.mp4\0", "20\0large.jpg\0").as_bytes())
             .unwrap();
+    files[0].metadata = Some(cinebase_catalog::Metadata {
+        gps: Some([12.345678, 56.789123]),
+        ..Default::default()
+    });
     db.import("trip", &files).unwrap();
+    let trip = db
+        .save_trip(
+            &cinebase_catalog::Trip {
+                id: 0,
+                version: 0,
+                name: "Coast".into(),
+                offset: 0,
+                cover: None,
+                collections: ["trip".into()].into(),
+            },
+            None,
+        )
+        .unwrap();
     db.tag(3, &"x".repeat(65536)).unwrap();
     for id in 1..=2 {
         db.replace_moments(
@@ -70,7 +87,7 @@ fn stdio_search_is_bounded_and_offline() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
     request(0, "notifications/initialized", json!({}));
     let list = request(2, "tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
     let mut call = |name: &str, arguments: Value| {
         let result = request(3, "tools/call", json!({"name":name,"arguments":arguments}));
         if result.get("error").is_some() || result["result"]["isError"] == true {
@@ -81,7 +98,22 @@ fn stdio_search_is_bounded_and_offline() {
         }
         serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
     };
-    assert_eq!(call("cull_selects", json!({})), json!([]));
+    assert_eq!(call("cull_selects", json!({}))[0]["id"], trip);
+    let first = call("trip_events", json!({"trip":trip,"limit":1}));
+    assert_eq!(first["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(first["sources"][0]["asset"], 1);
+    assert!(!first.to_string().contains("12.345678"));
+    assert!(!first.to_string().contains("first.jpg"));
+    let second = call("trip_events", json!({"trip":trip,"limit":1,"offset":1}));
+    assert_eq!(second["sources"][0]["quote"]["text"], "hello");
+    for args in [
+        json!({"trip":999}),
+        json!({"trip":trip,"limit":11}),
+        json!({"trip":trip,"offset":10001}),
+        json!({"trip":trip,"gps":true}),
+    ] {
+        assert!(call("trip_events", args).is_null());
+    }
     assert!(call("cull_selects", json!({"trip":999})).is_null());
     assert_eq!(
         call("search", json!({"query":"","offset":1,"limit":1}))[0]["id"],
