@@ -99,6 +99,33 @@ ssh archive 'find /media/trip -type f -printf "%s\0%P\0"' | mise run cinebase im
 
 Check the pipeline exit status. A malformed record rejects the batch. A dropped connection on a record boundary can leave a partial collection. Re-run the import after reconnecting.
 
+## Private Studio backups
+
+Use the built binary on macOS or Linux. Choose a dedicated directory on private local storage, separate from the catalog, cache, source media, exports and repository. The parent must exist. Cinebase creates the final directory with mode `0700` and rejects existing directories accessible to other users. Allow room for the snapshot and the new archive alongside older backups.
+
+```sh
+cinebase --db /private/catalog.sqlite backup /private/backups --cache /private/cache --keep 7
+cinebase --db /private/catalog.sqlite studio --cache /private/cache --backup-dir /private/backups --backup-hours 24 --backup-keep 7
+```
+
+- The first command makes a backup immediately and prints its path as JSON. Omit `--cache` for a database-only backup. Use the same database and cache paths for manual and scheduled runs.
+- Scheduling is off by default. With `--backup-dir`, Studio checks at startup and every minute while running. The defaults are 24 hours and seven archives. The newest successful backup sets the next due time across restarts. A failed attempt is retried on the next check. A directory lock prevents overlapping runs.
+- **Wyjazdy** shows backup progress, the last success and failures. The private `GET /api/library` response includes `backup` with `enabled`, `running`, `failed`, `lastSuccess` (Unix seconds) and `ageSeconds`. Both times are null before the first success. Check the Studio log on failure. No archive or restore endpoint is exposed.
+- SQLite's online backup includes committed WAL data, projects, trips, selections, transcripts, location metadata and catalog previews, including re-encoded Lightroom JPEGs. The cache allowlist covers director and typeface settings, atlas routes, edit plans, reviews, choices, captions, styles, photo stories, vlogs, music and graphics settings, and album metadata. Changes detected across the snapshot abort publication.
+- Keep original media, proxies, rendered outputs, music, fonts, LUTs, maps and models separately. Rebuild analysis caches as needed. Environment files, credentials, launchers and arbitrary cache files are excluded. Never put secrets in project text or the catalog. Archives are **private and unencrypted**. Use encrypted storage and keep an independent copy on another device.
+- Each `*.cinebase.zip` contains a versioned `manifest.json` with SHA-256 digests. The filename binds the manifest digest, creation time and a hash of the canonical database and cache paths. Preserve the filename. Cinebase checks SQLite integrity and reads back the archive before publication. Retention runs only after publication and applies to matching archives for that database and cache. Moving either starts a new retention history.
+
+### Recover into a separate directory
+
+Use only a trusted archive. Checksums detect corruption and do not authenticate the sender. Set `ARCHIVE` to the complete path printed by the backup command, without JSON quotes. Choose a new directory under a trusted local parent.
+
+```sh
+cinebase restore "$ARCHIVE" /private/recovered
+cinebase --db /private/recovered/cinebase.sqlite stats
+```
+
+Restore ignores the active database setting. It verifies the manifest, entries, checksums and SQLite integrity in private staging before creating the destination. Existing paths are refused. On error, keep the live library untouched and try a different verified archive and fresh destination. Check counts, trips and projects before switching. Review restored `cache/` settings and external paths, regenerate missing proxies and renders, and supply the recovered database and cache explicitly when starting Studio. Leave export watchers and Lightroom sync disconnected until the recovered library is confirmed. Retain the previous library for rollback.
+
 ## Captures and verified uploads
 
 Back up existing catalogs with SQLite's backup command before upgrading. The first writable command groups existing files and retains the earliest media ID and manual tags. Stats count logical captures and bytes of selected variants.

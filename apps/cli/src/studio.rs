@@ -1,3 +1,4 @@
+pub mod backup;
 mod direction;
 mod graphics;
 mod ideas;
@@ -33,6 +34,8 @@ use tower_http::services::ServeFile;
 
 #[derive(clap::Args)]
 pub struct Options {
+    #[command(flatten)]
+    backups: backup::Schedule,
     #[arg(long, default_value_t = 8787)]
     port: u16,
     /// Optional Tailscale IPv4 on this machine
@@ -70,6 +73,7 @@ struct Studio {
     encoder: Mutex<Encoder>,
     options: Options,
     report: Mutex<Value>,
+    backup: Mutex<backup::Status>,
 }
 type App = Arc<Studio>;
 type Web<T> = Result<T, StatusCode>;
@@ -202,6 +206,7 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
             .filter_map(|i| Some((i.id, sources.get(&i.collection)?.day(i)?)))
             .collect::<std::collections::BTreeMap<_, _>>();
         Ok(Json(json!({
+            "backup":app.backup.lock().map_err(failed)?.report(),
             "lightroomAvailable":app.options.lightroom_mcp.is_some(),"trips":trips,"days":days,"watch":watch_source(&app),"items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
             "sync":report, "semantic":app.options.model.is_some(),"typography":!app.fonts.is_empty()
         })))
@@ -726,6 +731,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         db: Mutex::new(db),
         encoder: Mutex::new(Encoder::new(options.model.as_deref(), false)?),
         options,
+        backup: Mutex::default(),
         report: Mutex::new(Value::Null),
     });
     let options = &app.options;
@@ -741,6 +747,10 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .block_on(async {
             let routes = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
             let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+            if options.backups.backup_dir.is_some() {
+                let worker = app.clone();
+                std::thread::spawn(move || backup::schedule(worker));
+            }
             if options.lightroom_mcp.is_some() {
                 tokio::spawn(lightroom_sync::schedule(app.clone()));
             }
@@ -843,7 +853,9 @@ mod tests {
             db: Mutex::new(db),
             encoder: Mutex::new(Encoder::new(None, false).unwrap()),
             report: Mutex::new(Value::Null),
+            backup: Mutex::default(),
             options: Options {
+                backups: Default::default(),
                 port: 8787,
                 tail_ip: Some("100.64.0.1".parse().unwrap()),
                 peer: vec!["100.64.0.2".parse().unwrap()],
@@ -874,6 +886,19 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(res.status(), status);
+            if status == 200 {
+                let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let response: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(
+                    response["backup"],
+                    json!({
+                        "enabled":false, "running":false, "failed":false,
+                        "lastSuccess":null, "ageSeconds":null
+                    })
+                );
+            }
         }
         let res = app
             .clone()

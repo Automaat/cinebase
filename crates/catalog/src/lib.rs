@@ -109,6 +109,15 @@ impl Catalog {
         Ok(())
     }
 
+    /// Validate a standalone backup without migrating or repairing it.
+    pub fn verify_snapshot(path: &Path) -> Result<()> {
+        let db = Self::read_only(path)?;
+        let result: String =
+            db.0.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        anyhow::ensure!(result == "ok", "catalog integrity check failed");
+        Ok(())
+    }
+
     /// Imports are additive. A partial card transfer must never prune earlier entries.
     pub fn import(&mut self, collection: &str, entries: &[Entry]) -> Result<Counts> {
         ensure!(!collection.trim().is_empty(), "empty collection name");

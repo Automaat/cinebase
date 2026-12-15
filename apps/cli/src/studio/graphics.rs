@@ -1,4 +1,4 @@
-mod map;
+pub(super) mod map;
 use super::{App, Web, cut_file, direction, failed, ideas::Config};
 use crate::{
     captions::Captions,
