@@ -577,6 +577,26 @@ main,
 .advanced[open] {
   padding-bottom: 14px;
 }
+.timelineHistory {
+  overflow-wrap: anywhere;
+  margin: 10px auto;
+  padding: 0 clamp(14px, 3vw, 24px);
+  max-width: 1400px;
+  font-size: 14px;
+}
+.timelineHistory summary {
+  padding: 10px 0;
+  cursor: pointer;
+}
+.timelineHistory div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.timelineHistory :is(button, select) {
+  min-height: 44px;
+  max-width: 100%;
+}
 .projectContext:not(:empty) {
   margin: 14px auto 0;
   max-width: 1400px;

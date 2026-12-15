@@ -6,6 +6,7 @@ mise.local.toml
 .DS_Store
 *.db*
 *.sqlite*
+*.cinebase.zip
 .cinebase/
 media/
 private/

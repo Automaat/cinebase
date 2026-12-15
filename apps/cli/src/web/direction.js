@@ -303,11 +303,13 @@
       },
     };
   }
-  async function plan() {
+  async function plan(restore = false) {
     const n = ++planId;
     previewId = null;
     controls();
     const body = selection();
+    const editor = { kind: "reel", brief: body.brief };
+    if (restore !== true) editTimeline(editor);
     $("agentEnd").disabled = true;
     const p = selected.pitch;
     $("storyHeadline").textContent = heading(p, body.brief.hook);
@@ -319,6 +321,7 @@
     try {
       const data = await api("direction", body);
       if (n !== planId) return;
+      if (restore !== true) editTimeline(editor, data.plan);
       const end = $("agentEnd");
       end.disabled = false;
       const prior = end.value;
@@ -350,7 +353,7 @@
               : "Nie udało się przygotować planu.";
     }
   }
-  function choose(story) {
+  function choose(story, saved, restoring = false) {
     selected = story;
     $("agentGoal").value = activeProject?.goal || "";
     $("agentEnd").replaceChildren();
@@ -385,12 +388,17 @@
           ),
         );
     }
-    $("storyAuto").checked = !$("storyTracking").hidden;
+    $("storyAuto").checked = saved
+      ? !!saved.auto_frame
+      : !$("storyTracking").hidden;
     video.poster = "/image/" + p.asset;
     video.src = "/video/" + p.asset;
-    video.currentTime = p.hook / 1000;
-    $("storyFocus").value = 50;
-    $("storyPosition").textContent = "50%";
+    const start = p.lines.some((l) => l.start_ms === saved?.hook)
+      ? saved.hook
+      : p.hook;
+    video.currentTime = start / 1000;
+    $("storyFocus").value = saved?.focus ?? 50;
+    $("storyPosition").textContent = $("storyFocus").value + "%";
     crop();
     $("storyQuotes").replaceChildren(
       ...p.lines.map((l) => {
@@ -400,9 +408,9 @@
         radio.type = "radio";
         radio.name = "storyHook";
         radio.setAttribute("aria-label", "Główny cytat " + clock(l.start_ms));
-        radio.checked = l.start_ms === p.hook;
+        radio.checked = l.start_ms === start;
         keep.type = "checkbox";
-        keep.checked = true;
+        keep.checked = radio.checked || !saved?.omit.includes(l.start_ms);
         keep.disabled = radio.checked;
         keep.setAttribute("aria-label", "Uwzględnij " + clock(l.start_ms));
         radio.value = keep.value = l.start_ms;
@@ -430,7 +438,8 @@
       const card = element("label", "");
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.checked = true;
+      input.checked =
+        !saved || (c.moment ? saved.cutaways.includes(c.asset) : saved.photo);
       input.value = c.asset;
       input.dataset[c.moment ? "clip" : "photo"] = "";
       input.onchange = plan;
@@ -450,9 +459,9 @@
       images.append(card);
     }
     $("storyVisuals").hidden = !images.children.length;
-    plan();
+    plan(restoring);
   }
-  async function discover() {
+  async function discover(restore = false) {
     const id = ++scanId;
     ++planId;
     video.pause();
@@ -479,14 +488,21 @@
       enabled = data.enabled;
       $("storyTracking").hidden = !data.tracking;
       $("agentPanel").hidden = !data.agent;
-      if (stories.length) choose(stories[0]);
-      else list();
+      const saved = restore === true && savedEditor()?.brief;
+      if (stories.length) {
+        const prior = stories.find((s) => s.pitch.asset === saved?.asset);
+        choose(
+          prior || stories[0],
+          prior ? saved : undefined,
+          restore === true,
+        );
+      } else list();
     } catch {
       if (id === scanId)
         $("storyCount").textContent = "Nie udało się odczytać materiałów.";
     }
   }
-  function source() {
+  function source(restore = false) {
     const c = $("storySource").value;
     $("storyZone").value = discoverOffset(c);
     $("storyStills").value = [...$("storyStills").options].some(
@@ -494,7 +510,7 @@
     )
       ? c
       : "";
-    discover();
+    discover(restore);
   }
   function open(id) {
     if (!panel.open) {
@@ -528,7 +544,13 @@
         new Option("Bez zdjęć", ""),
         ...photos.map((c) => new Option(c, c)),
       );
-      source();
+      const saved = savedEditor()?.brief;
+      if (saved) {
+        $("storySource").value = saved.scope.collection;
+        $("storyStills").value = saved.scope.photos;
+        $("storyZone").value = saved.scope.offset;
+        discover(true);
+      } else source(!!activeProject?.timeline.draft.plan);
       $("storyOptions").open = false;
     }
     if (id) showLibrary(id);
