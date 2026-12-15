@@ -78,6 +78,8 @@ pub struct Shot {
     pub asset: i64,
     pub start_ms: i64,
     pub frames: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed: Vec<crate::timing::Span>,
     #[serde(default = "center")]
     pub focus_x: f32,
     /// Subsequent horizontal focus points spaced evenly through the shot.
@@ -149,6 +151,7 @@ impl Plan {
             "invalid track size"
         );
         let mut total = 0;
+        let mut playback = 0;
         for s in &self.shots {
             let photo = check_range(db, s.asset, s.start_ms, s.frames)?;
             ensure!(
@@ -193,10 +196,20 @@ impl Plan {
                     "invalid LUT identity"
                 );
             }
+            s.validate_speed(photo)?;
             total += s.frames;
+            playback += s.play_frames();
         }
-        ensure!(total <= 18000, "maximum preview is ten minutes");
+        ensure!(playback <= 18000, "maximum preview is ten minutes");
         self.sound.validate(total)?;
+        let timing = crate::timing::Timing::new(self);
+        for layer in &self.sound.layers {
+            ensure!(
+                timing.frame(layer.at_frame) < timing.frame(layer.at_frame + layer.frames),
+                "sound layer shorter than one output frame"
+            );
+        }
+        let mut parts = 0;
         for a in &self.audio {
             ensure!(
                 !check_range(db, a.asset, a.start_ms, a.frames)?
@@ -205,8 +218,14 @@ impl Plan {
                     && (-80.0..=24.0).contains(&a.gain_db),
                 "invalid audio range"
             );
+            ensure!(
+                timing.frame(a.at_frame) < timing.frame(a.at_frame + a.frames),
+                "audio shorter than one output frame"
+            );
+            parts += timing.parts(a.at_frame, a.frames).len();
+            ensure!(parts <= 256, "too many audio speed changes");
         }
-        Ok(total)
+        Ok(playback)
     }
 }
 
@@ -298,6 +317,7 @@ pub fn draft(db: &Catalog, o: Draft) -> Result<Plan> {
             u32::try_from(((pick.end_ms - pick.start_ms) * i64::from(FPS) + 500) / 1000)?
         };
         plan.shots.push(Shot {
+            speed: vec![],
             asset,
             start_ms: pick.start_ms,
             frames,

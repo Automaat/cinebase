@@ -175,12 +175,24 @@ $("soundHere").onclick = setEffectTime;
 $("soundForm").onsubmit = (e) => {
   e.preventDefault();
   if (soundSlug !== $("revision").value) return;
-  const frames = musicCuts.find((c) => c.slug === soundSlug).frames;
+  const frames = soundOptions.source_frames;
   const layers = [...soundOptions.sound.layers];
   if ($("soundBed").value)
     layers.push({ file: $("soundBed").value, ambient: true, at_frame: 0, frames, gain_db: -22 });
-  if ($("soundEffect").value)
-    layers.push({ file: $("soundEffect").value, at_frame: soundFrame, frames: frames - soundFrame, gain_db: -10 });
+  if ($("soundEffect").value) {
+    let at = soundFrame;
+    let offset = 0;
+    for (const { source, output } of soundOptions.timing) {
+      if (at < output) {
+        at = Math.min(source - 1, Math.round((at * source) / output));
+        break;
+      }
+      at -= output;
+      offset += source;
+    }
+    const start = offset + at;
+    layers.push({ file: $("soundEffect").value, at_frame: start, frames: frames - start, gain_db: -10 });
+  }
   const lead = Number($("soundLead").value);
   const tail = Number($("soundTail").value);
   makeMix({

@@ -184,6 +184,78 @@ fn agent_plan_validates_ranges_scope_and_locks() {
 }
 
 #[test]
+fn speed_curves_follow_source_bounds_locks_and_history() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let mut plan = json!({"version":1,"name":"Motion","shots":[
+        {"asset":1,"start_ms":6000,"frames":60},
+        {"asset":4,"start_ms":0,"frames":1,"fit":true},
+        {"asset":3,"start_ms":0,"frames":1,"fit":true}],
+        "audio":[{"asset":1,"start_ms":6500,"frames":45,"at_frame":15,"speech":true}],
+        "sound":{"target_lufs":-18,"layers":[{"file":"effect.wav","gain_db":0,"at_frame":60,"frames":2}]}});
+    let original = write(&db, id, json!({"plan":plan})).unwrap();
+    for invalid in [
+        json!([{"source":60,"output":0}]),
+        json!([{"source":60,"output":1}]),
+        json!([{"source":59,"output":90}]),
+        json!([{"source":60,"output":481}]),
+        json!([{"source":4294967295u32,"output":4294967295u32}]),
+    ] {
+        plan["shots"][0]["speed"] = invalid;
+        assert_eq!(
+            write(&db, id, json!({"plan":plan})),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
+    }
+    plan["shots"][0]["speed"] = json!([{"source":30,"output":15},{"source":30,"output":60}]);
+    for lock in ["audio", "shots"] {
+        write(&db, id, json!({"locks":[lock]})).unwrap();
+        assert_eq!(
+            write(&db, id, json!({"plan":plan})),
+            Err(StatusCode::CONFLICT)
+        );
+    }
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let saved = write(&db, id, json!({"plan":plan})).unwrap();
+    let data = Preview {
+        version: saved["version"].as_i64().unwrap(),
+        source: saved["source"].as_str().unwrap().into(),
+    };
+    let selected = selected_plan(&db, id, &data).unwrap();
+    assert_eq!(selected.validate(&db).unwrap(), 77);
+    let time = crate::timing::Timing::new(&selected);
+    assert_eq!(
+        (
+            time.frame(15),
+            time.frame(30),
+            time.frame(60),
+            time.frame(61)
+        ),
+        (8, 15, 75, 76)
+    );
+    assert_eq!(time.timestamp(30.5), 16);
+    assert_eq!(saved["plan"]["audio"], original["plan"]["audio"]);
+    assert_eq!(saved["plan"]["sound"], original["plan"]["sound"]);
+    let restored = write(&db, id, json!({"restore":saved["undo"]})).unwrap();
+    assert_eq!(restored["plan"], original["plan"]);
+    assert_eq!(
+        selected_plan(&db, id, &data).unwrap_err(),
+        StatusCode::CONFLICT
+    );
+    plan["shots"][1]["speed"] = json!([{"source":1,"output":2}]);
+    assert_eq!(
+        write(&db, id, json!({"plan":plan})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    plan["shots"][1].as_object_mut().unwrap().remove("speed");
+    plan["shots"][0]["start_ms"] = json!(6100);
+    assert_eq!(
+        write(&db, id, json!({"plan":plan})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+}
+
+#[test]
 fn chapters_and_photo_sequence_round_trip() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let id = setup(&mut db, "vlog");

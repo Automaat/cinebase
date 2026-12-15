@@ -138,6 +138,9 @@ pub(super) fn analyze(path: &Path) -> Result<Option<Grid>> {
 }
 
 pub(super) fn align(plan: &mut Plan, g: &Grid) -> usize {
+    if plan.shots.iter().any(|s| !s.speed.is_empty()) {
+        return 0;
+    }
     let period = 60. * f64::from(FPS) / g.bpm;
     let mut aligned = 0;
     let mut at = 0;
@@ -185,13 +188,14 @@ fn ms(frames: u32) -> i64 {
 }
 
 fn envelope(plan: &Plan) -> String {
+    let timing = crate::timing::Timing::new(plan);
     let ramps = plan
         .audio
         .iter()
         .filter(|s| s.speech)
         .map(|s| {
-            let a = f64::from(s.at_frame) / f64::from(FPS);
-            let b = f64::from(s.at_frame + s.frames) / f64::from(FPS);
+            let a = f64::from(timing.frame(s.at_frame)) / f64::from(FPS);
+            let b = f64::from(timing.frame(s.at_frame + s.frames)) / f64::from(FPS);
             format!("clip(min((t+0.18-{a})/0.18,({b}+0.45-t)/0.45),0,1)")
         })
         .collect::<Vec<_>>();
@@ -273,7 +277,8 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             let mut plan: Plan =
                 serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
             let db = Catalog::read_view(&db_path).map_err(failed)?;
-            let total = plan.validate(&db).map_err(failed)?;
+            plan.validate(&db).map_err(failed)?;
+            let total = plan.shots.iter().map(|s| s.frames).sum();
             if let Some(handles) = data.handles {
                 handles
                     .extend(&mut plan, total)

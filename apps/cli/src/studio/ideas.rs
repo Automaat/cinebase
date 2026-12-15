@@ -248,6 +248,7 @@ pub(super) async fn feedback(
 
 pub(super) fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
     Shot {
+        speed: vec![],
         asset,
         start_ms,
         frames,

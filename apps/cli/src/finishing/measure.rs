@@ -15,7 +15,7 @@ fn sample(s: &Shot, cache: &Path, luts: Option<&Path>) -> Result<RgbImage> {
     ensure!(path.symlink_metadata()?.is_file(), "missing proxy");
     let mut cmd = ffmpeg();
     input(&mut cmd, &path, s.start_ms);
-    let at = (s.frames / 2).min(12);
+    let at = (s.play_frames() / 2).min(12);
     let filter = format!("{},select='eq(n,{at})'", video_filter(s, 180, 320, false));
     let out = cmd
         .current_dir(scratch.path())

@@ -241,6 +241,102 @@ pub(super) struct Patch {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Preview {
+    version: i64,
+    source: String,
+}
+
+fn selected_plan(db: &Catalog, id: i64, data: &Preview) -> Web<Plan> {
+    let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
+    let doc = load(db, id, None)?;
+    if scope.version != data.version
+        || doc.source != data.source
+        || digest(&scope.sources)? != data.source
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let plan = doc.plan.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    plan.validate(db)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    Ok(plan)
+}
+
+pub(super) async fn preview(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(data): Json<Preview>,
+) -> Web<Json<Value>> {
+    use super::{direction, ideas::Config};
+    use crate::{captions, render::Render};
+    use std::fs;
+
+    let path = app.path.clone();
+    let (plan, slug) = tokio::task::spawn_blocking(move || -> Web<_> {
+        let db = Catalog::read_view(&path).map_err(failed)?;
+        let plan = selected_plan(&db, id, &data)?;
+        let hash = digest(&(id, data.version, &data.source, &plan))?;
+        Ok((plan, format!("timeline-{}", &hash[..24])))
+    })
+    .await
+    .map_err(failed)??;
+    let path = app.path.clone();
+    direction::schedule(app, slug.clone(), move |cache| {
+        let db = Catalog::read_view(&path)?;
+        let root = cache.join("edits");
+        fs::create_dir_all(&root)?;
+        let stage = tempfile::tempdir_in(&root)?;
+        let output = stage.path().join("preview");
+        let file = stage.path().join("plan.json");
+        fs::write(&file, serde_json::to_vec(&plan)?)?;
+        let config = cache.join("director.json");
+        let cfg: Option<Config> = if config.is_file() {
+            Some(serde_json::from_slice(&fs::read(config)?)?)
+        } else {
+            None
+        };
+        let face = cfg.as_ref().map_or(0, |c| c.caption_face);
+        let font = cfg.as_ref().map(|c| c.caption_font.clone());
+        let luts = plan.shots.iter().find_map(|s| match &s.look {
+            crate::edit::Look::Lut { name, .. } => cfg
+                .as_ref()?
+                .luts
+                .values()
+                .find(|p| p.file_stem().is_some_and(|x| x == name.as_str()))
+                .and_then(|p| p.parent())
+                .map(FsPath::to_owned),
+            _ => None,
+        });
+        Render {
+            plan: file,
+            cache: cache.to_owned(),
+            output: output.clone(),
+            masters: None,
+            font: font.clone(),
+            face,
+            music: None,
+            luts,
+            finish: false,
+            hd: false,
+        }
+        .render(&db)?;
+        if font.is_some() && !captions::timeline(&db, &plan)?.is_empty() {
+            captions::Captions {
+                folder: output.clone(),
+                font,
+                face,
+                cues: None,
+            }
+            .run(&db)?;
+        }
+        let dest = root.join(slug);
+        ensure!(!dest.try_exists()?, "preview already exists");
+        fs::rename(output, dest)?;
+        Ok(())
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     version: Option<i64>,
 }
@@ -278,6 +374,11 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
     }
     let mut doc = load(db, id, None)?;
     let old = json!(doc);
+    let original_timing = doc
+        .plan
+        .as_ref()
+        .map(crate::timing::Timing::new)
+        .unwrap_or_default();
     let invalid = StatusCode::UNPROCESSABLE_ENTITY;
     let unlock = matches!(patch.change, Change::Locks(_));
     if doc.version != 0
@@ -350,6 +451,12 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
                 return Err(invalid);
             }
             plan.validate(db).map_err(|_| invalid)?;
+            if doc.locks.contains(&Lock::Audio)
+                && (!plan.audio.is_empty() || !plan.sound.layers.is_empty())
+                && crate::timing::Timing::new(plan) != original_timing
+            {
+                return Err(StatusCode::CONFLICT);
+            }
         }
         let mut ids = BTreeSet::new();
         if let Some(plan) = &doc.plan {

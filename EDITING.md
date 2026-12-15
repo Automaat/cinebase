@@ -55,6 +55,37 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
 - Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The player in **Projekty** plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
 
+## Speed curves and timelapse
+
+Install FFmpeg and ffprobe, prepare local proxies and index finished JPEG exports as in [Studio setup](README.md#cinebase-studio). Open a saved reel, photo story or vlog. Expand **Historia → Tempo i film poklatkowy**. Unlock the draft before editing.
+
+- Select a shot and choose a rate or **Podziel ostatni odcinek**. Each row gives the source and output lengths in frames at 30 fps. Shorter output plays faster. Keep the sum of source lengths equal to the selected trim. **Zapisz tempo** saves a new version. Select **1×** to remove a curve or use **Cofnij** to restore the previous plan.
+- To append a silent timelapse, select **Dodaj** with a video. Set the source length from its beginning and choose the output length. For another starting point, edit the existing trim or set `start_ms` through the [timeline API](#timeline-api).
+- For a JPEG sequence, use **Dodaj zdjęcie** in playback order or **Wszystkie wg nazwy** for numeric filename order. Set **Klatki na zdjęcie** and press **Dołącz sekwencję**. Each image becomes a static, fitted shot. One frame each gives 30 pictures per second. The 200-shot limit includes the existing edit.
+- Use **Montuj zapisaną wersję** for the saved timeline. Changing the original story editor's settings generates a new plan. Earlier versions remain in history. Configure the local director font for titles and burnt captions. The preview uses the plan's sound events and layers. Add external music after timing the cut.
+
+The optional video `speed` array describes a piecewise linear mapping from source time to output time. This shot plays one second at 2× and the next second at ½×, giving 75 output frames. Omitting the array or specifying `[]` preserves normal playback.
+
+```json
+{
+  "version": 1,
+  "name": "Crossing",
+  "shots": [
+    {"asset": 1, "start_ms": 500, "frames": 60,
+     "speed": [{"source": 30, "output": 15}, {"source": 30, "output": 60}]},
+    {"asset": 3, "start_ms": 0, "frames": 1, "fit": true},
+    {"asset": 2, "start_ms": 0, "frames": 1, "fit": true}
+  ],
+  "audio": [{"asset": 1, "start_ms": 500, "at_frame": 0, "frames": 60, "speech": true}]
+}
+```
+
+- Use 1–16 positive integer spans per video shot and rates from ⅛× to 32×. Each source trim and the entire output are limited to ten minutes. Fast motion skips frames and slow motion holds frames. Camera moves follow source time. Titles, fades, chapters, OTIO clips and the player use playback time.
+- Keep shot `frames`, audio events, handles and sound layers on the original timeline. Cinebase maps both ends of each event, including sound that crosses a cut. Source audio changes pitch with speed. Library sounds retain their pitch. Each event needs at least one output frame and the mix supports up to 256 audio segments across speed changes. Beat alignment leaves retimed cuts in place.
+- Generate captions from local transcripts after rendering. Manually supplied cue files take output frames. Use the existing `cinebase render` and `cinebase captions` commands for offline work. Studio accepts `POST /api/projects/{id}/timeline/render` with the Studio write headers and current `version` and `source`. Check the returned job ID via `GET /api/direction/runs`.
+
+Run `mise exec -- cargo test --locked -p cinebase --bin cinebase -- render::audio_tests studio::timelines` with FFmpeg on PATH for synthetic motion, sync, JPEG order and timeline history tests.
+
 ## Finish a video source
 
 Open a playable video in Studio and expand **Kolor i kadr**. Camera declarations are hints. Check the actual proxy and original before choosing an input profile. Unknown footage and Rec.709 (including already corrected footage) allow only native color. Profiles alone never change pixels.
