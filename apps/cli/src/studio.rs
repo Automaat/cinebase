@@ -66,6 +66,7 @@ struct Studio {
     study: crate::study::Report,
     lightroom_busy: Mutex<Option<i64>>,
     styling: Mutex<()>,
+    reviewing: Mutex<()>,
     photography: Mutex<()>,
     path: PathBuf,
     jobs: Mutex<ideas::Jobs>,
@@ -573,6 +574,7 @@ fn router(app: App) -> Router {
                 .post(timelines::patch)
                 .layer(DefaultBodyLimit::max(512 * 1024)),
         )
+        .merge(timelines::review::routes())
         .route(
             "/timelines.js",
             get(|| async {
@@ -755,6 +757,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         fonts,
         photography: Mutex::default(),
         styling: Mutex::default(),
+        reviewing: Mutex::default(),
         path: path.clone(),
         jobs: Mutex::default(),
         db: Mutex::new(db),
@@ -884,6 +887,7 @@ mod tests {
             tracks: Default::default(),
             photography: Mutex::default(),
             styling: Mutex::default(),
+            reviewing: Mutex::default(),
             path: dir.path().join("studio.sqlite"),
             jobs: Mutex::default(),
             db: Mutex::new(db),

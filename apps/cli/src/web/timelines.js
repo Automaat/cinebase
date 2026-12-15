@@ -23,6 +23,7 @@ function compareTimeline(a, b) {
     ["Blokady", a.locks, b.locks],
     ["Źródła", a.source, b.source],
     ["Nazwa", a.plan?.name, b.plan?.name],
+    ["Czołówka", a.opening, b.opening],
   ];
   const changes = sections
     .filter(([, x, y]) => JSON.stringify(x) !== JSON.stringify(y))
@@ -53,7 +54,9 @@ function openTimeline(project, desk, data) {
   const controls = element("div", "");
   const comparison = element("p", "");
   const contents = element("details", "");
-  bar.append(status, controls, comparison, contents);
+  const review = element("section", "");
+  review.className = "timelineReview";
+  bar.append(status, controls, comparison, review, contents);
   desk.querySelector(".projectContext").after(bar);
   const timeline = { ...data, edit, flush };
   let timer,
@@ -61,6 +64,7 @@ function openTimeline(project, desk, data) {
     busy = 0,
     conflict = false;
   let reopening = false;
+  let stopReview;
   function show() {
     const doc = timeline.draft;
     const locked = doc.locks.length > 0;
@@ -71,6 +75,8 @@ function openTimeline(project, desk, data) {
         " · Historia";
     if (timeline.stale) bar.open = true;
     controls.replaceChildren();
+    stopReview?.();
+    review.replaceChildren();
     comparison.textContent = "";
     contents.hidden = !doc.plan;
     if (doc.plan) {
@@ -151,6 +157,15 @@ function openTimeline(project, desk, data) {
         write({ locks: locked ? [] : ["editor", "shots", "audio"] }, true),
       ),
     );
+    if (doc.plan && !timeline.stale)
+      stopReview = timelineReview(review, path, timeline, select, (patch) => {
+        if (
+          timeline.version !== patch.version ||
+          timeline.source !== patch.source
+        )
+          return toast("Wersja zmieniona. Ponów podgląd.");
+        write(patch.change, true);
+      });
     if (timeline.stale && !locked)
       controls.append(action("Zacznij nowy szkic", () => write("reset", true)));
   }
@@ -217,6 +232,7 @@ function openTimeline(project, desk, data) {
   desk.addEventListener(
     "close",
     () => {
+      stopReview?.();
       flush();
       bar.remove();
     },

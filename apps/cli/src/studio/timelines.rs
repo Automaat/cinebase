@@ -4,7 +4,9 @@ use super::{
         digest,
         planner::{Brief, Scope},
     },
-    failed, photos,
+    failed,
+    graphics::Design,
+    photos,
 };
 use crate::edit::Plan;
 use anyhow::{Result, ensure};
@@ -19,6 +21,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path as FsPath;
 
+pub(super) mod review;
 #[cfg(test)]
 mod tests;
 
@@ -218,6 +221,8 @@ struct Document {
     revisions: BTreeMap<i64, Option<String>>,
     editor: Option<Editor>,
     plan: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opening: Option<Design>,
     locks: BTreeSet<Lock>,
 }
 
@@ -226,6 +231,7 @@ struct Document {
 enum Change {
     Edit { editor: Editor, plan: Option<Plan> },
     Plan(Plan),
+    Opening(Option<Design>),
     Locks(BTreeSet<Lock>),
     Restore(i64),
     Reset,
@@ -270,7 +276,12 @@ fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
         "draft":document,"history":history}))
 }
 
-fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
+fn prepare(
+    db: &Catalog,
+    id: i64,
+    patch: Patch,
+    cache: Option<&FsPath>,
+) -> Web<(TimelineScope, Document)> {
     let scope = db.timeline_scope(id).map_err(|_| StatusCode::CONFLICT)?;
     let source = digest(&scope.sources)?;
     if patch.version != scope.version || patch.source != source {
@@ -297,6 +308,12 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             doc.plan = generated.or(plan);
         }
         Change::Plan(plan) => doc.plan = Some(plan),
+        Change::Opening(opening) => {
+            if doc.plan.is_none() {
+                return Err(invalid);
+            }
+            doc.opening = opening;
+        }
         Change::Locks(locks) => doc.locks = locks,
         Change::Restore(version) => {
             let prior = load(db, id, Some(version))?;
@@ -307,23 +324,31 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
                 undo = prior.undo;
             }
             doc.plan = prior.plan;
+            doc.opening = prior.opening;
             doc.editor = prior.editor;
         }
         Change::Reset => {
             undo = None;
             doc.editor = None;
             doc.plan = None;
+            doc.opening = None;
         }
     }
     if !unlock {
         let new = json!(doc);
-        if old["editor"] != new["editor"] || old["plan"] != new["plan"] || doc.source != source {
+        if old["editor"] != new["editor"]
+            || old["plan"] != new["plan"]
+            || old["opening"] != new["opening"]
+            || doc.source != source
+        {
             doc.undo = undo;
         }
         for lock in &doc.locks {
             let changed = match lock {
                 Lock::Editor => old["editor"] != new["editor"],
-                Lock::Shots => old["plan"]["shots"] != new["plan"]["shots"],
+                Lock::Shots => {
+                    old["plan"]["shots"] != new["plan"]["shots"] || old["opening"] != new["opening"]
+                }
                 Lock::Audio => {
                     old["plan"]["audio"] != new["plan"]["audio"]
                         || old["plan"]["sound"] != new["plan"]["sound"]
@@ -378,6 +403,11 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
         doc.source = source;
     }
     doc.version = scope.version + 1;
+    Ok((scope, doc))
+}
+
+fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
+    let (scope, doc) = prepare(db, id, patch, cache)?;
     db.append_timeline(&scope, &serde_json::to_string(&doc).map_err(failed)?)
         .map_err(|_| StatusCode::CONFLICT)?;
     Ok(json!(doc))
@@ -402,6 +432,7 @@ pub(super) async fn patch(
     Json(data): Json<Patch>,
 ) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
+        review::validate_opening(&app, &data)?;
         let db = app.db.lock().map_err(failed)?;
         apply(&db, id, data, app.options.cache.as_deref()).map(Json)
     })

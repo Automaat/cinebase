@@ -24,6 +24,29 @@ pub struct TimelineScope {
 }
 
 impl Catalog {
+    pub fn add_timeline_note(
+        &self,
+        project: i64,
+        version: i64,
+        frame: u32,
+        text: &str,
+    ) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO timeline_notes(project,version,frame,body) VALUES(?,?,?,?)",
+            params![project, version, frame, text],
+        )?;
+        Ok(())
+    }
+
+    pub fn timeline_notes(&self, project: i64, version: i64) -> Result<Vec<(u32, String)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT frame,body FROM timeline_notes WHERE project=? AND version=? ORDER BY frame,id",
+        )?;
+        Ok(stmt
+            .query_map(params![project, version], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn project_version(&self, id: i64) -> Result<i64> {
         Ok(self
             .0

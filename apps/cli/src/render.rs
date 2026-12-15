@@ -139,7 +139,7 @@ impl Render {
             .join(format!("{id}.mp4"))
     }
 
-    fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
+    pub(crate) fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
         let mut checked = std::collections::HashSet::new();
         for id in plan
             .shots
@@ -177,7 +177,7 @@ impl Render {
         Ok(())
     }
 
-    fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
+    pub(crate) fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
         let mut cmd = ffmpeg();
         let mut filters = Vec::new();
         let mut pads = String::new();
@@ -248,7 +248,7 @@ impl Render {
         Ok(())
     }
 
-    fn segment(
+    pub(crate) fn segment(
         &self,
         db: &Catalog,
         s: &Shot,

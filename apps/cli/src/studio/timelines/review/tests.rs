@@ -1,0 +1,155 @@
+use super::super::{
+    inspect,
+    tests::{setup, write},
+};
+use super::*;
+use crate::{
+    edit::Plan,
+    render::{ffmpeg, run},
+};
+use anyhow::Result;
+use std::fs;
+
+fn plan() -> Value {
+    json!({"version":1,"name":"Clip","shots":[
+        {"asset":1,"start_ms":0,"frames":15},
+        {"asset":1,"start_ms":2000,"frames":30}
+    ]})
+}
+
+#[test]
+fn notes_are_scoped_to_immutable_frames_and_never_appear_in_a_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let mut db = Catalog::open(&path).unwrap();
+    let id = setup(&mut db, "reel");
+    write(&db, id, json!({"plan":plan()})).unwrap();
+    let note = |frame, text: &str| {
+        Some(Note {
+            frame,
+            text: text.into(),
+        })
+    };
+    for (frame, text) in [
+        (45, "too late"),
+        (0, " "),
+        (1, "a\0b"),
+        (5, &"a".repeat(501)),
+    ] {
+        assert_eq!(
+            annotations(&db, id, 2, note(frame, text)).unwrap_err(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        annotations(&db, id + 1, 2, note(1, "wrong project")).unwrap_err(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        annotations(&db, id, 2, note(44, "last")).unwrap().0,
+        json!([[44, "last"]])
+    );
+    write(&db, id, json!({"locks":["shots"]})).unwrap();
+    assert_eq!(
+        annotations(&db, id, 2, note(1, "private")).unwrap().0,
+        json!([[1, "private"], [44, "last"]])
+    );
+    assert_eq!(db.project_version(id).unwrap(), 3);
+    drop(db);
+    let db = Catalog::open(&path).unwrap();
+    assert_eq!(annotations(&db, id, 3, None).unwrap().0, json!([]));
+    assert_eq!(annotations(&db, id, 2, None).unwrap().0[0][1], "private");
+    assert!(
+        !inspect(&db, id, Some(2))
+            .unwrap()
+            .to_string()
+            .contains("private")
+    );
+}
+
+#[test]
+fn preview_keeps_history_and_rechecks_locks_and_the_original_version() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let first = write(&db, id, json!({"plan":plan()})).unwrap();
+    let opening = json!({"font":"test","title":"Rejs","kicker":"","route":"Test"});
+    let second = write(&db, id, json!({"opening":opening})).unwrap();
+    let mut change = plan();
+    change["shots"][0]["title"] = json!("Port");
+    let patch = || {
+        serde_json::from_value(
+            json!({"version":3,"source":first["source"],"change":{"plan":change}}),
+        )
+        .unwrap()
+    };
+    let (_, preview) = prepare(&db, id, patch(), None).unwrap();
+    assert_eq!(json!(preview)["opening"], second["opening"]);
+    assert_eq!(db.timeline_history(id).unwrap().len(), 2);
+    write(&db, id, json!({"locks":["shots"]})).unwrap();
+    assert!(matches!(
+        prepare(&db, id, patch(), None),
+        Err(StatusCode::CONFLICT)
+    ));
+    assert_eq!(
+        write(&db, id, json!({"opening":null})),
+        Err(StatusCode::CONFLICT)
+    );
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let updated = write(&db, id, json!({"plan":change})).unwrap();
+    assert_eq!(updated["opening"], second["opening"]);
+    let undo = write(&db, id, json!({"restore":updated["undo"]})).unwrap();
+    assert_eq!(undo["plan"], first["plan"]);
+    assert_eq!(undo["opening"], second["opening"]);
+    let restored = write(&db, id, json!({"restore":2})).unwrap();
+    assert!(restored.get("opening").is_none());
+}
+
+#[test]
+fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<()> {
+    if ffmpeg().arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    setup(&mut db, "reel");
+    let dir = tempfile::tempdir()?;
+    let cache = dir.path();
+    let make = |plan: &Plan| copies::make(&db, cache, plan, None, true);
+    let source = |color: &str| {
+        run(ffmpeg()
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color={color}:s=160x90:r=30:d=8"),
+                "-metadata",
+                "title=source-only",
+                "-c:v",
+                "libx264",
+            ])
+            .arg(cache.join("1.mp4")))
+    };
+    let root = cache.join("review");
+    let count = || fs::read_dir(root.join("segments")).unwrap().count();
+    let mut plan: Plan = serde_json::from_value(plan())?;
+    source("red")?;
+    let a = make(&plan)?;
+    assert_eq!(count(), 3);
+    let original = fs::read(root.join(format!("{a}.mp4")))?;
+    assert!(!original.windows(11).any(|s| s == b"source-only"));
+    assert_eq!(make(&plan)?, a);
+    plan.shots[0].frames += 3;
+    plan.shots[1].frames -= 3;
+    let b = make(&plan)?;
+    assert_ne!(a, b);
+    assert_eq!(count(), 5);
+    plan.shots[1].start_ms = 3000;
+    let c = make(&plan)?;
+    assert_ne!(b, c);
+    assert_eq!(count(), 6);
+    source("blue")?;
+    assert_ne!(make(&plan)?, c);
+    assert_eq!(count(), 8);
+    assert_eq!(fs::read(root.join(format!("{a}.mp4")))?, original);
+    Ok(())
+}
