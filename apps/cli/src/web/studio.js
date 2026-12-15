@@ -805,6 +805,8 @@ for (const id of ["vertical", "landscape", "captioned"])
   $(id).onclick = () => screen(id, true);
 $("dismissCut").onclick = () => $("screening").close();
 $("screening").onclose = () => {
+  soundSlug = null;
+  narration.reset();
   refreshProjects();
   preview.pause();
   preview.removeAttribute("src");

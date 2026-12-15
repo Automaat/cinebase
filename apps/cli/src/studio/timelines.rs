@@ -382,6 +382,9 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
                 return Err(invalid);
             }
             plan.validate(db).map_err(|_| invalid)?;
+            if let Some(voice) = &plan.sound.voice {
+                voice.stamp(cache.ok_or(invalid)?).map_err(|_| invalid)?;
+            }
         }
         let mut ids = BTreeSet::new();
         if let Some(plan) = &doc.plan {
