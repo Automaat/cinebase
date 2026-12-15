@@ -62,9 +62,10 @@ impl Finish {
         self == &Self::default()
     }
 
-    pub fn validate(&self, total: u32) -> Result<()> {
+    pub fn validate(&self, total: u32, playback: u32) -> Result<()> {
         if let Some(voice) = &self.voice {
-            voice.validate(total)?;
+            // Narration is recorded against the rendered cut, after retiming.
+            voice.validate(playback)?;
         }
         ensure!(
             self.target_lufs.is_none_or(|v| (-24..=-12).contains(&v)),

@@ -25,6 +25,11 @@ rustix = { version = "1", features = ["fs"] }
 ort = { version = "=2.0.0-rc.15", optional = true }
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
 zip = { version = "9.9.0", default-features = false }
+roxmltree = "0.21"
+time = { version = "0.3", features = ["parsing"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [features]
 vision = ["dep:ort", "dep:tokenizers"]

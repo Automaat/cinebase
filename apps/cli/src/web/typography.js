@@ -1,10 +1,27 @@
 "use strict";
 
+const brandsKey = "cinebase.brands.v1";
+function savedBrands() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(brandsKey));
+    if (Array.isArray(saved)) return saved;
+    const legacy = JSON.parse(localStorage.getItem("cinebase.style.v1"));
+    if (legacy) return [{ name: "Mój styl", design: legacy }];
+  } catch {}
+  return [];
+}
+
 (() => {
   const lab = $("typeLab"),
     movie = $("typeVideo"),
     seek = $("typeSeek");
-  const storageKey = "cinebase.style.v1";
+  const hex = (rgb) =>
+    "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
+  const rgb = (id) =>
+    $(id)
+      .value.slice(1)
+      .match(/../g)
+      .map((v) => parseInt(v, 16));
   let session = 0,
     selected = 0,
     role = "dialogue",
@@ -73,12 +90,21 @@
     styles[selected][role][key] = value;
     schedule([selected]);
   }
-  function controls() {
+  function controls(resetName = true) {
     const style = styles[selected][role];
     $("typeName").textContent = styles[selected].name;
     $("typeFont").value = style.font;
     $("typeWrap").checked = style.wrap;
     $("typeBg").value = style.backdrop;
+    $("typeColor").value = style.colors
+      ? hex(style.colors.text)
+      : style.backdrop === "ink"
+        ? "#131315"
+        : "#fffbf0";
+    $("typeFill").value = style.colors
+      ? hex(style.colors.background)
+      : { ink: "#ffc960", plate: "#0a0c10", shadow: "#000000" }[style.backdrop];
+    if (resetName) $("brandName").value = styles[selected].name;
     $("typeDialogue").setAttribute("aria-pressed", role === "dialogue");
     $("typeTitle").setAttribute("aria-pressed", role === "title");
     ranges.forEach(([key, , unit, dialogue, title], i) => {
@@ -279,6 +305,22 @@
       )
     );
   }
+  function brandOptions() {
+    $("brandList").replaceChildren(
+      new Option("Wczytaj styl…", ""),
+      ...savedBrands().map(({ name }) => new Option(name, name)),
+    );
+  }
+  $("brandList").onchange = (e) => {
+    const brand = savedBrands().find((b) => b.name === e.target.value);
+    if (!brand) return;
+    if (!available(brand.design)) return message("Brakuje zapisanego kroju.");
+    const { title, dialogue } = brand.design;
+    Object.assign(styles[selected], { title, dialogue, name: brand.name });
+    tiles[selected].button.lastChild.textContent = brand.name;
+    controls();
+    schedule([selected]);
+  };
   $("typeOpen").onclick = async () => {
     preview.pause();
     const id = ++session;
@@ -303,9 +345,12 @@
         ...data.fonts.map((f) => new Option(f.name, f.key)),
       );
       $("typeQuote").replaceChildren(
-        ...data.cards.map((c, i) => new Option(c.text, i)),
+        ...(data.cards.length
+          ? data.cards.map((c, i) => new Option(c.text, i))
+          : [new Option("Światło nad Łodzią · przykład", 0)]),
       );
-      $("typeText").disabled = $("typeTitle").disabled = !data.can_title;
+      $("typeRender").hidden = !data.cards.length && !data.can_title;
+      $("typeText").disabled = !data.can_title;
       $("typeLocked").hidden = data.can_title;
       $("typeText").value = data.can_title
         ? (
@@ -318,15 +363,12 @@
       seek.disabled = $("typeLight").disabled = $("typeDark").disabled = false;
       base = templates(data.fonts);
       styles = structuredClone(base);
-      try {
-        const saved = JSON.parse(localStorage.getItem(storageKey));
-        if (available(saved))
-          Object.assign(styles[0], {
-            title: saved.title,
-            dialogue: saved.dialogue,
-            name: "Mój styl",
-          });
-      } catch {}
+      brandOptions();
+      const saved = savedBrands().find((b) => available(b.design));
+      if (saved) {
+        const { title, dialogue } = saved.design;
+        Object.assign(styles[0], { title, dialogue, name: saved.name });
+      }
       message("");
       versions();
       setup();
@@ -356,24 +398,33 @@
   };
   $("typeDialogue").onclick = () => {
     role = "dialogue";
-    controls();
+    controls(false);
   };
   $("typeTitle").onclick = () => {
     role = "title";
-    controls();
+    controls(false);
   };
   $("typeFont").onchange = (e) => change("font", e.target.value);
-  $("typeBg").onchange = (e) => change("backdrop", e.target.value);
+  $("typeBg").onchange = (e) => {
+    change("backdrop", e.target.value);
+    controls(false);
+  };
+  $("typeColor").oninput = $("typeFill").oninput = () =>
+    change("colors", { text: rgb("typeColor"), background: rgb("typeFill") });
   $("typeWrap").onchange = (e) => change("wrap", e.target.checked);
   $("typeQuote").onchange = $("typeText").oninput = () =>
     schedule(tiles.map((_, i) => i));
   $("typeSave").onclick = () => {
+    const name = $("brandName").value.trim();
+    if (!name) return message("Podaj nazwę stylu.");
     try {
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({ ...design(selected), heading: "" }),
-      );
-      message("Zapisano jako pierwszy styl na tym urządzeniu.");
+      const rest = savedBrands().filter((b) => b.name !== name);
+      const preset = { name, design: { ...design(selected), heading: "" } };
+      localStorage.setItem(brandsKey, JSON.stringify([preset, ...rest]));
+      tiles[selected].button.lastChild.textContent = styles[selected].name =
+        name;
+      brandOptions();
+      message("Zapisano styl na tym urządzeniu.");
     } catch {
       message("Przeglądarka zablokowała zapis.");
     }

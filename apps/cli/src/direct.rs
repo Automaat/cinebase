@@ -284,6 +284,7 @@ impl Director<'_> {
                     self.history.hashes.push(hash);
                 }
                 plan.shots.push(Shot {
+                    speed: vec![],
                     asset,
                     start_ms: choice.start,
                     frames: beat.frames,

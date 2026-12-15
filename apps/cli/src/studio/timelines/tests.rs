@@ -75,6 +75,75 @@ fn write(db: &Catalog, id: i64, change: Value) -> Web<Value> {
     apply(db, id, patch_for(&inspect(db, id, None)?, change), None)
 }
 
+#[test]
+fn route_is_locked_versioned_and_restored_from_backup() {
+    use crate::studio::backup;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Backup {
+        #[command(flatten)]
+        create: backup::Create,
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("live.sqlite");
+    let mut db = Catalog::open(&path).unwrap();
+    let id = setup(&mut db, "reel");
+    let plan = json!({"version":1,"name":"Clip","shots":[{"asset":1,"start_ms":0,"frames":60,"speed":[{"source":60,"output":45}]}],"audio":[]});
+    let prior = write(&db, id, json!({"plan":plan})).unwrap();
+    let route = json!({"correction_s":10,"segments":[[
+        {"utc_ms":10000,"x":0,"y":0,"elevation":5},
+        {"utc_ms":30000,"x":2,"y":3,"elevation":15}
+    ]],"animation":{"at_frame":0,"frames":60}});
+    let mut bad = route.clone();
+    bad["segments"][0][1]["utc_ms"] = json!(0);
+    assert_eq!(
+        write(&db, id, json!({"route":bad})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    let saved = write(&db, id, json!({"route":route})).unwrap();
+    let (_, layer, frames) = selected_plan(
+        &db,
+        id,
+        &Preview {
+            version: saved["version"].as_i64().unwrap(),
+            source: saved["source"].as_str().unwrap().into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(frames, 45);
+    assert_eq!(json!(layer), route);
+    assert_eq!(saved["plan"], prior["plan"]);
+    assert_eq!(saved["undo"], prior["version"]);
+    assert!(animation(&db, Some(id)).unwrap().is_some());
+    write(&db, id, json!({"locks":["shots"]})).unwrap();
+    assert_eq!(
+        write(&db, id, json!({"route":null})),
+        Err(StatusCode::CONFLICT)
+    );
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let removed = write(&db, id, json!({"route":null})).unwrap();
+    assert!(animation(&db, Some(id)).unwrap().is_none());
+    write(&db, id, json!({"restore":removed["undo"]})).unwrap();
+    let dest = temp.path().join("restore");
+    let backup = Backup::try_parse_from([
+        std::path::PathBuf::from("backup"),
+        temp.path().join("backups"),
+    ])
+    .unwrap();
+    let snapshot = backup.create.run(&path).unwrap();
+    backup::restore(&snapshot, &dest).unwrap();
+    let copy = Catalog::read_only(&dest.join("cinebase.sqlite")).unwrap();
+    assert_eq!(inspect(&copy, id, None).unwrap()["draft"]["route"], route);
+    assert!(inspect(&copy, id, Some(2)).unwrap()["draft"]["route"].is_null());
+    photo(&mut db, "a.jpg", "new-export");
+    let stale = inspect(&db, id, None).unwrap();
+    assert_eq!(stale["stale"], true);
+    assert_eq!(stale["draft"]["route"], route);
+    assert_eq!(stale["draft"]["plan"], prior["plan"]);
+    assert!(animation(&db, Some(id)).unwrap().is_none());
+}
+
 fn album(a: i64, b: i64) -> Value {
     json!({"edit":{"editor":{"kind":"album","caption":"Jezioro","slides":[
         {"asset":a,"focus":35,"fill":true},{"asset":b,"focus":50,"fill":false}
@@ -181,6 +250,144 @@ fn agent_plan_validates_ranges_scope_and_locks() {
     write(&db, id, json!({"locks":[]})).unwrap();
     let finished = write(&db, id, json!({"plan":updated})).unwrap();
     assert_eq!(finished["plan"]["sound"]["target_lufs"], -16);
+}
+
+#[test]
+fn speed_curves_follow_source_bounds_locks_and_history() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let mut plan = json!({"version":1,"name":"Motion","shots":[
+        {"asset":1,"start_ms":6000,"frames":60},
+        {"asset":4,"start_ms":0,"frames":1,"fit":true},
+        {"asset":3,"start_ms":0,"frames":1,"fit":true}],
+        "audio":[{"asset":1,"start_ms":6500,"frames":45,"at_frame":15,"speech":true}],
+        "sound":{"target_lufs":-18,"layers":[{"file":"effect.wav","gain_db":0,"at_frame":60,"frames":2}]}});
+    let original = write(&db, id, json!({"plan":plan})).unwrap();
+    for invalid in [
+        json!([{"source":60,"output":0}]),
+        json!([{"source":60,"output":1}]),
+        json!([{"source":59,"output":90}]),
+        json!([{"source":60,"output":481}]),
+        json!([{"source":4294967295u32,"output":4294967295u32}]),
+    ] {
+        plan["shots"][0]["speed"] = invalid;
+        assert_eq!(
+            write(&db, id, json!({"plan":plan})),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
+    }
+    plan["shots"][0]["speed"] = json!([{"source":30,"output":15},{"source":30,"output":60}]);
+    for lock in ["audio", "shots"] {
+        write(&db, id, json!({"locks":[lock]})).unwrap();
+        assert_eq!(
+            write(&db, id, json!({"plan":plan})),
+            Err(StatusCode::CONFLICT)
+        );
+    }
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let saved = write(&db, id, json!({"plan":plan})).unwrap();
+    let data = Preview {
+        version: saved["version"].as_i64().unwrap(),
+        source: saved["source"].as_str().unwrap().into(),
+    };
+    let (selected, _, _) = selected_plan(&db, id, &data).unwrap();
+    assert_eq!(selected.validate(&db).unwrap(), 77);
+    let time = crate::timing::Timing::new(&selected);
+    assert_eq!(
+        (
+            time.frame(15),
+            time.frame(30),
+            time.frame(60),
+            time.frame(61)
+        ),
+        (8, 15, 75, 76)
+    );
+    assert_eq!(time.timestamp(30.5), 16);
+    assert_eq!(saved["plan"]["audio"], original["plan"]["audio"]);
+    assert_eq!(saved["plan"]["sound"], original["plan"]["sound"]);
+    let restored = write(&db, id, json!({"restore":saved["undo"]})).unwrap();
+    assert_eq!(restored["plan"], original["plan"]);
+    assert_eq!(
+        selected_plan(&db, id, &data).err().unwrap(),
+        StatusCode::CONFLICT
+    );
+    plan["shots"][1]["speed"] = json!([{"source":1,"output":2}]);
+    assert_eq!(
+        write(&db, id, json!({"plan":plan})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    plan["shots"][1].as_object_mut().unwrap().remove("speed");
+    plan["shots"][0]["start_ms"] = json!(6100);
+    assert_eq!(
+        write(&db, id, json!({"plan":plan})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+}
+
+#[test]
+fn preview_identity_tracks_director_and_sound_changes() {
+    use std::fs;
+    let cache = tempfile::tempdir().unwrap();
+    let root = cache.path();
+    fs::create_dir(root.join("sounds")).unwrap();
+    let wav = root.join("sounds/effect.wav");
+    fs::write(&wav, crate::sound::voice::fixture(30)).unwrap();
+    let plan: Plan = serde_json::from_value(json!({"version":1,"name":"Motion",
+        "shots":[{"asset":1,"start_ms":0,"frames":60}],
+        "sound":{"layers":[{"file":"effect.wav","gain_db":0,"at_frame":0,"frames":30}]}
+    }))
+    .unwrap();
+    let request = Preview {
+        version: 2,
+        source: "one".into(),
+    };
+    let slug = || {
+        PreviewInputs::read(root, &plan)
+            .unwrap()
+            .slug(1, &request, &plan)
+            .unwrap()
+    };
+    let initial = slug();
+    fs::write(root.join("director.json"), r#"{"caption_font":"a.ttf"}"#).unwrap();
+    let a = slug();
+    assert_ne!(a, initial);
+    fs::write(root.join("director.json"), r#"{"caption_font":"b.ttf"}"#).unwrap();
+    let b = slug();
+    assert_ne!(b, a);
+    assert_eq!(b, slug());
+    fs::write(&wav, crate::sound::voice::fixture(60)).unwrap();
+    assert_ne!(slug(), b);
+}
+
+#[test]
+fn narration_uses_playback_bounds_and_protects_the_locked_curve() {
+    use crate::sound::voice;
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let cache = tempfile::tempdir().unwrap();
+    let take = voice::store(cache.path(), "demo", 90, &voice::fixture(30)).unwrap();
+    let mut plan = json!({"version":1,"name":"Voice","shots":[
+        {"asset":1,"start_ms":0,"frames":60,"speed":[{"source":60,"output":120}]}],
+        "sound":{"voice":{"source":"demo","take":take.id,"at_frame":90,"start_frame":0,"frames":30,"gain_db":0}}});
+    let save = |plan: &Value| {
+        apply(
+            &db,
+            id,
+            patch_for(&inspect(&db, id, None).unwrap(), json!({"plan":plan})),
+            Some(cache.path()),
+        )
+    };
+    assert_eq!(
+        write(&db, id, json!({"plan":plan})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    save(&plan).unwrap();
+    write(&db, id, json!({"locks":["audio"]})).unwrap();
+    plan["shots"][0]["speed"][0]["output"] = json!(150);
+    assert_eq!(save(&plan), Err(StatusCode::CONFLICT));
+    write(&db, id, json!({"locks":[]})).unwrap();
+    plan["shots"][0]["speed"][0]["output"] = json!(119);
+    assert_eq!(save(&plan), Err(StatusCode::UNPROCESSABLE_ENTITY));
 }
 
 #[test]
