@@ -642,7 +642,7 @@ let revisions = [];
 function chapters(cut) {
   const list = $("chapters");
   list.replaceChildren();
-  list.hidden = cut.frames < 1800 || !cut.chapters.length;
+  list.hidden = !cut.chapters.length || (cut.frames < 1800 && cut.chapters.length < 2);
   if (list.hidden) return;
   const entries = [...cut.chapters];
   if (entries[0].frame > 0) entries.unshift({ frame: 0, title: "POCZĄTEK" });

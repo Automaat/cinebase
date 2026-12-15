@@ -17,7 +17,7 @@ function studio() {
     };
   }
   const $ = id => elements[id] ??= element(id);
-  const state = { trip: { id: 1 }, items: [{ id: 3, duration: 3000 }] };
+  const state = { projects: true, trip: { id: 1 }, items: [{ id: 3, duration: 3000 }] };
   const writes = [];
   const context = {
     $, state, element, inTrip: () => true, tripImage: () => element("img"),
@@ -55,6 +55,18 @@ test("browsing a range stays read-only until approval", async () => {
   assert.equal($("slate").open, false);
 });
 
+test("the plan finishes loading while Events is visible without moving focus", async () => {
+  const { $, context, writes } = studio();
+  const response = context.loadSlate("cinematic");
+  context.state.projects = false;
+  await response;
+  context.state.projects = true;
+  assert.match($("slateStatus").textContent, /Wybierz historię/);
+  assert.equal($("slateGrid").children.length, 1);
+  assert.equal($("slateGrid").children[0].open, true);
+  assert.equal(writes.length, 0);
+});
+
 test("a trip switch discards the old response and approval", async () => {
   const { $, context, writes } = studio();
   await context.loadSlate();
@@ -65,4 +77,15 @@ test("a trip switch discards the old response and approval", async () => {
   await old.onclick();
   assert.equal($("slateGrid").children.length, 0);
   assert.equal(writes.length, 0);
+});
+
+test("returning to the original trip does not revive an invalidated response", async () => {
+  const { $, context } = studio();
+  const response = context.loadSlate();
+  context.state.trip.id = 2;
+  context.resetSlate();
+  context.state.trip.id = 1;
+  await response;
+  assert.equal($("slate").open, false);
+  assert.equal($("slateGrid").children.length, 0);
 });

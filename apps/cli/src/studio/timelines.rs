@@ -394,7 +394,8 @@ pub(super) async fn preview(
         .map_err(failed)??;
     let path = app.path.clone();
     let worker = app.clone();
-    direction::schedule(app, slug.clone(), move |cache| {
+    let family = slug.clone();
+    let job = direction::schedule(app.clone(), family.clone(), move |cache| {
         let db = Catalog::read_view(&path)?;
         let root = cache.join("edits");
         fs::create_dir_all(&root)?;
@@ -460,7 +461,9 @@ pub(super) async fn preview(
         ensure!(!dest.try_exists()?, "preview already exists");
         fs::rename(output, dest)?;
         Ok(())
-    })
+    })?;
+    super::projects::record(&app, Some(id), &family)?;
+    Ok(job)
 }
 
 #[derive(Deserialize)]
