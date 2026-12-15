@@ -6,6 +6,22 @@ fn available() -> bool {
 }
 
 #[test]
+fn reject_header_only_wav_before_looping() -> Result<()> {
+    if !available() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("empty.wav");
+    run(ffmpeg()
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "0"])
+        .arg(&file))?;
+    assert!(file.metadata()?.len() >= 44);
+    assert!(require_audio(&file, true).is_err());
+    assert!(require_audio(&file, false).is_err());
+    Ok(())
+}
+
+#[test]
 fn rendered_flash_and_tone_stay_in_sync() -> Result<()> {
     if !available() {
         return Ok(());

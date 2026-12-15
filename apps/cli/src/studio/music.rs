@@ -202,6 +202,7 @@ fn envelope(plan: &Plan) -> String {
 }
 
 pub(super) fn bed(source: &Path, out: &Path, plan: &Plan, frames: u32) -> Result<()> {
+    crate::render::require_audio(source, false)?;
     let seconds = f64::from(frames) / f64::from(FPS);
     let mut cmd = ffmpeg();
     let filter = format!(

@@ -65,6 +65,33 @@ fn input(cmd: &mut Command, path: &Path, start: i64) {
     .arg(path);
 }
 
+// An empty stream never reaches atrim when FFmpeg loops the input indefinitely.
+pub(crate) fn require_audio(path: &Path, wav: bool) -> Result<()> {
+    let mut cmd = ffmpeg();
+    if wav {
+        cmd.args(["-f", "wav"]);
+    }
+    input(&mut cmd, path, 0);
+    let sample = cmd
+        .args([
+            "-map",
+            "0:a:0",
+            "-frames:a",
+            "1",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .output()?;
+    ensure!(
+        sample.status.success() && !sample.stdout.is_empty(),
+        "expected decodable audio samples"
+    );
+    Ok(())
+}
+
 pub(crate) fn run(cmd: &mut Command) -> Result<()> {
     let output = cmd.output()?;
     ensure!(
@@ -173,11 +200,13 @@ impl Render {
         let stamps = plan.sound.stamps(&self.cache)?;
         for layer in &plan.sound.layers {
             let i = filters.len();
+            let path = self.cache.join("sounds").join(&layer.file);
+            require_audio(&path, true)?;
             if layer.ambient {
                 cmd.args(["-stream_loop", "-1"]);
             }
             cmd.args(["-f", "wav"]);
-            input(&mut cmd, &self.cache.join("sounds").join(&layer.file), 0);
+            input(&mut cmd, &path, 0);
             let samples = layer.frames * SAMPLES;
             let delay = layer.at_frame * SAMPLES;
             let fade = (samples / 4).min(if layer.ambient { 12000 } else { 240 });
