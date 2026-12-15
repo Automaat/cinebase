@@ -90,7 +90,7 @@ function refreshGraphics(slug) {
         font: font.value,
       });
       musicCuts = await waitForEdit(job);
-      if ($("screening").open && $("revision").value === slug) {
+      if ($("screening").open && $("revision").value === slug && !narration.busy()) {
         lab.close();
         preview.pause();
         preview.currentTime = 0;
