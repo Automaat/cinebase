@@ -439,7 +439,11 @@ pub(in crate::studio) async fn create(
             .await
             .map_err(failed)??;
     let Some(token) = render else {
-        return Ok(Json(job.preview));
+        let mut preview = job.preview;
+        if project.is_some() {
+            preview["plan"] = json!(job.plan);
+        }
+        return Ok(Json(preview));
     };
     if token != job.slug {
         return Err(StatusCode::CONFLICT);

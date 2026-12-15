@@ -1,0 +1,274 @@
+use super::*;
+use cinebase_catalog::{Export, Metadata, Moment, Project, Trip, inventory};
+
+fn moment(end_ms: i64) -> Moment {
+    Moment {
+        start_ms: 0,
+        end_ms,
+        transcript: String::new(),
+        labels: String::new(),
+        preview: vec![0],
+        embedding: vec![1.],
+    }
+}
+
+fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
+    db.publish_export(
+        "local",
+        Export {
+            path,
+            size: 100,
+            digest,
+            metadata: Metadata::default(),
+            image: &[1],
+            moment: moment(1),
+            model: "fixture",
+        },
+    )
+    .unwrap()
+}
+
+fn setup(db: &mut Catalog, kind: &str) -> i64 {
+    for (name, id) in [("local", 1), ("outside", 2)] {
+        db.import(name, &inventory("100\0a.mp4\0".as_bytes()).unwrap())
+            .unwrap();
+        db.replace_moments(id, "fixture", &[moment(8000)]).unwrap();
+    }
+    let a = photo(db, "a.jpg", "one");
+    let b = photo(db, "b.jpg", "two");
+    let trip = db
+        .save_trip(
+            &Trip {
+                id: 0,
+                version: 0,
+                name: "Test".into(),
+                offset: 0,
+                cover: None,
+                collections: ["local".into()].into(),
+            },
+            None,
+        )
+        .unwrap();
+    db.save_project(&Project {
+        id: 0,
+        version: 0,
+        trip,
+        kind: kind.into(),
+        title: "Test".into(),
+        goal: String::new(),
+        source: "Manual".into(),
+        assets: [1, a, b].into(),
+        outputs: vec![],
+        modified: 0,
+    })
+    .unwrap()
+}
+
+fn patch_for(state: &Value, change: Value) -> Patch {
+    serde_json::from_value(
+        json!({"version":state["version"],"source":state["source"],"change":change}),
+    )
+    .unwrap()
+}
+
+fn write(db: &Catalog, id: i64, change: Value) -> Web<Value> {
+    apply(db, id, patch_for(&inspect(db, id, None)?, change), None)
+}
+
+fn album(a: i64, b: i64) -> Value {
+    json!({"edit":{"editor":{"kind":"album","caption":"Jezioro","slides":[
+        {"asset":a,"focus":35,"fill":true},{"asset":b,"focus":50,"fill":false}
+    ]}}})
+}
+
+#[test]
+fn legacy_project_reopens_with_order_and_immutable_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let mut db = Catalog::open(&path).unwrap();
+    let id = setup(&mut db, "album");
+    db.record_output(id, "album-original").unwrap();
+    let before = inspect(&db, id, None).unwrap();
+    assert_eq!(before["draft"]["editor"], Value::Null);
+    assert_eq!(before["history"], json!([]));
+    let first = write(&db, id, album(4, 3)).unwrap();
+    assert_eq!(first["revisions"], json!({"3":"one","4":"two"}));
+    drop(db);
+    let db = Catalog::open(&path).unwrap();
+    let reopened = inspect(&db, id, None).unwrap();
+    assert_eq!(reopened["draft"], first);
+    assert_eq!(first["editor"]["slides"][0]["asset"], 4);
+    assert_eq!(first["editor"]["slides"][0]["focus"], 35);
+    assert_eq!(
+        apply(&db, id, patch_for(&before, album(3, 4)), None),
+        Err(StatusCode::CONFLICT)
+    );
+    let next = write(&db, id, album(3, 4)).unwrap();
+    assert_ne!(first["editor"], next["editor"]);
+    let undo = write(&db, id, json!({"restore":2})).unwrap();
+    assert_eq!(undo["editor"], first["editor"]);
+    assert_eq!(undo["version"], 4);
+    assert_eq!(inspect(&db, id, Some(3)).unwrap()["draft"], next);
+    assert_eq!(inspect(&db, id, Some(2)).unwrap()["draft"], first);
+    assert_eq!(db.projects(1).unwrap()[0].outputs, ["album-original"]);
+}
+
+#[test]
+fn changed_jpeg_invalidates_open_edits_and_restore_without_losing_versions() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "album");
+    let first = write(&db, id, album(3, 4)).unwrap();
+    let before = inspect(&db, id, None).unwrap();
+    let scope = db.timeline_scope(id).unwrap();
+    assert_eq!(photo(&mut db, "a.jpg", "new"), 3);
+    assert!(db.append_timeline(&scope, "{}").is_err());
+    assert_eq!(
+        apply(&db, id, patch_for(&before, album(4, 3)), None),
+        Err(StatusCode::CONFLICT)
+    );
+    assert_eq!(inspect(&db, id, None).unwrap()["stale"], true);
+    assert_eq!(write(&db, id, json!("reset")).unwrap()["undo"], Value::Null);
+    assert_eq!(
+        write(&db, id, json!({"restore":2})),
+        Err(StatusCode::CONFLICT)
+    );
+    assert_eq!(inspect(&db, id, Some(2)).unwrap()["draft"], first);
+}
+
+#[test]
+fn agent_plan_validates_ranges_scope_and_locks() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let plan = json!({"version":1,"name":"Clip","shots":[
+        {"asset":1,"start_ms":500,"frames":60,"focus_x":0.25,"title":"Woda","subtitle":"Dzień 1"},
+        {"asset":3,"start_ms":0,"frames":30,"zoom_to":1.5}],
+        "audio":[{"asset":1,"start_ms":500,"frames":60,"at_frame":0,"gain_db":-6.0}]});
+    for (path, value) in [
+        ("/shots/0/asset", 2),
+        ("/audio/0/asset", 2),
+        ("/shots/0/start_ms", 7999),
+        ("/audio/0/frames", 100),
+    ] {
+        let mut bad = plan.clone();
+        *bad.pointer_mut(path).unwrap() = json!(value);
+        assert_eq!(
+            write(&db, id, json!({"plan":bad})),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
+    }
+    let first = write(&db, id, json!({"plan":plan})).unwrap();
+    assert_eq!(first["version"], 2);
+    assert_eq!(first["plan"]["shots"][1]["zoom_to"], 1.5);
+    assert_eq!(first["plan"]["audio"][0]["gain_db"], -6.0);
+    write(&db, id, json!({"locks":["shots"]})).unwrap();
+    let mut updated = plan.clone();
+    updated["audio"][0]["gain_db"] = json!(-3);
+    write(&db, id, json!({"plan":updated})).unwrap();
+    updated["shots"][0]["title"] = json!("Las");
+    assert_eq!(
+        write(&db, id, json!({"plan":updated})),
+        Err(StatusCode::CONFLICT)
+    );
+    assert_eq!(write(&db, id, json!("reset")), Err(StatusCode::CONFLICT));
+    write(&db, id, json!({"locks":[]})).unwrap();
+    write(&db, id, json!({"plan":updated})).unwrap();
+    write(&db, id, json!({"locks":["audio"]})).unwrap();
+    updated["sound"] = json!({"target_lufs":-16});
+    assert_eq!(
+        write(&db, id, json!({"plan":updated})),
+        Err(StatusCode::CONFLICT)
+    );
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let finished = write(&db, id, json!({"plan":updated})).unwrap();
+    assert_eq!(finished["plan"]["sound"]["target_lufs"], -16);
+}
+
+#[test]
+fn chapters_and_photo_sequence_round_trip() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "vlog");
+    let mut vlog = json!({"kind":"vlog","scope":{"collection":"local","photos":"local","offset":120,"project":id},
+        "seconds":180,"title":"Dziennik","track":null,"omit":[4],"titles":{"20000":"Jezioro"}});
+    write(&db, id, json!({"edit":{"editor":vlog}})).unwrap();
+    assert_eq!(inspect(&db, id, None).unwrap()["draft"]["editor"], vlog);
+    vlog["omit"] = json!([2]);
+    assert_eq!(
+        write(&db, id, json!({"edit":{"editor":vlog}})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "photo");
+    let photo = json!({"kind":"photo","hero":4,"name":"Test","collection":"local","offset":0,"correction":1,
+        "clips":[{"asset":1,"start_ms":1000,"frames":60,"speech":true,"text":"Cześć","focus":75}]});
+    assert_eq!(
+        write(&db, id, json!({"edit":{"editor":photo}})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    db.set_speech(
+        1,
+        &[cinebase_catalog::Cue {
+            start_ms: 1000,
+            end_ms: 3000,
+            text: "Cześć, to jest pierwszy dzień podróży.".into(),
+        }],
+    )
+    .unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let lut = cache.path().join("camera.cube");
+    std::fs::write(&lut, "LUT_3D_SIZE 2\n").unwrap();
+    let cfg = json!({"caption_font":"fixture","luts":{"local":lut}});
+    std::fs::write(cache.path().join("director.json"), cfg.to_string()).unwrap();
+    let current = inspect(&db, id, None).unwrap();
+    let patch = patch_for(&current, json!({"edit":{"editor":photo}}));
+    let doc = apply(&db, id, patch, Some(cache.path())).unwrap();
+    assert_eq!(doc["plan"]["shots"][0]["look"]["lut"]["name"], "camera");
+    assert_eq!(doc["plan"]["shots"][1]["look"], "native");
+    assert_eq!(doc["editor"], photo);
+    assert_eq!(doc["plan"]["shots"][0]["focus_x"], 0.75);
+    assert_eq!(doc["plan"]["shots"][1]["asset"], 4);
+    assert_eq!(doc["plan"]["audio"][0]["start_ms"], 1000);
+    db.replace_moments(1, "fixture", &[moment(80000)]).unwrap();
+    let mut long = photo;
+    long["clips"] = json!(vec![
+        json!({"asset":1,"start_ms":0,"frames":360,"speech":false,"text":"","focus":50});
+        6
+    ]);
+    write(&db, id, json!("reset")).unwrap();
+    assert_eq!(
+        write(&db, id, json!({"edit":{"editor":long}})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+}
+
+#[test]
+fn undo_skips_lock_changes_and_repeated_restores_move_backwards() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "album");
+    let a = write(&db, id, album(3, 4)).unwrap();
+    let b = write(&db, id, album(4, 3)).unwrap();
+    write(&db, id, album(3, 4)).unwrap();
+    write(&db, id, json!({"locks":["editor"]})).unwrap();
+    let unlocked = write(&db, id, json!({"locks":[]})).unwrap();
+    assert_eq!(unlocked["undo"], b["version"]);
+    let undo = write(&db, id, json!({"restore":unlocked["undo"]})).unwrap();
+    assert_eq!(undo["editor"], b["editor"]);
+    assert_eq!(undo["undo"], a["version"]);
+    let original = write(&db, id, json!({"restore":undo["undo"]})).unwrap();
+    assert_eq!(original["editor"], a["editor"]);
+    assert_eq!(original["undo"], Value::Null);
+}
+
+#[test]
+fn detached_sources_allow_snapshot_reads_only() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "album");
+    let original = write(&db, id, album(3, 4)).unwrap();
+    let mut trip = db.trips().unwrap().remove(0);
+    trip.collections = ["outside".into()].into();
+    db.save_trip(&trip, None).unwrap();
+    let snapshot = inspect(&db, id, Some(2)).unwrap();
+    assert_eq!(snapshot["draft"], original);
+    assert_eq!(snapshot["stale"], true);
+    assert!(snapshot["source"].is_null());
+    assert_eq!(inspect(&db, id, None), Err(StatusCode::CONFLICT));
+}
