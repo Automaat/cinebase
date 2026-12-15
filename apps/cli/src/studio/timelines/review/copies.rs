@@ -56,6 +56,10 @@ fn inputs(db: &Catalog, cache: &Path, plan: &Plan) -> Result<BTreeMap<i64, Strin
 }
 
 fn sounds(cache: &Path, plan: &Plan) -> Result<Vec<String>> {
+    if let Some(voice) = &plan.sound.voice {
+        // The serialized take already includes its digest. Verify it even on cache hits.
+        voice.stamp(cache)?;
+    }
     plan.sound
         .layers
         .iter()

@@ -214,6 +214,12 @@ function trimShot(plan, index, length) {
       });
     return pieces;
   });
+  const voice = plan.sound?.voice;
+  if (voice) {
+    if (voice.at_frame >= end) voice.at_frame -= length;
+    else if (voice.at_frame + voice.frames > start)
+      throw Error("Przed skróceniem ujęcia przesuń kolidującą narrację.");
+  }
   if (plan.sound?.layers) {
     const shift = (frame) =>
       frame <= start ? frame : Math.max(start, frame - length);

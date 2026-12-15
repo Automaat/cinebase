@@ -5,6 +5,7 @@ let musicCuts = [],
   currentMix,
   musicRequest = 0;
 function prepareMusic(cuts) {
+  narration.reset();
   musicCuts = cuts;
   currentMix = null;
   const request = ++musicRequest;
@@ -29,9 +30,12 @@ function refreshMusic(slug) {
   const toggle = $("scoreSwitch");
   const select = $("scoreTrack");
   $("scorePanel").hidden = slug.startsWith("graphics-");
-  $("soundDesk").hidden = !!cut?.music;
-  $("soundMake").disabled = !!musicJob;
-  if ($("soundDesk").open && !cut?.music && !$("scorePanel").hidden)
+  if (slug !== soundSlug) {
+    soundSlug = null;
+    narration.reset();
+  }
+  $("soundMake").disabled = !!musicJob || narration.busy();
+  if ($("soundDesk").open && !$("scorePanel").hidden)
     loadSound(slug);
   select.hidden = $("scoreMake").hidden =
     !!cut?.music || select.options.length <= 1;
@@ -86,14 +90,14 @@ $("scoreMake").onclick = () => makeMix({});
 async function makeMix(options) {
   if (musicJob) return;
   const source = $("revision").value,
-    track = $("scoreTrack").value;
+    track = $("scoreTrack").hidden ? "" : $("scoreTrack").value;
   musicJob = source;
   refreshMusic(source);
   let error;
   try {
     const job = await api("music", { source, track, ...options });
     musicCuts = await waitForEdit(job);
-    if ($("screening").open && $("revision").value === source)
+    if ($("screening").open && $("revision").value === source && !narration.busy())
       switchCut(musicCuts.find((c) => c.slug === job.id));
   } catch (e) {
     error =
@@ -119,6 +123,7 @@ async function loadSound(slug) {
     const data = await api("sound/" + encodeURIComponent(slug));
     if (slug !== soundSlug) return;
     soundOptions = data;
+    narration.load(data);
     $("soundStatus").textContent = "";
     $("soundCleanup").hidden = $("soundHandles").hidden = !data.events.length;
     $("isolate").disabled = !data.events.some((event) => event.speech);
@@ -174,7 +179,7 @@ function setEffectTime() {
 $("soundHere").onclick = setEffectTime;
 $("soundForm").onsubmit = (e) => {
   e.preventDefault();
-  if (soundSlug !== $("revision").value) return;
+  if (soundSlug !== $("revision").value || narration.busy()) return;
   const frames = musicCuts.find((c) => c.slug === soundSlug).frames;
   const layers = [...soundOptions.sound.layers];
   if ($("soundBed").value)
@@ -190,6 +195,7 @@ $("soundForm").onsubmit = (e) => {
       isolate: $("isolate").checked,
       target_lufs: Number($("soundLevel").value) || null,
       layers,
+      voice: narration.edit(),
     },
     handles: soundOptions.events.length && (lead || tail)
       ? { event: $("soundEvent").selectedIndex, lead, tail }

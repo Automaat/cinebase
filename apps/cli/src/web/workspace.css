@@ -45,6 +45,48 @@ main,
 #sync {
   margin-left: 0;
 }
+#imports {
+  margin-block: 14px;
+  padding-inline: 16px;
+  background: var(--panel);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+#imports summary {
+  cursor: pointer;
+  padding-block: 14px;
+  font-weight: 600;
+}
+#importStatus, #importSources p {
+  color: var(--muted);
+}
+#importSources {
+  max-height: 55vh;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+#importSources article {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+}
+#importSources article div {
+  flex: 1 1 175px;
+  min-width: 0;
+}
+#importSources button {
+  min-height: 44px;
+  background: var(--warm);
+  color: var(--gold);
+}
+#importSources progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--gold);
+}
 #tripEdit {
   margin-left: auto;
 }
@@ -158,11 +200,24 @@ main,
   margin-left: auto;
   color: var(--gold);
 }
-#eventPanel details[open] summary::after {
+#eventPanel details[open] > summary::after {
   content: "−";
 }
 #eventPanel input {
   flex: 1;
+}
+#eventLabelSearch {
+  width: 100%;
+  min-height: 44px;
+}
+#eventPanel .eventSource details {
+  background: var(--bg);
+}
+#eventPanel .eventSource select {
+  min-height: 44px;
+  flex: 1;
+  color: var(--ink);
+  background: var(--panel);
 }
 #eventPanel small {
   display: block;

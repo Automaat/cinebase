@@ -54,17 +54,41 @@ pub(crate) fn entry(path: &Path, size: u64) -> Result<Option<Entry>> {
 }
 
 pub fn scan(root: &Path) -> Result<Vec<Entry>> {
+    scan_directory(root, false)
+}
+
+/// A watched directory can lose an entry during enumeration.
+pub fn scan_inbox(root: &Path) -> Result<Vec<Entry>> {
+    scan_directory(root, true)
+}
+
+fn scan_directory(root: &Path, watching: bool) -> Result<Vec<Entry>> {
     ensure!(root.is_dir(), "expected a readable media directory");
+    let vanished = |err: &walkdir::Error| {
+        watching
+            && err.depth() > 0
+            && err
+                .io_error()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
     let mut entries = Vec::new();
     for item in WalkDir::new(root)
         .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
     {
-        let item = item?;
-        if item.file_type().is_file()
-            && let Some(e) = entry(item.path().strip_prefix(root)?, item.metadata()?.len())?
-        {
+        let item = match item {
+            Err(err) if vanished(&err) => continue,
+            other => other?,
+        };
+        if !item.file_type().is_file() {
+            continue;
+        }
+        let metadata = match item.metadata() {
+            Err(err) if vanished(&err) => continue,
+            other => other?,
+        };
+        if let Some(e) = entry(item.path().strip_prefix(root)?, metadata.len())? {
             entries.push(e);
         }
     }

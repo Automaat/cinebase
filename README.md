@@ -73,7 +73,7 @@ Inside a trip or the full archive, press `/` to search. Choose a clip to seek, s
 
 ### Trip events
 
-Back up existing databases and run `mise run cinebase stats` once with the new binary to add the two edit tables before restarting read-only agents. Follow the [Studio setup](#cinebase-studio) above. Probe capture metadata, analyze videos, import rendered JPEGs and assign the collections to a trip. Speech and scene classification are optional. The timeline derives from the current catalog snapshot, even with the drive disconnected.
+Back up existing databases and run `mise run cinebase stats` once with the new binary to add the event tables before restarting read-only agents. Follow the [Studio setup](#cinebase-studio) above. Probe capture metadata, analyze videos, import rendered JPEGs and assign the collections to a trip. Speech and scene classification are optional. The timeline derives from the current catalog snapshot, even with the drive disconnected.
 
 - Set the trip UTC offset first. Explicit timestamps take precedence over this offset for decoding. A local day starts at midnight in the fixed trip offset. Choose **Korekta zegarów** to add signed seconds (±86400) per collection and camera model. Import identical cameras into separate collections, especially if model information is missing. Corrections apply only to events. Originals, EXIF, library dates and edit ranges stay unchanged.
 - A new event starts after 45 minutes without coverage, at a new GPS place (within 1 km of its first fix counts as the same place), or after five minutes when the scene or speech hint changes. Overlapping sources stay together within a day. Missing dates produce separate **Bez daty** entries with no inferred overlap. The private map uses relative positions, without tiles, external requests or absolute coordinates in the response.
@@ -81,6 +81,18 @@ Back up existing databases and run `mise run cinebase stats` once with the new b
 - Open a thumbnail, quote or cutaway to review it and save a selection. The first cue (or transcript window) and first window without transcript are suggestions. Missing analysis can produce apparent gaps. Simultaneous matches use overlapping capture intervals and show up to eight other asset IDs per source.
 
 Rust callers use `Catalog::trip_events(trip)` and `cinebase_catalog::events::EventIndex`. Studio reads `GET /api/events/{trip}`. Event IDs are first asset IDs within a trip and revision. Days count from 1970-01-01. Event start/end and source UTC timestamps are Unix milliseconds. Quote and B-roll spans are source-relative milliseconds with exclusive ends. Send `POST /api/events/{trip}` with `X-Cinebase: 1` and JSON such as `{"revision":"…","asset":4,"edit":{"op":"clock","seconds":-12}}`. Other edits use `{"op":"rename","name":"Port"}`, `{"op":"merge"}` on an event ID, or `{"op":"split"}` on an interior asset. Reload on HTTP 409. Treat media-derived strings as untrusted.
+
+#### Wildlife and place labels
+
+1. For optional suggestions, follow the [local SigLIP setup](VISION.md) and index videos and rendered JPEGs with the same model. Run `cinebase suggest-labels 1 /private/model` with the trip ID from the Studio URL or MCP `cull_selects`. The command uses indexed frames and local model files offline and prints the number of pending suggestions. Without the model, use manual review directly.
+2. In **Wydarzenia**, expand a capture's **Do sprawdzenia** or **Oznacz gatunek i miejsce**. Check the image or clip. Keep the suggestion, choose a correction, or select **Nie ustalono** to reject it. Press **Zatwierdź** for each field. Decisions survive another suggestion pass. Changed visual evidence clears labels for that capture.
+3. Use **Szukaj w zatwierdzonych etykietach** to filter events by approved labels. Agents can call `trip_events` with `{"trip":1,"label":"bielik"}`. Matching uses a case-insensitive substring before paging. Only approved names appear in the agent's `labels` array.
+
+The vocabulary covers eight Arctic and coastal species and seven general settings. Each prompt takes its best frame cosine. A background winner, a top score below 0.15, a lead below 0.015 or missing evidence leaves the field unknown. Confidence is the lead over the runner-up, capped at 1. Treat it as a relative score. An unfamiliar species can still resemble a listed one.
+
+No geocoding or location input enters scoring. Any suggested or approved species hides map points and place IDs for its event and events with overlapping captures, even across a split or midnight. This includes other visits to those clusters and clusters with a point within 1 km of the protected events. When collections separate, Cinebase remembers the IDs of overlapping captures. Their locations stay protected while the species label remains in the original trip, even if a companion stays behind or moves to another trip. A model name change alone preserves decisions. Replacing the preview or embedding or removing a moment clears the capture's labels and can restore its map point. Original local metadata remains intact. Keep the catalog, event names, quotes and media private.
+
+Studio reads allowed choices from `species` and `places` in the timeline response. Each source's `labels.species` and `labels.place` is null for missing or uncertain evidence, or contains `value` and `confidence`. Reviewed values have null confidence. Use the same revision and asset envelope as above with `{"op":"label","kind":"place","value":"las"}` or `{"op":"label","kind":"species","value":null}` for a reviewed unknown.
 
 ### Sync a private Lightroom Classic collection
 
@@ -165,6 +177,25 @@ mise run cinebase job 1
 
 The worker checks size, SHA-256, metadata and changes during verification before publishing the entire batch in one transaction. Retry the same job after a restart or incomplete copy. It rechecks all files. Ready jobs are idempotent. Staged files stay in place. The queue handles publication, while the transfer client handles network retries. Avoid scanning a staging directory directly.
 
+### Automatic imports from iPhone, iPad and NAS
+
+Studio on macOS and Linux can watch dedicated, trusted folders. This is opt-in and separate from manual manifest jobs. Install FFmpeg with ffprobe, libx264 and AAC on the Studio host. Create a private local cache and use one local database per cache. Keep both outside the share. Back up the database before upgrading.
+
+```sh
+mise run cinebase --db /private/catalog.sqlite studio --cache /private/cache \
+  --inbox pocket=/Volumes/Travel/Pocket --inbox photos=/Volumes/Travel/Exports
+```
+
+- Use absolute, canonical directories without symlinks. Each needs its own new collection. Keep that pairing across restarts. Do not mix inboxes with manual scans or watched Lightroom exports. Removing an option stops processing that source and hides its jobs. Run one inbox worker per database.
+- While the correct share is mounted, create a plain UTF-8 file named `.cinebase-inbox` at each inbox root. Put only its collection name inside, for example `printf 'pocket\n' | tee /Volumes/Travel/Pocket/.cinebase-inbox`. Repeat for `photos` in the exports root. A missing or mismatched marker pauses that queue, including when an unmounted share leaves an empty directory behind.
+- On the iPhone or iPad, connect the card reader and mount the NAS share in Files using **Connect to Server** and its SMB address. Use a new folder per card. Copy Pocket LRF files first, followed by their original MP4 files with the same folder and stem. MOV is also supported. For photos, export rendered sRGB JPEGs up to 128 MiB. RAW and other formats are ignored.
+- For each file, compute SHA-256 on the **source** before transfer. For example, use a local Shortcut that takes a file, generates its SHA-256 hash and saves the hexadecimal text as the full filename plus `.sha256`. Copy the checksum last, next to the file, e.g. `DJI_01.LRF.sha256`. On a Mac, run `shasum -a 256 DJI_01.LRF | tee DJI_01.LRF.sha256` in a writable source folder. The first field must be the 64 hex digits. Only trusted senders should have write access. A checksum detects transfer damage, it does not authenticate a sender.
+- Studio looks for identical sizes and modification times across scans at least ten seconds apart. Missing or malformed checksums wait outside the queue. The worker admits up to 32 queued or running files per collection and processes one file at a time, prioritizing LRF. A private local copy is verified before decoding. Reserve space for the largest file and its derivatives. Use immutable relative paths. Repeated arrivals at the same path do not overwrite existing jobs.
+- The worker creates posters, H.264 playback proxies, searchable frames and local color labels. Add the existing `--model` option for visual embeddings with the vision build. Add `--inbox-speech /private/whisper` for local Polish speech recognition using `whisper-cli`, `speech.bin` and `vad.bin`. Without it, use the separate transcribe command later. A compatible original retains its proxy's capture and analysis. Conflicting metadata follows the normal capture rules.
+- Open **Import z NAS** in Studio. **Anuluj** prevents publication even if the current tool is still finishing. **Ponów** queues the same job after cancellation or failure. After failed verification, finish copying the original bytes and correct the sender checksum before retrying. This retry reads the checksum again. For tool failures, check local binaries, models and free space.
+- Correct a mistyped root before the collection has any assets or jobs. After that, reconnect the share at its original path. Restart Studio with the same database, cache and inbox options to reclaim interrupted staging files and recheck unfinished jobs from the start. Studio never deletes source files.
+- Authorized clients can read `GET /api/imports` for each active collection's connectivity, last scan time, unfinished jobs and 20 latest successes. Jobs include the basename, job ID, state, stage, update time and published capture ID. Timestamps are Unix seconds. Use `POST /api/imports/{id}/cancel` or `/retry` with `X-Cinebase: 1`. A stale action or full queue returns HTTP 409. No client can register a root. Keep the database, cache, source names, checksums and logs private.
+
 ## Offline agent search
 
 ```sh
@@ -185,7 +216,7 @@ Point a trusted local MCP client at the built binary with arguments `--db /local
 | --- | --- |
 | `search` | `query` (empty for browse), optional `collection`, `kind` |
 | `search_moments` | `query`, optional `collection`, `approximate` |
-| `trip_events` | Required `trip`, optional `event` asset ID. Returns a revision and a page of sources with event IDs, local days, hints, gaps, times, simultaneous asset IDs and linked ranges. No paths or coordinates. Restart paging if the revision changes. |
+| `trip_events` | Required `trip`, optional `event` asset ID and approved `label` substring (1–80 UTF-8 bytes). Returns a revision and a page of sources with event IDs, approved labels, local days, hints, gaps, times, simultaneous asset IDs and linked ranges. No paths or coordinates. Restart paging if the revision changes. |
 | `cull_selects` | Omit `trip` to list trip IDs. Supply a trip ID to rank ranges for `project` (`reel`, `vlog`, `broll`, `audio`, `all`). Optional `query` scores scene labels, quotes and visual similarity with the model. An explicit `flag` selects that category across the trip. |
 | `insights` | `asset_id` for timed speech and scene suggestions, paginated independently with the same bounds |
 | `context` | `moment_id` for the JPEG and adjacent spans |
