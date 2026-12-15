@@ -104,6 +104,7 @@ main,
 }
 #workspace nav {
   display: flex;
+  flex-wrap: wrap;
   height: auto;
   gap: 28px;
   justify-content: start;
@@ -125,6 +126,75 @@ main,
 #workspace nav a {
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
+}
+#workspace #eventTab[hidden] {
+  display: none;
+}
+#eventPanel {
+  max-width: 760px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+#eventPanel details {
+  background: var(--panel);
+  border-radius: 12px;
+  margin: 8px 0;
+  padding: 0 12px;
+}
+#eventPanel details[open] {
+  padding-bottom: 12px;
+}
+#eventPanel summary,
+#eventPanel form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+#eventPanel summary::after {
+  content: "+";
+  margin-left: auto;
+  color: var(--gold);
+}
+#eventPanel details[open] summary::after {
+  content: "−";
+}
+#eventPanel input {
+  flex: 1;
+}
+#eventPanel small {
+  display: block;
+  color: var(--muted);
+}
+#eventPanel img {
+  width: 58px;
+  height: 58px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+#eventPanel button {
+  min-height: 44px;
+  white-space: normal;
+  text-align: left;
+  color: var(--gold);
+}
+.eventSource {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+#eventPanel .eventSource button:first-child {
+  display: flex;
+  padding: 0;
+  color: var(--ink);
+}
+#eventMap svg {
+  background: var(--bg);
+  fill: var(--gold);
+  width: 100%;
+  font-size: 11px;
 }
 #workspace a:hover,
 #workspace a[aria-current] {

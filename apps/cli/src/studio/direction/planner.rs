@@ -405,6 +405,7 @@ pub(super) fn variants(p: &Pitch, b: &Brief, look: &Look) -> Result<Vec<Version>
             name: format!("{label} · {title}"),
             shots: vec![],
             audio: vec![],
+            sound: Default::default(),
         };
         let mut frames = 0;
         let mut quotes = vec![];

@@ -324,6 +324,35 @@ The CLI reads `study.json`. Omit `--trip` for all trips. The optional second com
 - Direction and vlog planning skip rejected, duplicate and audio-only clips as picture sources. They favor selected speech ranges and avoid alternative cutaways. Explicit selection boards remain independent. Agents can use the read-only MCP tool `cull_selects` with a project and query to assemble a shortlist.
 - `GET /api/culls/{trip}` returns ranges, AI flags, group IDs and decisions. Send `trip`, `asset`, `version` and `decision` to `POST /api/culls` with `X-Cinebase: 1`. A null decision restores AI scoring. Reload on HTTP 409. Replacing source footage can invalidate previous recommendations.
 
+## Dialogue and sound across cuts
+
+Open **Projekty → Dźwięk, muzyka i animacja → Obróbka dźwięku** on a source edit. Use the same private cache, proxies, LUTs, indexed photographs, caption font and `director.json` as for [music](#music-in-studio). Add authorized PCM WAV files directly to `CACHE/sounds`. Keep that directory private. Studio lists regular files only and never serves the WAVs. No model or external service is required.
+
+- **Ogranicz wiatr** rolls off rumble below 150 Hz. **Redukuj szum** applies spectral noise reduction. Both process camera events. **Wyodrębnij głos** limits the bandwidth and gates quiet background sound on speech events only. It can soften quiet syllables and cannot separate overlapping speakers.
+- With timed transcripts, tap a pause or repeat to listen from just before it. Suggestions mark gaps of at least one second between projected caption cards and adjacent cards with matching words, ignoring punctuation and case. A transcript gap can contain other sounds. Nothing is cut automatically.
+- Choose an audio event. Extend it earlier for a J-cut or later for an L-cut in 30 fps frames. Available source and timeline handles bound both controls. Existing words stay in sync. Check any newly audible words against the preserved caption cues.
+- Pick a looping ambience (−22 dB) or one-shot effect (−10 dB). Seek and press **Wstaw efekt w bieżącym miejscu** to set its start. Select a music track above the panel to duck it under the extended speech events. Without a selection, a scored vlog reuses its recorded track.
+- Choose a final loudness target and press **Utwórz wersję do odsłuchu**. This creates a separate proxy render with the same picture cuts. Switch between it and the original at the same playhead position. Start from the original for another mix. Use **Dodaj muzykę** separately for beat alignment.
+
+For CLI renders add this optional top-level field to a version 1 plan. Existing plans retain their original processing. Keep the referenced files with the private cache.
+
+```json
+{
+  "sound": {
+    "wind": true, "denoise": true, "isolate": true, "target_lufs": -16,
+    "layers": [
+      {"file":"sea.wav","ambient":true,"at_frame":0,"frames":120,"gain_db":-22},
+      {"file":"bell.wav","at_frame":30,"frames":60,"gain_db":-10}
+    ]
+  }
+}
+```
+
+- Specify up to 16 layers inside the timeline, with gains from −80 to +6 dB. Ambience loops to fill its range. Effects stop at file end or the range end. Set J/L cuts directly with `audio[].start_ms`, `at_frame` and `frames`. For example, extending a clip 15 frames earlier subtracts 500 ms from its source start, subtracts 15 from its timeline start and adds 15 to its duration.
+- `GET /api/sound/SLUG` returns event handles, filenames, settings and suggested timeline ranges. Send the `sound` field above with `source`, optional `track` and optional `"handles":{"event":0,"lead":15,"tail":6}` to `POST /api/music`. Event indices start at zero. Use the same headers and job status as for music.
+- Check `ffmpeg -filters` for `highpass`, `afftdn`, `lowpass`, `agate`, `loudnorm` and `alimiter`. Final normalization targets −24 to −12 LUFS in one pass with a −2 dBTP ceiling before AAC encoding. Very short or highly dynamic material can miss the target. Without a target the original limiter stays in use. If a filter or file is unavailable, the job fails without replacing the source. Disable the affected option or restore the dependency and retry.
+- Run `cargo test --locked -p cinebase render::audio_tests` with FFmpeg and ffprobe installed for synthetic audio measurements and a rendered flash and tone sync check.
+
 ## Music in Studio
 
 Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use the same private proxies, LUTs, indexed photos and `director.json` as the original render. Open **Projekty**, select an edit, choose the track and press **Dodaj muzykę**. The player switches between the original and the scored version at the same time position. A new mix is a separate preview bundle. No track download endpoint is exposed.
