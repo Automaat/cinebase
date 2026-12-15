@@ -111,9 +111,37 @@ Validate a Resolve import in an isolated 30 fps project at the chosen dimensions
 - Open a trip and use **Materiały** for browsing and search. Use **Wybór** to compare suggested takes or manage named selections. For trip 1 the direct links are `/#trip-1`, `/#trip-1/selects`, `/#trip-1/boards` and `/#trip-1/projects`.
 - Choose **Utwórz**, then **Rolka**, **Vlog** or **Karuzela**. For a photo reveal choose **Rolka → Historia zdjęcia**. Review the file counts. Start from the whole trip, current results, a selection or a shortlist. Expand **Wybierz konkretne pliki** to refine the set.
 - **Zapisz szkic** stores the title, format, brief and source IDs in SQLite. **Otwórz edytor** saves them before opening the editor. Each source refers to a whole file. For precise in/out points and ordering, keep the selection and export its JSON. New imports do not expand an existing draft. Re-exporting the same Lightroom file updates its image.
-- Open **Projekty** to resume or change sources under **Ustawienia**. Changes to individual cuts, slide order and crops in an editor last until that editor closes. Render or export to keep the result. If a collection moved out of the trip, pick new sources before continuing.
+- Open **Projekty** to resume or change sources under **Ustawienia**. If a collection moved out of the trip, pick new sources before continuing.
 - A project card opens its newest finished export. Use **Wersje** for prior exports. Studio groups existing story and idea variants by identifier and follows music and graphics parent links. Matching titles alone keep separate cards. Use **Użyj materiałów** to start a new project from an earlier export.
 - Agents can read `GET /api/projects/{trip}` and send `trip`, `kind` (`reel`, `photo`, `album` or `vlog`), `title`, `goal`, `source` (display label) and `assets` (array of capture IDs) to `POST /api/projects` with the Studio write headers. Include the current `id` and `version` to update. Reload after a conflict. For a saved project use its numeric `project` in the direction query and in direction or vlog scope, or as a query parameter for photo matches, photo stories and carousels.
+
+### Editable timelines
+
+Start [Studio](README.md#cinebase-studio) with the existing local database. Opening it adds an empty history table. Existing projects keep their briefs, file selections and exports. An older project starts with an empty timeline until its first save. Keep the database private because drafts include text, music choices and source IDs.
+
+- Use **Kontynuuj** or **Edytuj** in a saved project. Studio autosaves after 400 ms of inactivity and flushes pending changes when the editor closes. Wait for **Zapisano** before leaving the page. Standalone tools outside projects have no autosave.
+- Reopen the project to resume the reel hook, framing and inserts, photo sequence and crop, carousel order, cover and caption, or vlog chapter names, omissions, timing and music. Project previews supply the first reel variant or vlog plan when available. These plans precede optional render-time alignment. Opening the editor preserves a separately patched plan. Changing editor choices builds a fresh plan from those choices. Use the saved plan directly for exact offline rendering.
+- Expand **Historia** to inspect the plan, compare a previous snapshot with the current draft (**Porównaj**), undo the latest edit (**Cofnij**) or restore a selected version (**Przywróć**). Restoring appends a copy and keeps current locks. **Zablokuj** freezes edits until **Odblokuj**. A conflict requires reopening the project. Changed source selections or JPEG revisions require a new draft (**Zacznij nowy szkic**). Previous snapshots remain readable.
+
+#### Timeline API
+
+Read `GET /api/projects/{id}/timeline` using the **project** ID. The response includes the current project `version`, opaque `source` fingerprint, `stale`, `draft` and at most 30 recent `history` pairs of version and Unix seconds, newest first. Add `?version=2` to read an immutable snapshot, including older ones. A project settings update can advance the project version independently of `draft.version`.
+
+Send a JSON patch to `POST /api/projects/{id}/timeline` with `X-Cinebase: 1`, the current top-level `version` and `source`, and exactly one `change`. This example updates the first caption on a project that already has a plan.
+
+```sh
+url=http://127.0.0.1:8787/api/projects/1/timeline
+curl -fsS "$url" |
+  jq -e 'select(.draft.plan != null) | {version, source, change: {plan: (.draft.plan | .shots[0].subtitle = "Nad jeziorem")}}' |
+  curl -fsS -H 'X-Cinebase: 1' --json @- "$url"
+```
+
+- `{"plan": ...}` replaces the validated version-1 video plan, preserving editor choices. Shots run in array order from inclusive `start_ms` for `frames` at 30 fps. Use existing plan fields for focus, pan, still zoom, titles, subtitles and audio. All shot and audio IDs must belong to this project and trip. Stills must be rendered JPEGs.
+- `{"edit":{"editor": ...,"plan": ...}}` replaces editor choices and the associated plan. Round-trip `draft.editor` with its original `kind`. For a carousel use e.g. `{"kind":"album","caption":"Lake","slides":[{"asset":3,"fill":false,"focus":50},{"asset":4,"fill":true,"focus":35}]}`. The first slide is the cover. Omit the plan for carousels and photo stories. Photo stories derive a plan from their clips. For reels and vlogs include the plan from the preview or omit it for an unfinished draft.
+- `{"locks":["shots","audio","editor"]}` sets the protected sections. Send an empty list to unlock. `{"restore":2}` revalidates and copies snapshot 2. `"reset"` starts an empty draft against current sources.
+- A successful write returns the new draft. Its `revisions` map records referenced JPEG export digests where available. The project fingerprint also covers indexed capture identity, duration and size. A stale version, changed source or lock conflict returns HTTP 409. Invalid edits return HTTP 422. Read again before retrying and keep both versions for review.
+
+Run `mise exec -- cargo test --locked -p cinebase studio::timelines` for the synthetic SQLite reopen, conflict, undo and validation tests.
 
 ## Studio ideas and opening comparisons
 

@@ -326,7 +326,7 @@ pub(super) fn scan(
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Brief {
+pub(in crate::studio) struct Brief {
     pub scope: Scope,
     pub asset: i64,
     pub hook: i64,

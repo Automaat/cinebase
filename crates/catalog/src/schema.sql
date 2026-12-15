@@ -100,6 +100,13 @@ CREATE TABLE IF NOT EXISTS projects(
     modified INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS by_project_trip ON projects(trip,modified);
+CREATE TABLE IF NOT EXISTS project_timelines(
+    project INTEGER NOT NULL REFERENCES projects(id),
+    version INTEGER NOT NULL,
+    created INTEGER NOT NULL DEFAULT (unixepoch()),
+    document TEXT NOT NULL,
+    PRIMARY KEY(project,version)
+);
 CREATE TABLE IF NOT EXISTS project_outputs(
     project INTEGER NOT NULL REFERENCES projects(id),
     family TEXT NOT NULL,
