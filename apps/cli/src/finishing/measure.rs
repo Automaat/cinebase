@@ -47,12 +47,20 @@ fn means(frame: &RgbImage) -> [f32; 3] {
     sum.map(|v| v as f32 / (frame.width() * frame.height()) as f32)
 }
 
+fn usable_brightness([r, g, b]: [f32; 3]) -> Option<f32> {
+    let value = 0.213 * r + 0.715 * g + 0.072 * b;
+    (8.0..=247.0).contains(&value).then_some(value)
+}
+
+fn midpoint(source: [f32; 3], neighbor: [f32; 3]) -> Option<[f32; 3]> {
+    // Averaging first can hide a clipped reference.
+    usable_brightness(source)?;
+    usable_brightness(neighbor)?;
+    Some(std::array::from_fn(|i| (source[i] + neighbor[i]) * 0.5))
+}
+
 fn gains(source: [f32; 3], target: [f32; 3]) -> Option<[f32; 3]> {
-    let brightness = |[r, g, b]: [f32; 3]| 0.213 * r + 0.715 * g + 0.072 * b;
-    let (a, b) = (brightness(source), brightness(target));
-    if a.min(b) < 8. || a.max(b) > 247. {
-        return None;
-    }
+    let (a, b) = (usable_brightness(source)?, usable_brightness(target)?);
     let exposure = (b / a).clamp(0.75, 1.33);
     Some(std::array::from_fn(|i| {
         let balance = ((target[i] + 12.) / (b + 12.)) / ((source[i] + 12.) / (a + 12.));
@@ -130,9 +138,7 @@ fn reference(
                         .as_ref()
                         .is_some_and(|f| f.gains.is_none() && f.settings.target == Target::Adjacent)
                     {
-                        return Ok(Some(std::array::from_fn(|i| {
-                            (source[i] + neighbor[i]) * 0.5
-                        })));
+                        return Ok(midpoint(source, neighbor));
                     }
                     return Ok(Some(neighbor));
                 }
@@ -224,6 +230,15 @@ pub fn compare(shot: &Shot, cache: &Path, luts: Option<&Path>) -> Result<[RgbIma
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mutual_match_rejects_extreme_inputs_before_averaging() {
+        for extreme in [0., 7., 248., 250., 255.] {
+            assert_eq!(midpoint([100.; 3], [extreme; 3]), None);
+            assert_eq!(midpoint([extreme; 3], [100.; 3]), None);
+        }
+        assert_eq!(midpoint([100.; 3], [120.; 3]), Some([110.; 3]));
+    }
+
     #[test]
     fn missing_stabilizer_keeps_original_motion() {
         let mut shot:Shot=serde_json::from_value(serde_json::json!({
