@@ -53,6 +53,18 @@ test("kit approval holds the exact reviewed frame and copy until an edit", async
   assert.equal($("kitApproval").hidden, true);
 });
 
+test("busy renders and connection failures have different remedies", async () => {
+  const { $, context } = studio();
+  context.fetch = async () => new Response(null, { status: 429 });
+  await $("kitCheck").onclick();
+  assert.match($("kitResult").textContent, /zajęte/);
+  assert.doesNotMatch($("kitResult").textContent, /połączenie/);
+  context.fetch = async () => { throw new TypeError("fetch failed"); };
+  await $("kitCheck").onclick();
+  assert.match($("kitResult").textContent, /połączenie/);
+  assert.equal($("kitApproval").hidden, true);
+});
+
 test("late replies cannot move approval or copy to another render", async () => {
   const { $, open } = studio();
   const response = $("kitCheck").onclick();

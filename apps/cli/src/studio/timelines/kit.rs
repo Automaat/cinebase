@@ -128,6 +128,14 @@ struct Copy {
 }
 
 impl Copy {
+    fn fields(&self) -> impl Iterator<Item = &str> {
+        self.titles
+            .iter()
+            .chain([&self.description])
+            .chain(&self.tags)
+            .map(String::as_str)
+    }
+
     fn check(&self) -> Check<()> {
         let valid = |v: &String| !v.trim().is_empty() && v.len() <= 256 && !v.contains('\n');
         if !(1..=5).contains(&self.titles.len())
@@ -138,13 +146,7 @@ impl Copy {
         {
             return Err("copy");
         }
-        if privacy::private_lines(
-            self.titles
-                .iter()
-                .chain([&self.description])
-                .chain(&self.tags)
-                .map(String::as_str),
-        ) {
+        if privacy::private_lines(self.fields()) {
             return Err("privateCopy");
         }
         Ok(())
@@ -195,7 +197,7 @@ fn inspect_text(seal: &Seal, plan: &Plan, tracks: &Tracks) -> Check<()> {
         return Err("privateTitle");
     }
     for (cards, issue) in [(&tracks.pl, "privatePl"), (&tracks.en, "privateEn")] {
-        if privacy::private_lines(cards.iter().map(|c| c.text.as_str())) {
+        if privacy::private_cues(cards.iter().map(|c| c.text.as_str())) {
             return Err(issue);
         }
     }
@@ -252,6 +254,19 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
     let silent = media::clean(&source, &clean, frames, req.landscape)?;
     let cover = media::cover(&clean, req.frame)?;
     let mut warnings = vec![];
+    if req
+        .copy
+        .fields()
+        .chain(
+            plan.shots
+                .iter()
+                .flat_map(|s| [s.title.as_str(), s.subtitle.as_str()]),
+        )
+        .chain(tracks.pl.iter().chain(&tracks.en).map(|c| c.text.as_str()))
+        .any(privacy::ambiguous)
+    {
+        warnings.push("checkText");
+    }
     if silent {
         warnings.push("silent");
     }

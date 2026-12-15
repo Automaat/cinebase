@@ -143,12 +143,29 @@ async fn only_approved_clean_files_leave_the_locked_render() -> Result<()> {
     let tracks = out.join("tracks.json");
     let mut cues = json!({"pl":[{"start":0,"end":25,"text":"Woda"}],"en":[{"start":0,"end":25,"text":"Water"}]});
     fs::write(&tracks, cues.to_string())?;
-    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wybrzeże","Coast"],"description":"Nad wodą","tags":["morze"]}});
+    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wakacje 2025","2026"],"description":"Road trip along the coast · 14.06.2025","tags":["morze"]}});
     let (status, bytes) = post(&app, &body).await;
     assert_eq!(status, StatusCode::OK);
     let report: Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(report["warnings"], json!(["silent", "crop"]), "{report}");
+    assert_eq!(
+        report["warnings"],
+        json!(["checkText", "silent", "crop"]),
+        "{report}"
+    );
     body["approval"] = report["approval"].clone();
+    for location in [
+        "52.23456, 20.99992",
+        "GC22+22 Kraków",
+        "Krakowskie Przedmieście 42",
+        "00-238 Warszawa",
+    ] {
+        let mut changed = body.clone();
+        changed["copy"]["description"] = json!(location);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&post(&app, &changed).await.1)?,
+            json!({"error":"privateCopy"})
+        );
+    }
     let (status, bytes) = post(&app, &body).await;
     assert_eq!(status, StatusCode::OK);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;

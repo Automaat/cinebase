@@ -20,6 +20,7 @@ const kitScreen = (() => {
     privateTitle: "Usuń prywatne dane z plansz, map lub tytułów ujęć i zmontuj ponownie.",
     privatePl: "Usuń prywatne dane z polskich napisów i zapisz ścieżkę.",
     privateEn: "Usuń prywatne dane z angielskich napisów i zapisz ścieżkę.",
+    checkText: "Sprawdź, czy liczby i nazwy w tekstach nie zdradzają dokładnego miejsca ani prywatnych danych.",
     silent: "Film bez dźwięku. Jeśli to pomyłka, sprawdź poziomy i wyciszenie miksu.",
     noPl: "Brak napisów PL. W razie potrzeby zapisz polską ścieżkę.",
     noEn: "Brak napisów EN. W razie potrzeby zapisz angielską ścieżkę.",
@@ -91,9 +92,12 @@ const kitScreen = (() => {
     } catch (error) {
       if (current !== generation) return;
       reset();
-      output.textContent = error.message === "409"
-        ? "Wersja zmieniona. Ponownie sprawdź film i napisy."
-        : "Nie udało się przygotować pakietu. Sprawdź połączenie i spróbuj ponownie.";
+      if (error.message === "429")
+        output.textContent = "Studio jest zajęte. Spróbuj ponownie za chwilę.";
+      else if (error.message === "409")
+        output.textContent = "Wersja zmieniona. Ponownie sprawdź film i napisy.";
+      else
+        output.textContent = "Nie udało się przygotować pakietu. Sprawdź połączenie i spróbuj ponownie.";
     } finally {
       if (current === generation) fields.disabled = false;
     }
