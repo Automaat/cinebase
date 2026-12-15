@@ -76,6 +76,18 @@ CREATE TABLE IF NOT EXISTS trip_sources (
 );
 CREATE INDEX IF NOT EXISTS by_trip ON trip_sources(trip);
 
+CREATE TABLE IF NOT EXISTS event_clocks(
+    trip INTEGER NOT NULL REFERENCES trips(id),
+    collection TEXT NOT NULL, camera TEXT NOT NULL,
+    seconds INTEGER NOT NULL,
+    PRIMARY KEY(trip,collection,camera)
+);
+CREATE TABLE IF NOT EXISTS event_edits(
+    trip INTEGER NOT NULL REFERENCES trips(id),
+    asset INTEGER NOT NULL, name TEXT, boundary INTEGER,
+    PRIMARY KEY(trip,asset)
+);
+
 CREATE TABLE IF NOT EXISTS cull_rows(
     trip INTEGER NOT NULL, asset INTEGER NOT NULL, info TEXT NOT NULL,
     decision TEXT, valid INTEGER NOT NULL DEFAULT 1,

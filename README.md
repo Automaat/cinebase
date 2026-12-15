@@ -57,6 +57,7 @@ Open [Wyjazdy](http://127.0.0.1:8787) and choose **Nowy wyjazd**. Give each trip
 
 - **Ustawienia wyjazdu** assigns whole collections to one trip each. You can include the watched Lightroom collection before its first export. New files in a linked collection join that trip automatically. Unchecking a collection returns it to the unassigned list. These changes only update SQLite metadata.
 - Open **Wybór → Propozycje AI** in a trip to review suggested video ranges, compare takes, export highlights or override a recommendation. See [video culling](EDITING.md#video-culling) for prerequisites and scoring.
+- Open **Wydarzenia** for the [event timeline](#trip-events), local map and camera clock adjustments.
 - Choose a cover in the media viewer. **Materiały** opens the full trip. Filter by day or choose **Całość** to return. Set the local UTC offset for the trip to group timestamps correctly across cameras. Files without a usable timestamp appear under **Bez daty**.
 - **Utwórz** starts a reel, vlog or carousel with a chosen set of files. Open **Projekty** to resume a draft, play a finished edit or switch versions. See [Studio projects](EDITING.md#studio-projects) for scope and history. An edit with sources from multiple trips appears in each of them. Use [Wszystkie materiały](http://127.0.0.1:8787/#library) to see the full archive and combined selections.
 - Clients can read `trips`, `watch` and the asset-to-day map `days` from `GET /api/library`. Pass `trip` and optionally `day` (local days since 1970-01-01 or `unknown`) to `GET /api/search`. To create a trip, send `name`, `collections`, `offset` in minutes and an optional `cover` asset ID to `POST /api/trips` with `X-Cinebase: 1`. Include the current `id` and `version` for updates. Reload after a conflict.
@@ -69,6 +70,17 @@ Inside a trip or the full archive, press `/` to search. Choose a clip to seek, s
 - Export JPEG in sRGB. Capture time, camera, orientation, GPS, embedded XMP subject keywords and rating are read when present. GPS stays in local metadata. Studio serves re-encoded images. Indexing skips RAW files. Existing RAW inventory remains available for file lookup. Visual analysis rejects selected RAW variants.
 - Re-export to the same relative path to update a photo. New previews, searchable keywords and embeddings publish together. An invalid JPEG leaves the previous version intact. Removing a JPEG from the source directory keeps the indexed copy. Lightroom matches receive a small ranking boost of 0.005.
 - Studio listens on IPv4 loopback by default. To allow explicit Tailscale devices, add `--tail-ip 100.64.0.1 --peer 100.64.0.2`, replacing the example values with the server and client Tailscale IPv4 addresses. Repeat `--peer` for additional clients. Open the numeric server address on the same port. Use trusted devices and tailnet access rules. All allowed clients can read the library and edit selections. There are no separate user accounts. Do not forward the port or expose it publicly.
+
+### Trip events
+
+Back up existing databases and run `mise run cinebase stats` once with the new binary to add the two edit tables before restarting read-only agents. Follow the [Studio setup](#cinebase-studio) above. Probe capture metadata, analyze videos, import rendered JPEGs and assign the collections to a trip. Speech and scene classification are optional. The timeline derives from the current catalog snapshot, even with the drive disconnected.
+
+- Set the trip UTC offset first. Explicit timestamps take precedence over this offset for decoding. A local day starts at midnight in the fixed trip offset. Choose **Korekta zegarów** to add signed seconds (±86400) per collection and camera model. Import identical cameras into separate collections, especially if model information is missing. Corrections apply only to events. Originals, EXIF, library dates and edit ranges stay unchanged.
+- A new event starts after 45 minutes without coverage, at a new GPS place (within 1 km of its first fix counts as the same place), or after five minutes when the scene or speech hint changes. Overlapping sources stay together within a day. Missing dates produce separate **Bez daty** entries with no inferred overlap. The private map uses relative positions, without tiles, external requests or absolute coordinates in the response.
+- Expand an event to name it, split before a source or merge with the previous event that day. Clear the name to restore the suggestion. Each edit stays with its anchor capture, so clock corrections and new imports can change which event starts there. The first source supplies the merged name. Split again to reveal a previous name.
+- Open a thumbnail, quote or cutaway to review it and save a selection. The first cue (or transcript window) and first window without transcript are suggestions. Missing analysis can produce apparent gaps. Simultaneous matches use overlapping capture intervals and show up to eight other asset IDs per source.
+
+Rust callers use `Catalog::trip_events(trip)` and `cinebase_catalog::events::EventIndex`. Studio reads `GET /api/events/{trip}`. Event IDs are first asset IDs within a trip and revision. Days count from 1970-01-01. Event start/end and source UTC timestamps are Unix milliseconds. Quote and B-roll spans are source-relative milliseconds with exclusive ends. Send `POST /api/events/{trip}` with `X-Cinebase: 1` and JSON such as `{"revision":"…","asset":4,"edit":{"op":"clock","seconds":-12}}`. Other edits use `{"op":"rename","name":"Port"}`, `{"op":"merge"}` on an event ID, or `{"op":"split"}` on an interior asset. Reload on HTTP 409. Treat media-derived strings as untrusted.
 
 ### Sync a private Lightroom Classic collection
 
@@ -144,6 +156,7 @@ Point a trusted local MCP client at the built binary with arguments `--db /local
 | --- | --- |
 | `search` | `query` (empty for browse), optional `collection`, `kind` |
 | `search_moments` | `query`, optional `collection`, `approximate` |
+| `trip_events` | Required `trip`, optional `event` asset ID. Returns a revision and a page of sources with event IDs, local days, hints, gaps, times, simultaneous asset IDs and linked ranges. No paths or coordinates. Restart paging if the revision changes. |
 | `cull_selects` | Omit `trip` to list trip IDs. Supply a trip ID to rank ranges for `project` (`reel`, `vlog`, `broll`, `audio`, `all`). Optional `query` scores scene labels, quotes and visual similarity with the model. An explicit `flag` selects that category across the trip. |
 | `insights` | `asset_id` for timed speech and scene suggestions, paginated independently with the same bounds |
 | `context` | `moment_id` for the JPEG and adjacent spans |
