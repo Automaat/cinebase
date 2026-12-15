@@ -12,6 +12,7 @@
   <script src="/projects.js" defer></script>
   <script src="/culling.js" defer></script>
   <script src="/trips.js" defer></script>
+  <script src="/events.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
@@ -74,6 +75,7 @@
       </div>
       <nav aria-label="Wyjazd">
         <a id="mediaTab">Materiały</a>
+        <a id="eventTab" hidden>Wydarzenia</a>
         <a id="selectTab">Wybór</a>
         <a id="projectTab">Projekty</a>
       </nav>
@@ -83,6 +85,7 @@
         <select id="cullDay" aria-label="Dzień wyjazdu"></select>
       </div>
     </section>
+    <section id="eventPanel" hidden aria-label="Wydarzenia"></section>
     <section id="projectPanel" hidden>
       <div class="projectBar">
         <div id="projectFilters"></div>

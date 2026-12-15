@@ -123,7 +123,7 @@ function overview() {
 
 function tripView() {
   const match = location.hash.match(
-    /^#trip-(\d+)(?:\/(all|selects|boards|projects|unknown|-?\d+))?$/,
+    /^#trip-(\d+)(?:\/(all|events|selects|boards|projects|unknown|-?\d+))?$/,
   );
   const trip = state.trips.find((t) => t.id === Number(match?.[1]));
   const changed = trip?.id !== state.trip?.id;
@@ -132,6 +132,7 @@ function tripView() {
   state.home = !trip && !["library", "boards", "projects"].includes(page);
   state.saved = page === "boards";
   state.culling = !!trip && page === "selects";
+  state.events = !!trip && page === "events";
   state.projects = page === "projects";
   state.items = trip
     ? state.archive.filter((i) => trip.collections.includes(i.collection))
@@ -149,7 +150,10 @@ function tripView() {
   $("tripHome").hidden = !state.home;
   $("workspace").hidden = state.home;
   $("all").hidden = state.home;
-  $("tripLibrary").hidden = state.home || state.culling || state.projects;
+  $("tripLibrary").hidden = state.home || state.culling || state.projects || state.events;
+  $("eventTab").hidden = !trip;
+  $("eventPanel").hidden = !state.events;
+  if (changed || !state.events) $("eventPanel").replaceChildren();
   $("cullPanel").hidden = !state.culling;
   $("projectPanel").hidden = !state.projects;
   $("tripEdit").hidden = !trip;
@@ -165,7 +169,7 @@ function tripView() {
   );
   $("source").options[0].value = "";
   const days = groupDays(state.items);
-  const library = !state.saved && !state.culling && !state.projects;
+  const library = !state.saved && !state.culling && !state.projects && !state.events;
   state.day = library && trip && days.some(([d]) => d === page) ? page : null;
   if (library) state.focusDay = state.day;
   const root = trip ? "#trip-" + trip.id + "/" : "#";
@@ -192,6 +196,7 @@ function tripView() {
   link("mediaTab", trip ? state.focusDay || "all" : "library", library);
   link("selectTab", trip ? "selects" : "boards", state.saved || state.culling);
   link("projectTab", "projects", state.projects);
+  link("eventTab", "events", state.events);
   link("cullOpen", "selects", state.culling);
   link("saved", "boards", state.saved);
   $("tripDays").replaceChildren(

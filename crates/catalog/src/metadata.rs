@@ -176,17 +176,21 @@ fn probe_format(path: &Path, kind: &str, format: Option<&str>) -> Result<Metadat
 
 /// Naive photo EXIF needs a camera offset. Explicit offsets take precedence.
 pub fn timestamp(raw: &str, offset_minutes: i32) -> Option<i64> {
+    timestamp_ms(raw, offset_minutes).map(|ms| ms.div_euclid(1000))
+}
+
+pub(crate) fn timestamp_ms(raw: &str, offset_minutes: i32) -> Option<i64> {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let text = raw.replace(' ', "T");
     if let Ok(date) = OffsetDateTime::parse(&text, &Rfc3339) {
-        return Some(date.unix_timestamp());
+        return Some(date.unix_timestamp() * 1000 + i64::from(date.millisecond()));
     }
     if text.len() != 19 || !(-840..=840).contains(&offset_minutes) {
         return None;
     }
     OffsetDateTime::parse(&format!("{text}Z"), &Rfc3339)
         .ok()
-        .map(|d| d.unix_timestamp() - i64::from(offset_minutes) * 60)
+        .map(|d| (d.unix_timestamp() - i64::from(offset_minutes) * 60) * 1000)
 }
 
 #[test]
