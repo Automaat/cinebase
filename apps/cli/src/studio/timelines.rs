@@ -224,6 +224,61 @@ struct Document {
     locks: BTreeSet<Lock>,
 }
 
+pub(super) fn initial_story(db: &Catalog, scope: &TimelineScope, plan: Plan) -> Result<String> {
+    let mut doc = Document {
+        version: scope.version,
+        source: digest(&scope.sources).map_err(|_| anyhow::anyhow!("source digest"))?,
+        revisions: scope
+            .sources
+            .iter()
+            .map(|(&id, s)| (id, s.revision.clone()))
+            .collect(),
+        ..Default::default()
+    };
+    if scope.kind == "album" {
+        let editor = Editor::Album {
+            caption: String::new(),
+            slides: plan
+                .shots
+                .iter()
+                .map(|s| Slide {
+                    asset: s.asset,
+                    fill: false,
+                    focus: 50,
+                })
+                .collect(),
+        };
+        editor.validate(db, scope, None)?;
+        doc.editor = Some(editor);
+    } else {
+        plan.validate(db)?;
+        if scope.kind == "photo" {
+            let (hero, clips) = plan.shots.split_last().unwrap();
+            doc.editor = Some(Editor::Photo {
+                hero: hero.asset,
+                reveal: hero.reveal.clone(),
+                name: plan.name.clone(),
+                collection: scope.sources[&clips[0].asset].collection.clone(),
+                offset: db.trip_events(scope.trip)?.offset,
+                correction: 0,
+                clips: clips
+                    .iter()
+                    .map(|s| Clip {
+                        asset: s.asset,
+                        start_ms: s.start_ms,
+                        frames: s.frames,
+                        focus: 50,
+                        speech: false,
+                        text: String::new(),
+                    })
+                    .collect(),
+            });
+        }
+        doc.plan = Some(plan);
+    }
+    Ok(serde_json::to_string(&doc)?)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Change {

@@ -163,9 +163,94 @@ function showAlbum(a) {
   $("albumReviewZip").href = "/album/" + a.id + "/carousel.zip";
   $("albumReview").showModal();
 }
+let slateRequest = 0;
+async function loadSlate() {
+  const trip = state.trip?.id;
+  const request = ++slateRequest;
+  const grid = $("slateGrid");
+  const status = $("slateStatus");
+  const current = () => trip === state.trip?.id && request === slateRequest;
+  grid.replaceChildren();
+  if (!trip || !$("slate").open) return;
+  status.textContent = "Dobieram ujęcia z wydarzeń…";
+  const url = "slate/" + trip;
+  try {
+    const { revision, stories, recent } = await api(url);
+    if (!current()) return;
+    status.textContent = stories.length
+      ? "Wybierz historię i sprawdź ujęcia. Uwzględnione ostatnie projekty: " + recent.length
+      : "Brak ujęć. Dodaj film lub co najmniej dwa zdjęcia JPEG i sprawdź selekcję.";
+    const items = new Map(state.items.filter(i => inTrip(i.id)).map(i => [i.id, i]));
+    for (const story of stories) {
+      const card = element("details", "");
+      const heading = element("summary", story.title + " · " + story.beats.length);
+      const cover = items.get(story.beats[0].asset);
+      if (cover) heading.prepend(tripImage(cover));
+      card.append(heading, element("p", story.hook));
+      const missing = { quote: "wypowiedzi", broll: "przebitek", jpeg: "zdjęć" };
+      for (const [event, gaps] of Object.entries(story.gaps)) {
+        if (gaps.length)
+          card.append(element("small", "Wydarzenie " + event + " · brak " +
+            gaps.map(g => missing[g]).join(", ")));
+      }
+      for (const b of story.beats) {
+        if (b.chapter) card.append(element("strong", b.chapter));
+        const item = items.get(b.asset);
+        const label = [
+          "#" + b.asset, "Wydarzenie " + b.event, "Kamera " + b.camera,
+          b.jpeg ? "JPEG" : (b.start_ms / 1000).toLocaleString("pl-PL") + " s",
+          !b.jpeg && (b.audio ? (b.speech ? "Głos" : "Tło") : "Bez dźwięku"),
+          b.accepted && "Wybrane", b.recent && "Ostatnio użyte",
+        ].filter(Boolean).join(" · ");
+        const preview = action(label, () => {
+          visible = [entry(item, b.jpeg ? null : {
+            start_ms: b.start_ms,
+            end_ms: Math.min(item.duration, b.start_ms + Math.round(b.frames * 1000 / 30)),
+          })];
+          openItem(0);
+        });
+        preview.disabled = !item;
+        if (item) preview.prepend(tripImage(item));
+        card.append(preview);
+      }
+      const approve = action("Zatwierdź i utwórz projekt", async () => {
+        if (!current()) return;
+        approve.disabled = true;
+        try {
+          await api(url, { revision, format: story.format, approve: true });
+          if (state.trip?.id !== trip) return;
+          projectFilter = "draft";
+          $("slate").open = false;
+          toast("Zapisano szkic · " + story.title);
+          refreshProjects();
+        } catch (error) {
+          if (!current()) return;
+          if (error.status === 409) {
+            toast("Plan się zmienił. Sprawdź nowe propozycje.");
+            loadSlate();
+          } else {
+            approve.disabled = false;
+            toast("Nie udało się utworzyć projektu.");
+          }
+        }
+      });
+      approve.className = "slateApprove";
+      approve.disabled = story.beats.some(b => !items.has(b.asset));
+      card.append(approve);
+      grid.append(card);
+    }
+  } catch {
+    if (current()) status.textContent = "Nie udało się pobrać planu. Otwórz go ponownie.";
+  }
+}
+
 async function loadProjects(request) {
   const trip = state.trip?.id || 0;
   if (projectTrip !== trip) {
+    $("slate").hidden = !trip;
+    $("slate").open = false;
+    $("slateGrid").replaceChildren();
+    ++slateRequest;
     projectTrip = trip;
     projectFilter = "all";
     $("projectGrid").replaceChildren();
@@ -450,6 +535,7 @@ function drawFiles() {
   );
 }
 function initProjects() {
+  $("slate").ontoggle = loadSlate;
   $("newProject").onclick = () => maker(null);
   $("manualPanel").ontoggle = () => {
     if ($("projectMaker").open) drawFiles();

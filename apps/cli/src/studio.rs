@@ -9,6 +9,7 @@ mod lightroom_sync;
 mod music;
 mod photos;
 mod projects;
+mod slate;
 mod sound;
 mod styles;
 mod timelines;
@@ -616,6 +617,12 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/projects/{trip}", get(projects::list))
+        .route(
+            "/api/slate/{trip}",
+            get(slate::list)
+                .post(slate::approve)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
         .route(
             "/api/projects/{id}/timeline",
             get(timelines::read)

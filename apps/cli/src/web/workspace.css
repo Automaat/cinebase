@@ -378,6 +378,62 @@ main,
 #projectStatus:not(:empty) {
   margin: 12px 0;
 }
+#slate {
+  margin: 14px 0;
+}
+#slate summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--gold);
+}
+#slateGrid details {
+  align-self: start;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 0 14px;
+  border-radius: var(--radius);
+  min-width: 0;
+}
+#slateGrid button,
+#slateGrid summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  white-space: normal;
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  overflow-wrap: anywhere;
+}
+#slateGrid summary::after {
+  content: "+";
+  margin-left: auto;
+}
+#slateGrid details[open] summary::after {
+  content: "−";
+}
+#slateGrid img {
+  width: 64px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+#slateGrid button,
+#slateGrid small,
+#slateGrid strong {
+  margin: 10px 0;
+}
+#slateGrid small {
+  display: block;
+  color: var(--muted);
+}
+#slateGrid .slateApprove {
+  background: var(--gold);
+  color: var(--panel);
+  justify-content: center;
+}
+#slateGrid,
 #projectGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
