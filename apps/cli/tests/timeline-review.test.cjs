@@ -19,6 +19,94 @@ const event = (at_frame, frames, start_ms = 0) => ({
   asset: 1,
 });
 
+test("note submissions target the original snapshot and clear only the submitted draft", async () => {
+  const element = () => ({
+    children: [],
+    setAttribute() {},
+    append(...nodes) {
+      this.children.push(...nodes);
+    },
+    replaceChildren() {
+      this.children = [];
+    },
+  });
+  let resolve, reject, request;
+  const context = {
+    element,
+    action: (_, click) => ({ click }),
+    toast() {},
+    api: (path, body) => {
+      request = { path, ...body };
+      return new Promise((ok, fail) => {
+        resolve = ok;
+        reject = fail;
+      });
+    },
+  };
+  const reviewNotes = vm.runInNewContext(script + "\nreviewNotes", context);
+  const drafts = { notes: new Map(), sending: new Set() };
+  const open = () => reviewNotes("projects/7/timeline", drafts, () => {});
+  const initial = open();
+  for (const version of [9, 10]) {
+    const box = element();
+    initial.attach(
+      box,
+      version,
+      [],
+      () => {},
+      () => {},
+      () => 23,
+    );
+    const input = box.children[0].children[1];
+    input.value = "draft " + version;
+    input.oninput();
+  }
+  initial.detach();
+  let reopened = open();
+  const pending = () => reopened.pending.children[0].children;
+  assert.equal(pending()[1].value, "draft 9");
+  let attempt = pending()[2].click();
+  assert.deepEqual(request, {
+    path: "projects/7/timeline/9/notes",
+    frame: 23,
+    text: "draft 9",
+  });
+  reject(new Error("offline"));
+  await attempt;
+  assert.equal(pending()[1].value, "draft 9");
+  attempt = pending()[2].click();
+  reopened = open();
+  const newer = pending()[1];
+  newer.value = "changed while submitting";
+  newer.oninput();
+  resolve([[23, "draft 9"]]);
+  await attempt;
+  assert.equal(pending()[1].value, "changed while submitting");
+  attempt = pending()[2].click();
+  resolve([[23, "changed while submitting"]]);
+  await attempt;
+  assert.equal(reopened.pending.children.length, 1);
+  assert.equal(pending()[1].value, "draft 10");
+});
+
+test("trim shifts later narration and rejects a cut through a take", () => {
+  const cut = (at_frame) =>
+    instructionPatch(
+      "Skróć ujęcie 1 o 3 kl",
+      {
+        plan: {
+          shots: [{ frames: 30 }, { frames: 30 }],
+          audio: [],
+          sound: { voice: { at_frame, frames: 10 } },
+        },
+      },
+      2,
+      "demo",
+    );
+  assert.equal(cut(30).change.plan.sound.voice.at_frame, 27);
+  assert.throws(() => cut(25), /narrację/);
+});
+
 test("trim preserves the retained part of camera motion", () => {
   const cut = (shot, frames) =>
     instructionPatch(

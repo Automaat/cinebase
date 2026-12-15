@@ -1,12 +1,15 @@
 "use strict";
 
+// Keep private text in this tab only, independent of the lifetime of the editor.
+const reviewDrafts = new Map();
+
 function reviewTime(frame) {
   return [Math.floor(frame / 1800), Math.floor(frame / 30) % 60, frame % 30]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
 }
 
-function reviewPlayer(container, versions, path, onNote) {
+function reviewPlayer(container, versions, path, notes) {
   const pair = element("div", "");
   pair.className = "reviewPair";
   const tracks = versions.map((doc, i) => {
@@ -123,16 +126,10 @@ function reviewPlayer(container, versions, path, onNote) {
       const url = base + "/notes";
       const box = element("details", "");
       box.open = base === tracks.at(-1).base;
-      const input = element("textarea", "");
-      input.placeholder = "Prywatna uwaga do klatki";
-      input.setAttribute("aria-label", name + " · uwaga");
-      input.maxLength = 500;
-      input.onfocus = pause;
       const list = element("div", "");
-      function show(notes) {
-        if (notes.length) onNote(version);
+      function show(saved) {
         list.replaceChildren(
-          ...notes.map(([frame, text]) =>
+          ...saved.map(([frame, text]) =>
             action(reviewTime(frame) + " · " + text, () => {
               pause();
               position(frame);
@@ -140,23 +137,12 @@ function reviewPlayer(container, versions, path, onNote) {
           ),
         );
       }
-      const add = action("Dodaj uwagę", async () => {
-        pause();
-        if (+seek.value >= frames) return toast("Ta wersja już się skończyła.");
-        if (!input.value.trim()) return input.focus();
-        add.disabled = input.disabled = true;
-        try {
-          show(await api(url, { frame: +seek.value, text: input.value }));
-          input.value = "";
-        } catch {
-          toast("Nie zapisano uwagi.");
-        } finally {
-          add.disabled = input.disabled = false;
-        }
-      });
-      box.append(element("summary", name + " · Uwagi"), list, input, add);
-      show(await api(url));
+      const saved = await api(url);
       if (stopped) return;
+      box.append(element("summary", name + " · Uwagi"), list);
+      notes.attach(box, version, saved, show, pause, () =>
+        Math.min(+seek.value, frames - 1),
+      );
       container.append(box);
     }
   }
@@ -312,7 +298,107 @@ function reviewDiff(a, b) {
   return lines.join("\n");
 }
 
+function reviewNotes(path, drafts, onNote) {
+  const pending = element("section", "");
+  const active = new Map();
+
+  function form(version, pause, frame) {
+    const form = element("section", "");
+    const input = element("textarea", "");
+    const label = element("p", "");
+    input.autocomplete = "off";
+    input.placeholder = "Prywatna uwaga do klatki";
+    input.setAttribute("aria-label", "Wersja " + version + " · uwaga");
+    input.maxLength = 500;
+    input.onfocus = pause;
+    function update() {
+      const draft = drafts.notes.get(version);
+      if (input.value !== (draft?.text ?? "")) input.value = draft?.text ?? "";
+      label.textContent = draft
+        ? "Wersja " +
+          version +
+          " · " +
+          reviewTime(draft.frame) +
+          " · niewysłana uwaga"
+        : "";
+      add.disabled = drafts.sending.has(version);
+    }
+    input.oninput = () => {
+      if (input.value)
+        drafts.notes.set(version, {
+          frame: drafts.notes.get(version)?.frame ?? frame(),
+          text: input.value,
+        });
+      else drafts.notes.delete(version);
+      update();
+    };
+    const add = action("Dodaj uwagę", async () => {
+      pause();
+      const sent = drafts.notes.get(version);
+      if (!sent?.text.trim()) return input.focus();
+      if (drafts.sending.has(version)) return;
+      drafts.sending.add(version);
+      add.disabled = true;
+      let saved;
+      try {
+        saved = await api(path + "/" + version + "/notes", sent);
+        if (drafts.notes.get(version) === sent) drafts.notes.delete(version);
+      } catch {
+        toast("Nie zapisano uwagi.");
+      } finally {
+        drafts.sending.delete(version);
+        drafts.refresh?.(version, saved);
+      }
+    });
+    form.append(label, input, add);
+    update();
+    return { form, update };
+  }
+  function restore() {
+    pending.replaceChildren();
+    for (const [version, draft] of drafts.notes)
+      if (!active.has(version))
+        pending.append(
+          form(
+            version,
+            () => {},
+            () => draft.frame,
+          ).form,
+        );
+  }
+  drafts.refresh = (version, saved) => {
+    const current = active.get(version);
+    if (saved) {
+      onNote(version);
+      current?.show(saved);
+    }
+    current?.update();
+    restore();
+  };
+  restore();
+  return {
+    pending,
+    attach(box, version, saved, show, pause, frame) {
+      if (saved.length) onNote(version);
+      if (drafts.notes.has(version)) box.open = true;
+      const editor = form(version, pause, frame);
+      active.set(version, { show, update: editor.update });
+      show(saved);
+      box.append(editor.form);
+      restore();
+    },
+    detach() {
+      active.clear();
+      restore();
+    },
+  };
+}
+
 function timelineReview(root, path, timeline, onNote, apply) {
+  if (!reviewDrafts.has(path))
+    reviewDrafts.set(path, { notes: new Map(), sending: new Set() });
+  const drafts = reviewDrafts.get(path);
+  const notes = reviewNotes(path, drafts, onNote);
   let doc, version, source, select;
   let stop,
     generation = 0,
@@ -322,6 +408,7 @@ function timelineReview(root, path, timeline, onNote, apply) {
     ++generation;
     stop?.();
     panel.replaceChildren();
+    notes.detach();
   }
   async function open(compare) {
     close();
@@ -338,7 +425,7 @@ function timelineReview(root, path, timeline, onNote, apply) {
         return toast("Nie udało się odczytać wersji.");
       }
     }
-    stop = reviewPlayer(panel, versions, path, onNote);
+    stop = reviewPlayer(panel, versions, path, notes);
   }
   const buttons = element("div", "");
   buttons.append(action("Odtwórz i oceń", () => open(false)));
@@ -347,6 +434,12 @@ function timelineReview(root, path, timeline, onNote, apply) {
   const edit = element("details", "");
   const input = element("textarea", "");
   input.placeholder = "Polecenie lub poprawka JSON agenta";
+  input.autocomplete = "off";
+  input.value = drafts.instruction?.text ?? "";
+  edit.open = !!input.value;
+  input.oninput = () => {
+    drafts.instruction = input.value ? { text: input.value } : null;
+  };
   input.setAttribute("aria-label", input.placeholder);
   const result = element("section", "");
   result.setAttribute("aria-live", "polite");
@@ -355,7 +448,7 @@ function timelineReview(root, path, timeline, onNote, apply) {
     result.replaceChildren();
   }
   edit.oninput = clear;
-  async function preview(build) {
+  async function preview(build, instruction) {
     clear();
     const id = attempt;
     try {
@@ -367,7 +460,14 @@ function timelineReview(root, path, timeline, onNote, apply) {
       result.append(
         element("p", compareTimeline(doc, next)),
         element("pre", diff),
-        action("Zastosuj poprawkę", () => apply(patch)),
+        action("Zastosuj poprawkę", () =>
+          apply(patch, () => {
+            if (instruction && drafts.instruction === instruction) {
+              drafts.instruction = null;
+              input.value = "";
+            }
+          }),
+        ),
       );
     } catch (e) {
       if (id === attempt)
@@ -391,7 +491,10 @@ function timelineReview(root, path, timeline, onNote, apply) {
       "Zmiana ustawień w edytorze tworzy nowy plan. Aby zachować poprawki, zablokuj wersję lub przywróć ją z historii.",
     ),
     action("Pokaż zmiany", () =>
-      preview(() => instructionPatch(input.value.trim(), doc, version, source)),
+      preview(
+        () => instructionPatch(input.value.trim(), doc, version, source),
+        drafts.instruction,
+      ),
     ),
   );
   const art = element("details", "");
@@ -442,7 +545,7 @@ function timelineReview(root, path, timeline, onNote, apply) {
     }
   };
   edit.append(art, result);
-  root.append(buttons, panel, edit);
+  root.append(buttons, panel, notes.pending, edit);
   return {
     update(versions) {
       // Autosave advances the draft, while open notes belong to the playing snapshots.
@@ -454,6 +557,7 @@ function timelineReview(root, path, timeline, onNote, apply) {
     },
     close() {
       close();
+      drafts.refresh = null;
       clear();
     },
   };

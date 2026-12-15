@@ -76,13 +76,13 @@ function openTimeline(project, desk, data) {
           timeline.history.find(([v]) => v === version)?.[1],
         );
     },
-    (patch) => {
+    (patch, submitted) => {
       if (
         timeline.version !== patch.version ||
         timeline.source !== patch.source
       )
         return toast("Wersja zmieniona. Ponów podgląd.");
-      write(patch.change, true);
+      write(patch.change, true, submitted);
     },
   );
   function show() {
@@ -213,7 +213,7 @@ function openTimeline(project, desk, data) {
     }
     return timelineWrites;
   }
-  function write(change, reopen = false) {
+  function write(change, reopen = false, submitted) {
     if (conflict || (reopen && (pending || busy))) {
       if (!conflict)
         status.textContent = "Poczekaj na zapis i spróbuj ponownie.";
@@ -230,6 +230,7 @@ function openTimeline(project, desk, data) {
           change,
         });
         timeline.draft = doc;
+        submitted?.();
         project.version = timeline.version = doc.version;
         timeline.history.unshift([doc.version, Date.now() / 1000]);
         timeline.history.length = Math.min(30, timeline.history.length);
