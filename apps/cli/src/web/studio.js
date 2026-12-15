@@ -706,6 +706,11 @@ function screen(format, keepTime = false) {
   preview.src = root + format + ".mp4";
   $("saveCut").href = preview.src;
   $("savePlan").href = root + "edit.json";
+  $("resolveCommand").textContent =
+    "cinebase --db KATALOG resolve CACHE/edits/" +
+    $("revision").value +
+    " CACHE PAKIET --source KOLEKCJA=FOLDER" +
+    (state.trip ? " --trip " + state.trip.id : "");
   $("saveVlog").hidden = !$("revision").value.startsWith("vlog-");
   $("saveVlog").href = root + "vlog.json";
   for (const btn of $("compare").querySelectorAll("[data-slug]"))

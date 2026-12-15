@@ -1,0 +1,241 @@
+"""Offline preflight and opt-in Resolve Studio import for one private handoff."""
+
+import argparse
+import hashlib
+import json
+import re
+import uuid
+import wave
+from datetime import date, timedelta
+from fractions import Fraction
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+    return ok
+
+
+def play_frames(shot):
+    if not shot.get("speed"):
+        return shot["frames"]
+    spans = shot["speed"]
+    require(
+        sum(span["source"] for span in spans) == shot["frames"]
+        and all(span["output"] > 0 and span["source"] > 0 for span in spans),
+        "Bad speed curve",
+    )
+    return sum(span["output"] for span in spans)
+
+
+def check(root):
+    data = json.loads((root / "handoff.json").read_text(encoding="utf-8"))
+    require(data["version"] == 1 and data["fps"] == 30, "Unsupported handoff")
+    require(data["tracks"] == ["Dialogue", "Ambience", "FX", "Music"], "Bad tracks")
+    files = set()
+    for media in data["media"].values():
+        files.add(media["path"])
+        if media["proxy"]:
+            files.add(media["proxy"])
+    at = 0
+    for entry in data["shots"]:
+        shot = entry["shot"]
+        require(entry["media"] in data["media"] and entry["at"] == at, "Bad cut")
+        require(shot["frames"] > 0 and shot["start_ms"] >= 0, "Bad range")
+        at += play_frames(shot)
+        if entry["lut"]:
+            files.add(entry["lut"])
+    require(at == data["frames"] and at > 0, "Timeline length mismatch")
+    files.update(name + ".wav" for name in data["tracks"])
+    if data["captions"]:
+        files.add("speech.srt")
+    require(files <= data["sha256"].keys(), "Missing checksum")
+    for name, expected in data["sha256"].items():
+        path = root / name
+        require(path.is_file() and not path.is_symlink(), "Missing or linked media")
+        with path.open("rb") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        require(digest.hexdigest() == expected, "Media changed since export")
+    for name in data["tracks"]:
+        with wave.open(str(root / (name + ".wav")), "rb") as wav:
+            require(
+                wav.getframerate() == 48000
+                and wav.getnchannels() == 2
+                and wav.getnframes() == at * 1600,
+                "Stem length or format mismatch",
+            )
+    return data
+
+
+def framing(shot, resolution, size):
+    if shot.get("fit"):
+        return {"Scaling": 2}
+    match = require(re.fullmatch(r"(\d+)\s*x\s*(\d+)", resolution), "Bad resolution")
+    w, h = map(int, match.groups())
+    width, height = size
+    scale = max(width / w, height / h)
+    curve = (shot.get("finish") or {}).get("curve") if height > width else None
+    x = curve[0] if curve else shot["focus_x"]
+
+    def offset(focus, source, target):
+        edge = max(0, (source * scale - target) / 2)
+        return min(edge, max(-edge, (focus - 0.5) * source * scale))
+
+    return {
+        "Scaling": 3,
+        "Pan": -offset(x, w, width),
+        "Tilt": offset(shot["focus_y"], h, height),
+    }
+
+
+def grade(shot):
+    gains = (shot.get("finish") or {}).get("gains") or [1, 1, 1]
+    slope = [gain * 2 ** shot["exposure"] for gain in gains]
+    return {
+        "NodeIndex": "1",
+        "Slope": " ".join(str(value) for value in slope),
+        "Offset": "0 0 0",
+        "Power": "1 1 1",
+        "Saturation": "1",
+    }
+
+
+def create(resolve, root, data, orientation):
+    manager = require(resolve.GetProjectManager(), "Project manager unavailable")
+    require(manager.GetCurrentProject() is None, "Close the active project first")
+    name = "Cinebase-" + uuid.uuid4().hex
+    project = require(manager.CreateProject(name), "Cannot create isolated project")
+    require(project.GetName() == name, "Unexpected project")
+    uid = require(project.GetUniqueId(), "Missing project identity")
+
+    def change(method, *args):
+        current = manager.GetCurrentProject()
+        require(current and current.GetUniqueId() == uid, "Active project changed")
+        return require(method(*args), "Resolve rejected operation in " + name)
+
+    width, height = data["formats"][orientation]
+    for key, value in (
+        ("timelineFrameRate", 30),
+        ("timelineResolutionWidth", width),
+        ("timelineResolutionHeight", height),
+    ):
+        change(project.SetSetting, key, str(value))
+        require(float(project.GetSetting(key)) == value, "Incorrect timeline settings")
+    pool = project.GetMediaPool()
+    base = pool.GetRootFolder()
+    folders = {(): base}
+
+    def folder(parts):
+        if parts not in folders:
+            folders[parts] = change(pool.AddSubFolder, folder(parts[:-1]), parts[-1])
+        return folders[parts]
+
+    def ingest(parts, path):
+        change(pool.SetCurrentFolder, folder(parts))
+        items = change(pool.ImportMedia, [str(root / path)])
+        require(len(items) == 1, "Expected one media item")
+        return items[0]
+
+    media = {}
+    for key, source in data["media"].items():
+        day = source["day"]
+        label = (
+            "Undated" if day is None else str(date(1970, 1, 1) + timedelta(days=day))
+        )
+        event = "Event " + str(source["event"]) if source["event"] else "Unassigned"
+        item = ingest((label, event), source["path"])
+        if source["proxy"]:
+            change(item.LinkProxyMedia, source["proxy"])
+        media[key] = item
+    stems = [ingest(("Audio",), track + ".wav") for track in data["tracks"]]
+    if data["captions"]:
+        ingest(("Subtitles",), "speech.srt")
+    change(pool.SetCurrentFolder, base)
+    timeline = change(pool.CreateEmptyTimeline, orientation)
+    change(project.SetCurrentTimeline, timeline)
+    start = timeline.GetStartFrame()
+
+    def append(item, kind, track, at, frames, first=0, rate=30):
+        request = {
+            "mediaPoolItem": item,
+            "mediaType": kind,
+            "trackIndex": track,
+            "recordFrame": start + at,
+            "startFrame": float(first),
+            "endFrame": float(first + frames * rate / 30),
+        }
+        added = change(pool.AppendToTimeline, [request])
+        require(len(added) == 1, "Unexpected clip count")
+        clip = added[0]
+        require(
+            clip.GetStart() == start + at and clip.GetDuration() == frames,
+            "Clip timing mismatch",
+        )
+        return clip
+
+    for index, entry in enumerate(data["shots"]):
+        shot = entry["shot"]
+        item = media[entry["media"]]
+        rate = Fraction(data["media"][entry["media"]]["fps"] or "30")
+        first = 0 if shot.get("speed") else shot["start_ms"] * rate / 1000
+        clip = append(item, 1, 1, entry["at"], play_frames(shot), first, rate)
+        size = item.GetClipProperty("Resolution")
+        for key, value in framing(shot, size, (width, height)).items():
+            change(clip.SetProperty, key, value)
+        if data["media"][entry["media"]]["fps"]:
+            change(clip.SetCDL, grade(shot))
+        notes = [shot["subtitle"]]
+        if shot.get("speed"):
+            notes.append(f"Retimed from capture {shot['asset']}. See handoff.json")
+        if entry["lut"]:
+            notes.append("Apply " + entry["lut"] + " before CDL")
+        if shot["look"] == "log_preview":
+            notes.append("Match Log preview manually")
+        finish = shot.get("finish") or {}
+        if shot.get("pan") or finish.get("curve") or shot["zoom_to"] != 1:
+            notes.append("Animate framing from handoff.json")
+        if finish.get("settings", {}).get("stabilize"):
+            notes.append("Stabilize")
+        if shot["fade_out"]:
+            notes.append("Fade out")
+        if (shot.get("reveal") or {}).get("viewfinder"):
+            notes.append("Viewfinder on previous shot")
+        change(
+            timeline.AddMarker,
+            entry["at"],
+            "Blue",
+            shot["title"] or f"Shot {index + 1}",
+            "\n".join(filter(None, notes)),
+            1,
+        )
+    for track, item in enumerate(stems, 1):
+        if timeline.GetTrackCount("audio") < track:
+            change(timeline.AddTrack, "audio", "stereo")
+        change(timeline.SetTrackName, "audio", track, data["tracks"][track - 1])
+        append(item, 2, track, 0, data["frames"])
+    require(timeline.GetEndFrame() - start == data["frames"], "Timeline drift")
+    change(manager.SaveProject)
+    return name
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--create-new", choices=["vertical", "landscape"])
+    args = parser.parse_args()
+    data = check(ROOT)
+    if not args.create_new:
+        print("Offline checks passed. Resolve was not contacted.")
+        return
+    import DaVinciResolveScript as sdk
+
+    resolve = require(sdk.scriptapp("Resolve"), "Resolve scripting unavailable")
+    print(create(resolve, ROOT, data, args.create_new))
+
+
+if __name__ == "__main__":
+    main()
