@@ -684,6 +684,7 @@ fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::max(512 * 1024)),
         )
         .merge(timelines::review::routes())
+        .merge(timelines::kit::routes())
         .route(
             "/api/projects/{id}/timeline/render",
             post(timelines::preview),

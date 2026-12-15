@@ -32,8 +32,14 @@ pub(crate) enum Language {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::studio) struct Tracks {
-    pl: Vec<Card>,
-    en: Vec<Card>,
+    pub(in crate::studio) pl: Vec<Card>,
+    pub(in crate::studio) en: Vec<Card>,
+}
+
+pub(in crate::studio) fn saved(app: &App, slug: &str) -> Web<(Tracks, String, u32)> {
+    let source = Source::read(app, slug)?;
+    let (tracks, revision) = Tracks::load(&source, &track_path(&source))?;
+    Ok((tracks, revision, source.frames))
 }
 
 impl Tracks {
@@ -175,10 +181,9 @@ fn translate(path: Option<&FsPath>, from: Language, cards: &mut [Card], frames: 
 
 pub(crate) async fn read(State(app): State<App>, Path(slug): Path<String>) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
-        let source = Source::read(&app, &slug)?;
-        let (tracks, revision) = Tracks::load(&source, &track_path(&source))?;
+        let (tracks, revision, frames) = saved(&app, &slug)?;
         Ok(Json(json!({
-            "tracks": tracks, "revision":revision, "frames": source.frames,
+            "tracks": tracks, "revision":revision, "frames": frames,
             "translator": provider(app.options.caption_translator.as_deref()).is_some(),
             "fonts": app.fonts,
         })))

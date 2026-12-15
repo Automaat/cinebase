@@ -1,0 +1,204 @@
+use super::super::tests::write;
+use super::*;
+use crate::{
+    render::{ffmpeg, run},
+    studio::{router, tests::test_studio},
+};
+use axum::{body::to_bytes, extract::ConnectInfo, http::Request as Http};
+use cinebase_catalog::Project;
+use serde_json::Value;
+use std::io::{Cursor, Read};
+use tower::ServiceExt;
+
+fn film(path: &FsPath, sound: Option<&str>) -> Result<()> {
+    let mut cmd = ffmpeg();
+    cmd.args(["-f", "lavfi", "-i", "color=blue:s=720x1280:r=30:d=1"]);
+    if let Some(input) = sound {
+        cmd.args(["-f", "lavfi", "-i", input, "-c:a", "aac"]);
+    }
+    run(cmd
+        .args([
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            "-metadata",
+            "title=/private/camera.mp4",
+            "-metadata",
+            "location=+12.345678+056.789123/",
+            "-metadata:s:v:0",
+            "handler_name=private-person",
+        ])
+        .arg(path))
+}
+
+#[test]
+fn silent_or_missing_audio_and_damaged_outputs() -> Result<()> {
+    if ffmpeg().arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    for (i, sound) in [
+        None,
+        Some("anullsrc=r=48000"),
+        Some("sine=frequency=440:sample_rate=48000"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = dir.path().join(format!("{i}.mp4"));
+        film(&path, sound)?;
+        let dest = dir.path().join(format!("clean{i}.mp4"));
+        assert_eq!(media::clean(&path, &dest, 30, false), Ok(i != 2));
+        assert_eq!(media::clean(&path, &dest, 31, false), Err("timing"));
+        assert_eq!(media::clean(&path, &dest, 30, true), Err("format"));
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(64)?;
+        assert_eq!(media::clean(&path, &dest, 30, false), Err("damaged"));
+    }
+    Ok(())
+}
+
+async fn post(app: &App, body: &Value) -> (StatusCode, Vec<u8>) {
+    let request = Http::post("/api/kits/timeline-test")
+        .header("Host", "localhost:8787")
+        .header("X-Cinebase", "1")
+        .header("Content-Type", "application/json")
+        .extension(ConnectInfo(
+            "127.0.0.1:1024".parse::<std::net::SocketAddr>().unwrap(),
+        ))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let result = router(app.clone()).oneshot(request).await.unwrap();
+    assert_eq!(result.headers()["cache-control"], "private, no-store");
+    let status = result.status();
+    let bytes = to_bytes(result.into_body(), 1_000_000).await.unwrap();
+    (status, bytes.to_vec())
+}
+
+#[tokio::test]
+async fn only_approved_clean_files_leave_the_locked_render() -> Result<()> {
+    if ffmpeg().arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let (dir, app) = test_studio();
+    let out = dir.path().join("edits/timeline-test");
+    let proxy = dir.path().join("1.mp4");
+    fs::remove_file(&proxy)?;
+    film(&proxy, Some("anullsrc=r=48000"))?;
+    let video = out.join("vertical.mp4");
+    let id = {
+        let mut db = app.db.lock().unwrap();
+        let id = db.save_project(&Project {
+            id: 0,
+            version: 0,
+            trip: 1,
+            kind: "reel".into(),
+            title: "Private".into(),
+            goal: String::new(),
+            source: "Manual".into(),
+            assets: [1].into(),
+            outputs: vec![],
+            modified: 0,
+        })?;
+        let plan = json!({"version":1,"name":"/private/story","shots":[{"asset":1,"frames":30,"start_ms":0,"focus_x":0.01}]});
+        write(&db, id, json!({"plan":plan})).unwrap();
+        let file = dir.path().join("plan.json");
+        fs::write(&file, plan.to_string())?;
+        crate::render::Render {
+            plan: file,
+            cache: dir.path().to_owned(),
+            output: out.clone(),
+            masters: None,
+            font: None,
+            face: 0,
+            music: None,
+            luts: None,
+            hd: false,
+            finish: false,
+        }
+        .render(&db)?;
+        let saved = write(&db, id, json!({"locks":["editor","shots","audio"]})).unwrap();
+        let revision = Preview {
+            version: saved["version"].as_i64().unwrap(),
+            source: saved["source"].as_str().unwrap().into(),
+        };
+        for landscape in [false, true] {
+            let file = if landscape {
+                "landscape.mp4"
+            } else {
+                "vertical.mp4"
+            };
+            assert_eq!(
+                media::clean(&out.join(file), &dir.path().join(file), 30, landscape),
+                Ok(true)
+            );
+        }
+        fs::copy(&proxy, &video)?;
+        seal(&db, id, &revision, &out, dir.path(), &[])?;
+        id
+    };
+    let tracks = out.join("tracks.json");
+    let mut cues = json!({"pl":[{"start":0,"end":25,"text":"Woda"}],"en":[{"start":0,"end":25,"text":"Water"}]});
+    fs::write(&tracks, cues.to_string())?;
+    let mut body = json!({"landscape":false,"frame":29,"copy":{"titles":["Wybrzeże","Coast"],"description":"Nad wodą","tags":["morze"]}});
+    let (status, bytes) = post(&app, &body).await;
+    assert_eq!(status, StatusCode::OK);
+    let report: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(report["warnings"], json!(["silent", "crop"]), "{report}");
+    body["approval"] = report["approval"].clone();
+    let (status, bytes) = post(&app, &body).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+    assert_eq!(zip.len(), 5);
+    for name in ["film.mp4", "cover.jpg", "copy.json", "pl.srt", "en.srt"] {
+        let mut data = vec![];
+        zip.by_name(name)?.read_to_end(&mut data)?;
+        let text = String::from_utf8_lossy(&data);
+        for private in [
+            "/private",
+            "private-person",
+            "12.3456",
+            "56.789",
+            "timeline-test",
+            "studio.sqlite",
+        ] {
+            assert!(!text.contains(private), "{name}: {private}");
+        }
+        match name {
+            "cover.jpg" => assert_eq!(data, STANDARD.decode(report["cover"].as_str().unwrap())?),
+            "copy.json" => assert_eq!(serde_json::from_slice::<Value>(&data)?, body["copy"]),
+            "pl.srt" => assert!(text.contains("Woda")),
+            "en.srt" => assert!(text.contains("Water")),
+            _ => assert!(data.len() > 1000),
+        }
+    }
+    body["frame"] = json!(0);
+    assert_eq!(post(&app, &body).await.0, StatusCode::CONFLICT);
+    body["frame"] = json!(29);
+    cues["en"][0]["text"] = json!("Sea");
+    fs::write(&tracks, cues.to_string())?;
+    assert_eq!(post(&app, &body).await.0, StatusCode::CONFLICT);
+    let check_error = |expected: &str, bytes: Vec<u8>| {
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"error":expected})
+        )
+    };
+    cues["en"][0]["text"] = json!("52.3456 N");
+    fs::write(&tracks, cues.to_string())?;
+    check_error("privateEn", post(&app, &body).await.1);
+    cues["en"][0]["end"] = json!(31);
+    fs::write(&tracks, cues.to_string())?;
+    check_error("captions", post(&app, &body).await.1);
+    fs::remove_file(tracks)?;
+    fs::write(video, b"damaged")?;
+    check_error("damaged", post(&app, &body).await.1);
+    fs::remove_file(dir.path().join("1.mp4"))?;
+    check_error("missing", post(&app, &body).await.1);
+    write(&app.db.lock().unwrap(), id, json!({"locks":[]})).unwrap();
+    check_error("stale", post(&app, &body).await.1);
+    Ok(())
+}
