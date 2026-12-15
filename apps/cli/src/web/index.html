@@ -8,6 +8,8 @@
   <meta name="theme-color" content="#111214" />
   <title>Cinebase Studio</title>
   <link rel="stylesheet" href="/studio.css" />
+  <link rel="stylesheet" href="/workspace.css" />
+  <script src="/projects.js" defer></script>
   <script src="/culling.js" defer></script>
   <script src="/trips.js" defer></script>
   <script src="/studio.js" defer></script>
@@ -31,14 +33,8 @@
           /></svg
         >Cinebase</strong
       >
-      <nav>
-        <button id="all" aria-pressed="true" data-icon="grid">Wyjazdy</button
-        ><button id="saved" data-icon="bookmark">
-          Selekcje <span id="badge">0</span>
-        </button>
-        <button id="ideas">Pomysły</button>
-        <button id="cuts" data-icon="play">Montaże</button>
-      </nav>
+      <button id="all" data-icon="left">Wyjazdy</button>
+      <button id="tripEdit" hidden>Ustawienia wyjazdu</button>
       <button class="status" id="sync" title="Import z Lightrooma">
         <i></i><span>Lightroom</span>
       </button>
@@ -64,14 +60,35 @@
         <div id="tripLoose"></div>
       </section>
     </section>
-    <section id="cullPanel" hidden>
-      <div class="tripPath">
-        <a id="cullBack" href="#trips"></a><span id="cullCount"></span>
+    <section id="workspace" hidden>
+      <div class="workspaceTitle">
+        <div>
+          <h1 id="workspaceName"></h1>
+          <small id="workspaceMeta"></small>
+        </div>
+        <button id="newProject" class="accent" data-icon="plus">Utwórz</button>
       </div>
-      <div class="tripHeading">
-        <h1>Selekcja AI</h1>
+      <nav aria-label="Wyjazd">
+        <a id="mediaTab">Materiały</a>
+        <a id="selectTab">Wybór</a>
+        <a id="projectTab">Projekty</a>
+      </nav>
+      <div id="selectTools" hidden>
+        <a id="cullOpen">Propozycje AI</a>
+        <a id="saved">Moje selekcje <span id="badge">0</span></a>
         <select id="cullDay" aria-label="Dzień wyjazdu"></select>
       </div>
+    </section>
+    <section id="projectPanel" hidden>
+      <div class="projectBar">
+        <div id="projectFilters"></div>
+        <button id="ideas">Pomysły na rolki</button>
+      </div>
+      <p role="status" id="projectStatus"></p>
+      <div id="projectGrid"></div>
+    </section>
+    <section id="cullPanel" hidden>
+      <small id="cullCount" hidden></small>
       <div id="cullTabs"></div>
       <div id="cullTools">
         <select id="cullFilter" aria-label="Ocena ujęcia" hidden></select>
@@ -84,52 +101,57 @@
       <button id="cullMore" hidden>Pokaż więcej</button>
     </section>
     <div id="tripLibrary" hidden>
-      <div class="tripPath">
-        <a href="#trips">← Wyjazdy</a>
-        <button id="tripMaterials">Materiały</button>
-        <a id="cullOpen" hidden>Selekcja AI</a>
-        <button id="tripEdit">Ustawienia wyjazdu</button>
-      </div>
-      <div class="intro">
-        <div>
-          <p id="kicker">BIBLIOTEKA</p>
-          <h1 id="title">Materiały</h1>
-        </div>
-        <form id="form" role="search">
-          <span data-icon="search"></span>
-          <input
-            id="query"
-            type="search"
-            aria-label="Szukaj w materiałach"
-            placeholder="Szukaj scen, miejsc, plików…"
-            maxlength="150"
-            autocomplete="off"
-          />
-          <kbd>/</kbd>
-        </form>
-      </div>
-      <div id="tripDays" aria-label="Dni wyjazdu" hidden></div>
-      <div class="toolbar">
+      <div class="mediaBar">
         <div class="filters" id="filters">
           <button data-filter="all" aria-pressed="true">Wszystko</button>
-          <button data-filter="video" data-icon="video">Wideo</button>
-          <button data-filter="photo" data-icon="photo">Zdjęcia</button>
-          <button data-filter="export">Lightroom</button>
+          <button data-filter="video">Filmy</button>
+          <button data-filter="photo">Zdjęcia</button>
         </div>
-        <div class="tools">
-          <label id="sourceLabel"
-            ><select id="source" aria-label="Źródło"></select
-          ></label>
-          <button id="sort" title="Zmień kolejność" data-icon="sort">
-            Najnowsze
-          </button>
-          <button
-            id="density"
-            data-icon="dense"
-            title="Zmień wielkość miniatur"
-            aria-label="Zmień wielkość miniatur"
-          ></button>
-        </div>
+        <button
+          id="findOpen"
+          data-icon="search"
+          aria-label="Szukaj"
+          title="Szukaj (/)"
+        ></button>
+        <select id="tripDays" aria-label="Dzień"></select>
+        <button
+          id="filterOpen"
+          aria-label="Filtry i widok"
+          title="Filtry i widok"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <path d="M3 7h5m5 0h8M3 17h10m5 0h3" />
+            <circle cx="10.5" cy="7" r="2.5" />
+            <circle cx="15.5" cy="17" r="2.5" />
+          </svg>
+        </button>
+      </div>
+      <form id="form" role="search" hidden>
+        <input
+          id="query"
+          type="search"
+          aria-label="Szukaj w materiałach"
+          placeholder="Szukaj scen, miejsc, plików…"
+          maxlength="150"
+          autocomplete="off"
+        />
+        <button
+          type="button"
+          id="findClose"
+          data-icon="close"
+          aria-label="Zamknij wyszukiwanie"
+        ></button>
+      </form>
+      <div id="filterTray" hidden>
+        <select id="source" aria-label="Źródło"></select>
+        <label><input id="exportsOnly" type="checkbox" /> Lightroom</label>
+        <button id="sort">Najnowsze</button>
+        <button id="density" data-icon="dense">Rozmiar</button>
       </div>
       <div id="boardbar" hidden>
         <select id="boards" aria-label="Aktywna selekcja"></select
@@ -138,19 +160,80 @@
       </div>
       <div class="galleryStatus">
         <div id="info" role="status"></div>
-        <div class="storyActions">
-          <button id="photoOpen" data-icon="photo">Fotografie</button>
-          <button id="vlogOpen">Vlog</button>
-          <button id="storyOpen" class="accent" data-icon="play">
-            Reżyseria
-          </button>
-        </div>
       </div>
       <div id="gallery"></div>
       <button id="more" hidden>Wczytaj więcej</button>
     </div>
     <p id="libraryError" role="status">Wczytuję bibliotekę…</p>
   </main>
+  <dialog id="albumReview" aria-label="Podgląd karuzeli">
+    <div class="viewerTop">
+      <strong>Karuzela</strong><a download id="albumReviewZip">Pobierz ZIP</a
+      ><button
+        id="albumReviewClose"
+        data-icon="close"
+        aria-label="Zamknij"
+      ></button>
+    </div>
+    <div id="albumReviewStrip"></div>
+    <p id="albumReviewText"></p>
+  </dialog>
+  <dialog id="projectMaker" aria-label="Projekt">
+    <div class="viewerTop">
+      <strong id="makerTitle">Nowy projekt</strong
+      ><button id="makerClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div id="formatsList">
+      <h2>Co chcesz stworzyć?</h2>
+      <button data-kind="reel" data-icon="video">
+        <b>Rolka</b><small>Wypowiedź, przebitki lub historia zdjęcia</small>
+      </button>
+      <button data-kind="vlog" data-icon="play">
+        <b>Vlog</b><small>Rozdziały z kilku dni podróży</small>
+      </button>
+      <button data-kind="album" data-icon="photo">
+        <b>Karuzela</b><small>Seria zdjęć w formacie 4:5</small>
+      </button>
+    </div>
+    <form id="briefForm" hidden>
+      <label>Tytuł<input id="briefTitle" required maxlength="80" /></label>
+      <label id="reelKind"
+        >Punkt wyjścia<select id="briefMode">
+          <option value="reel">Wypowiedź i przebitki</option>
+          <option value="photo">Historia zdjęcia</option>
+        </select></label
+      >
+      <label>Materiały<select id="briefScope"></select></label>
+      <div id="briefCount"></div>
+      <details id="manualPanel">
+        <summary>Wybierz konkretne pliki</summary>
+        <div class="manualBar">
+          <button id="checkAll" type="button">Wszystkie</button
+          ><button type="button" id="checkNone">Wyczyść</button
+          ><input
+            id="manualSearch"
+            type="search"
+            placeholder="Szukaj pliku"
+            aria-label="Szukaj pliku"
+          />
+        </div>
+        <div id="manualFiles"></div>
+      </details>
+      <label
+        ><span id="briefPrompt">Pomysł</span
+        ><textarea rows="3" maxlength="220" id="briefGoal"></textarea>
+      </label>
+      <small id="briefHint"></small>
+      <p id="briefError" role="status"></p>
+      <div class="makerActions">
+        <button type="button" id="briefBack">Wstecz</button
+        ><button value="save" id="briefSave">Zapisz szkic</button
+        ><button value="open" class="accent" id="briefOpen">
+          Otwórz edytor
+        </button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="cullCompare" aria-label="Porównanie ujęć">
     <div class="viewerTop">
       <strong>Porównaj ujęcia</strong
@@ -260,9 +343,12 @@
         <label
           >Tytuł filmu<input id="vlogName" maxlength="48" required
         /></label>
-        <label>Nagrania<select id="vlogSource"></select></label>
-        <label>Zdjęcia JPEG<select id="vlogPhotos"></select></label>
-        <label>Strefa wyjazdu<select id="vlogOffset"></select></label>
+        <details class="advanced">
+          <summary>Źródła i czas</summary>
+          <label>Nagrania<select id="vlogSource"></select></label>
+          <label>Zdjęcia JPEG<select id="vlogPhotos"></select></label>
+          <label>Strefa wyjazdu<select id="vlogOffset"></select></label>
+        </details>
         <label
           >Limit długości<select id="vlogLength">
             <option value="120">2 min</option>
@@ -294,7 +380,7 @@
   </dialog>
   <dialog id="storyDesk" aria-label="Reżyseria">
     <div class="viewerTop">
-      <strong>Reżyseria</strong>
+      <strong>Rolka</strong>
       <button id="storyBrowse">Historie</button>
       <button id="storySaved">Wersje</button>
       <button id="storyClose" data-icon="close" aria-label="Zamknij"></button>
@@ -303,11 +389,14 @@
     <div id="storyLibrary" hidden></div>
     <div class="storyLayout" id="storyLayout">
       <aside>
-        <label>Nagrania<select id="storySource"></select></label>
-        <div class="storyControls">
-          <label>Zdjęcia<select id="storyStills"></select></label>
-          <label>Czas zdjęć<select id="storyZone"></select></label>
-        </div>
+        <details class="advanced" id="storyOptions">
+          <summary>Źródła i czas</summary>
+          <label>Nagrania<select id="storySource"></select></label>
+          <div class="storyControls">
+            <label>Zdjęcia<select id="storyStills"></select></label>
+            <label>Czas zdjęć<select id="storyZone"></select></label>
+          </div>
+        </details>
         <input
           type="search"
           id="storyFilter"
@@ -322,24 +411,31 @@
         <h2 id="storyHeadline"></h2>
         <div id="storyScene" hidden></div>
         <video playsinline controls preload="metadata" id="storyPlayer"></video>
-        <label class="storyFocus"
-          >Kadr w pionie<input
-            id="storyFocus"
-            min="0"
-            max="100"
-            type="range" /><output id="storyPosition"></output
-        ></label>
-        <label id="storyTracking" hidden
-          ><input type="checkbox" id="storyAuto" /> Śledź twarz przy
-          renderowaniu. Suwak wyłącza śledzenie.</label
-        >
-        <h3>Wypowiedzi</h3>
-        <p>Wybierz główny cytat. Pomiń zdania, których nie chcesz w montażu.</p>
-        <div id="storyQuotes"></div>
-        <h3 id="storyVisuals">Przebitki i zdjęcie</h3>
-        <div id="storyImages"></div>
+        <details class="advanced">
+          <summary>Kadrowanie i śledzenie</summary>
+          <label class="storyFocus"
+            >Kadr w pionie<input
+              id="storyFocus"
+              min="0"
+              max="100"
+              type="range" /><output id="storyPosition"></output
+          ></label>
+          <label id="storyTracking" hidden
+            ><input type="checkbox" id="storyAuto" /> Śledź twarz przy
+            renderowaniu. Suwak wyłącza śledzenie.</label
+          >
+        </details>
+        <details class="advanced">
+          <summary>Wypowiedzi i przebitki</summary>
+          <p>
+            Wybierz główny cytat. Pomiń zdania, których nie chcesz w montażu.
+          </p>
+          <div id="storyQuotes"></div>
+          <h3 id="storyVisuals">Przebitki i zdjęcie</h3>
+          <div id="storyImages"></div>
+        </details>
         <div id="agentPanel" hidden>
-          <small>LOKALNY MODEL · QWEN3</small>
+          <small>MONTAŻ AI</small>
           <h3>Historia z kilku nagrań</h3>
           <p>
             Agent zachowa główny cytat i dobierze wypowiedzi z tej samej
@@ -380,7 +476,8 @@
         <img id="photoHero" alt="Wybrane zdjęcie" hidden />
         <div id="photoStrip"></div>
         <small id="photoMeta"></small>
-        <div id="clockSettings">
+        <details class="advanced" id="clockSettings">
+          <summary>Źródła i czas</summary>
           <label>Nagrania<select id="photoVideos"></select></label>
           <div class="photoPair">
             <label>Strefa zdjęcia<select id="photoOffset"></select></label>
@@ -395,7 +492,7 @@
             /></label>
           </div>
           <small id="photoTiming"></small>
-        </div>
+        </details>
         <p id="photoEmpty" hidden>
           Wyeksportuj zdjęcie z Lightrooma jako JPEG w sRGB. Zachowaj datę
           wykonania w EXIF.
@@ -417,19 +514,21 @@
             ><button class="accent" id="photoRender">Montuj rolkę</button>
           </div>
           <div id="storyResult" hidden></div>
-          <h3>Pasujące nagrania</h3>
-          <small
-            >Wybierz wypowiedź lub niemą przebitkę. Sprawdź podgląd przed
-            dodaniem.</small
-          >
-          <video
-            id="photoPlayer"
-            controls
-            playsinline
-            preload="metadata"
-            hidden
-          ></video>
-          <div id="photoClips"></div>
+          <details class="advanced">
+            <summary>Dodaj inne ujęcia</summary>
+            <small
+              >Wybierz wypowiedź lub niemą przebitkę. Sprawdź podgląd przed
+              dodaniem.</small
+            >
+            <video
+              id="photoPlayer"
+              controls
+              playsinline
+              preload="metadata"
+              hidden
+            ></video>
+            <div id="photoClips"></div>
+          </details>
         </div>
         <div id="albumPanel" hidden>
           <h2>Karuzela 4:5</h2>
@@ -510,7 +609,7 @@
   </dialog>
   <dialog id="screening" aria-label="Montaże">
     <div class="viewerTop">
-      <strong>Montaże</strong><button id="typeOpen" hidden>Typografia</button
+      <strong>Podgląd</strong><button id="typeOpen" hidden>Napisy</button
       ><button id="dismissCut" data-icon="close" aria-label="Zamknij"></button>
     </div>
     <div class="stage">
@@ -520,19 +619,22 @@
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
-      <div id="artTools" hidden>
-        <button id="artOpen">Animacja</button>
-        <button id="artOriginal" hidden>Bez grafiki</button>
-        <a id="artPlan" download hidden>Projekt animacji</a>
-      </div>
-      <div id="scorePanel" hidden>
-        <div id="scoreBar">
-          <button id="scoreSwitch" hidden></button>
-          <select id="scoreTrack" aria-label="Utwór"></select>
-          <button id="scoreMake">Dodaj muzykę</button>
+      <details class="advanced" id="finishTools">
+        <summary>Muzyka i animacja</summary>
+        <div id="artTools" hidden>
+          <button id="artOpen">Animacja</button>
+          <button id="artOriginal" hidden>Bez grafiki</button>
+          <a id="artPlan" download hidden>Projekt animacji</a>
         </div>
-        <small id="scoreInfo" role="status"></small>
-      </div>
+        <div id="scorePanel" hidden>
+          <div id="scoreBar">
+            <button id="scoreSwitch" hidden></button>
+            <select id="scoreTrack" aria-label="Utwór"></select>
+            <button id="scoreMake">Dodaj muzykę</button>
+          </div>
+          <small id="scoreInfo" role="status"></small>
+        </div>
+      </details>
       <div id="formats">
         <button id="vertical">9:16</button><button id="landscape">16:9</button>
         <button id="captioned" hidden>9:16 · Napisy</button>

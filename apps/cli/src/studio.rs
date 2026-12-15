@@ -3,6 +3,7 @@ mod graphics;
 mod ideas;
 mod music;
 mod photos;
+mod projects;
 mod styles;
 use crate::{
     lightroom,
@@ -412,6 +413,7 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
             .collect::<std::collections::BTreeSet<_>>();
         list.push(json!({"assets":assets,"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
+    projects::group(&mut list, cache);
     list.sort_by(|a, b| {
         b["modified"]
             .as_u64()
@@ -552,6 +554,29 @@ fn router(app: App) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
                     include_str!("web/vlog.js"),
+                )
+            }),
+        )
+        .route("/api/projects/{trip}", get(projects::list))
+        .route(
+            "/api/projects",
+            post(projects::save).layer(DefaultBodyLimit::max(256 * 1024)),
+        )
+        .route(
+            "/projects.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/projects.js"),
+                )
+            }),
+        )
+        .route(
+            "/workspace.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("web/workspace.css"),
                 )
             }),
         )

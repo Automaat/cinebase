@@ -33,6 +33,9 @@ function initCulls() {
     drawCulls();
   };
   $("cullDay").onchange = () => {
+    state.focusDay = $("cullDay").value || null;
+    $("mediaTab").href =
+      "#trip-" + state.trip.id + "/" + (state.focusDay || "all");
     culling.limit = 24;
     drawCulls();
   };
@@ -59,8 +62,6 @@ async function loadCulls(request) {
     $("cullDay").replaceChildren();
     $("cullStatus").textContent = "Wczytuję propozycje…";
   }
-  $("cullBack").textContent = "← " + trip.name;
-  $("cullBack").href = "#trip-" + trip.id;
   try {
     const rows = await api("culls/" + trip.id);
     if (request !== sequence || !state.culling) return;
@@ -71,9 +72,9 @@ async function loadCulls(request) {
       .filter((r) => items.has(r.asset))
       .map((r) => ({ ...r, item: items.get(r.asset) }));
     culling.rows.sort((a, b) => b.score - a.score || a.asset - b.asset);
-    const day = $("cullDay").value;
+    const day = state.focusDay || "";
     $("cullDay").replaceChildren(
-      new Option("Cały wyjazd", ""),
+      new Option("Całość", ""),
       ...groupDays([...items.values()]).map(
         ([d]) => new Option(dayLabel(d), d, false, day === d),
       ),

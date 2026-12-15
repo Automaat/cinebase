@@ -31,6 +31,7 @@ mod album;
 
 #[derive(Deserialize)]
 pub(super) struct Search {
+    project: Option<i64>,
     collection: String,
     #[serde(default)]
     offset: i32,
@@ -163,7 +164,7 @@ fn recommend(
         }
     }
     let ids = suggested.iter().map(|s| s.id).collect::<Vec<_>>();
-    let albums = album::existing(app, photo.id)?;
+    let albums = album::existing(app, Some(photo.id))?;
     Ok(
         json!({"clips":candidates,"suggested":ids,"albums":albums,"has_time":time.is_some(),"revision":photo.revision}),
     )
@@ -182,7 +183,7 @@ pub(super) async fn matches(
     }
     tokio::task::spawn_blocking(move || {
         let db = Catalog::read_view(&app.path).map_err(failed)?;
-        let items = db.studio_items().map_err(failed)?;
+        let items = db.project_items(p.project).map_err(failed)?;
         let photo = items
             .iter()
             .find(|i| i.id == id && is_photo(i))
@@ -341,16 +342,34 @@ fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<
     Ok(Json(json!({"slug":slug})))
 }
 
-pub(super) async fn story(State(app): State<App>, Json(data): Json<Story>) -> Web<Json<Value>> {
+#[derive(Deserialize)]
+pub(super) struct ProjectRef {
+    project: Option<i64>,
+}
+pub(super) async fn story(
+    State(app): State<App>,
+    Query(project): Query<ProjectRef>,
+    Json(data): Json<Story>,
+) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         let _guard = app
             .photography
             .try_lock()
             .map_err(|_| StatusCode::CONFLICT)?;
         let db = Catalog::read_view(&app.path).map_err(failed)?;
-        let items = db.studio_items().map_err(failed)?;
+        db.check_project_kind(project.project, "photo")
+            .map_err(|_| StatusCode::CONFLICT)?;
+        let items = db.project_items(project.project).map_err(failed)?;
         data.photo.verify(&items)?;
-        render(&app, &db, &data, &items)
+        let result = render(&app, &db, &data, &items)?;
+        super::projects::record(
+            &app,
+            project.project,
+            result.0["slug"]
+                .as_str()
+                .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?,
+        )?;
+        Ok(result)
     })
     .await
     .map_err(failed)?
@@ -360,7 +379,7 @@ fn directory(path: &FsPath) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir())
 }
 
-pub(super) use album::{carousel, download};
+pub(super) use album::{carousel, download, existing as albums};
 
 #[cfg(test)]
 mod tests {

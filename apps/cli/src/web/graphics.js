@@ -47,7 +47,7 @@ function refreshGraphics(slug) {
     preview.pause();
     make.disabled = true;
     status.textContent = pending
-      ? "Trwa renderowanie. Gotowa wersja trafi do Montaży."
+      ? "Trwa renderowanie. Gotowa wersja trafi do Projektów."
       : "Wczytywanie…";
     lab.showModal();
     try {
@@ -97,7 +97,7 @@ function refreshGraphics(slug) {
         switchCut(musicCuts.find((c) => c.slug === job.id));
         preview.play().catch(() => {});
       }
-      status.textContent = "Gotowe. Film jest w Montażach.";
+      status.textContent = "Gotowe. Film jest w Projektach.";
     } catch (err) {
       status.textContent =
         err.status === 409

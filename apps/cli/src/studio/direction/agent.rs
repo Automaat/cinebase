@@ -585,6 +585,8 @@ fn prepare(app: App, input: Input) -> Web<Job> {
         return Err(StatusCode::BAD_REQUEST);
     }
     let db = Catalog::read_view(&app.path).map_err(failed)?;
+    db.check_project_kind(input.brief.scope.project, "reel")
+        .map_err(|_| StatusCode::CONFLICT)?;
     let pitches = stories(&app, &db, &input.brief.scope)?;
     let anchor = pitches
         .iter()
@@ -665,11 +667,15 @@ pub(in crate::studio) async fn narrative(
     State(app): State<App>,
     Json(data): Json<Input>,
 ) -> Web<Json<Value>> {
+    let project = data.brief.scope.project;
     let worker = app.clone();
     let job = tokio::task::spawn_blocking(move || prepare(worker, data))
         .await
         .map_err(failed)??;
-    schedule(app, job.id.clone(), move |cache| job.run(cache))
+    let family = format!("story-{}", job.id);
+    let result = schedule(app.clone(), job.id.clone(), move |cache| job.run(cache))?;
+    super::super::projects::record(&app, project, &family)?;
+    Ok(result)
 }
 
 #[cfg(test)]

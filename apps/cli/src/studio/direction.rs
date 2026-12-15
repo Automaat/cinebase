@@ -89,6 +89,8 @@ struct Batch {
 fn assemble(app: &App, request: Request) -> Web<Batch> {
     let brief = request.brief;
     let db = Catalog::read_view(&app.path).map_err(failed)?;
+    db.check_project_kind(brief.scope.project, "reel")
+        .map_err(|_| StatusCode::CONFLICT)?;
     let pitches = stories(app, &db, &brief.scope)?;
     let pitch = pitches
         .iter()
@@ -254,6 +256,7 @@ impl Batch {
 }
 
 pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -> Web<Json<Value>> {
+    let project = data.brief.scope.project;
     let requested = data.render.clone();
     let worker = app.clone();
     let batch = tokio::task::spawn_blocking(move || assemble(&worker, data))
@@ -265,7 +268,10 @@ pub(super) async fn prepare(State(app): State<App>, Json(data): Json<Request>) -
     if id != batch.id {
         return Err(StatusCode::CONFLICT);
     }
-    schedule(app, id, move |cache| batch.run(cache))
+    let family = format!("story-{id}");
+    let result = schedule(app.clone(), id, move |cache| batch.run(cache))?;
+    super::projects::record(&app, project, &family)?;
+    Ok(result)
 }
 
 pub(super) fn schedule(

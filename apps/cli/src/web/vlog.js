@@ -18,6 +18,7 @@
   const message = (text) => ($("vlogMessage").textContent = text);
   const read = () => ({
     scope: {
+      ...projectScope(),
       collection: source.value,
       photos: photos.value,
       offset: Number(offset.value),
@@ -135,7 +136,7 @@
       make.disabled = rendering;
       message(
         rendering
-          ? "Trwa montaż. Gotowy film znajdziesz w Montażach."
+          ? "Trwa montaż. Gotowy film znajdziesz w Projektach."
           : "Zmień tytuły rozdziałów lub pomiń nagranie, żeby przeliczyć plan.",
       );
     } catch (e) {
@@ -170,19 +171,24 @@
   }
   async function open() {
     if (!desk.open) desk.showModal();
-    if (!ready || ready !== state.scopeKey) {
+    const key = JSON.stringify([
+      state.scopeKey,
+      activeProject?.id,
+      activeProject?.version,
+    ]);
+    if (ready !== key) {
       ++sequence;
       selected = null;
       make.disabled = true;
       chapters.replaceChildren();
       $("vlogTime").textContent = "";
       const videos = unique(
-        state.items
+        projectItems()
           .filter((i) => i.kind === "video" && state.playable.includes(i.id))
           .map((i) => i.collection),
       );
       const stills = unique(
-        state.items
+        projectItems()
           .filter((i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path))
           .map((i) => i.collection),
       );
@@ -203,9 +209,10 @@
         ),
       );
       $("vlogName").value =
-        state.name === "Biblioteka" ? "Dziennik podróży" : state.name;
+        activeProject?.title ||
+        (state.name === "Biblioteka" ? "Dziennik podróży" : state.name);
       reset();
-      ready = state.scopeKey;
+      ready = key;
     }
     const before = track.value;
     const tracks = await api("music").catch(() => []);
@@ -237,14 +244,14 @@
     if (!selected || rendering) return;
     const request = selected;
     rendering = make.disabled = true;
-    message("Trwa montaż. Możesz zamknąć okno i wrócić do Montaży.");
+    message("Trwa montaż. Możesz zamknąć okno i wrócić do Projektów.");
     try {
       const job = await api("vlog", request);
       await waitForEdit(job);
       if (desk.open && selected?.render === job.id) {
         desk.close();
         await showCuts(null, job.id);
-      } else toast("Vlog jest gotowy w Montażach.");
+      } else toast("Vlog jest gotowy w Projektach.");
     } catch (e) {
       message(
         e.status === 409
@@ -256,7 +263,7 @@
       make.disabled = !selected;
     }
   };
-  $("vlogOpen").onclick = open;
+  projectEditors.vlog = open;
   $("vlogClose").onclick = () => desk.close();
   function route() {
     if (location.hash === "#vlog") open();

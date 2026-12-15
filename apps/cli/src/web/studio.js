@@ -106,7 +106,7 @@ function updateBoards() {
 }
 async function load() {
   const data = await api("library");
-  if ($("viewer").open) return;
+  if (document.querySelector("dialog[open]") && state.archive) return;
   Object.assign(state, data);
   state.archive = data.items;
   $("libraryError").hidden = true;
@@ -144,37 +144,30 @@ async function render() {
   const request = ++sequence;
   const q = $("query").value.trim();
   if ($("viewer").open) return;
-  if (state.culling) {
-    $("saved").setAttribute("aria-pressed", "false");
-    $("all").setAttribute("aria-pressed", "true");
-    return loadCulls(request);
-  }
+  if (state.projects) return loadProjects(request);
+  if (state.culling) return loadCulls(request);
   const source = $("source").value;
   const items = state.items.filter(
     (i) =>
       (!source || source === i.collection) &&
       (state.saved || !state.day || tripDay(i) === state.day) &&
+      (!$("exportsOnly").checked || i.revision) &&
       (state.filter === "all" ||
         state.filter === i.kind ||
         (state.filter === "export" && i.revision)),
   );
   const byId = new Map(items.map((i) => [i.id, i]));
-  $("all").setAttribute("aria-pressed", !state.saved);
-  $("tripMaterials").hidden = !state.saved;
   $("tripDays").hidden = !state.trip || state.saved || !state.items.length;
-  $("saved").setAttribute("aria-pressed", state.saved);
+  $("filterOpen").classList.toggle(
+    "active",
+    !!source || $("exportsOnly").checked,
+  );
   if (state.home && !state.saved) {
     visible = [];
     draw();
     return;
   }
   $("boardbar").hidden = !state.saved;
-  $("kicker").textContent = state.saved
-    ? state.trip?.name || "Selekcje"
-    : state.trip
-      ? "Wyjazd"
-      : "Cinebase Studio";
-  $("title").textContent = state.saved ? state.board : state.name;
   $("sort").disabled = !!q || state.saved;
   $("sort").innerHTML =
     icon("sort") +
@@ -195,7 +188,8 @@ async function render() {
     if (source) params.set("collection", source);
     if (state.trip) params.set("trip", state.trip.id);
     if (!state.saved && state.day) params.set("day", state.day);
-    if (state.filter !== "all") params.set("kind", state.filter);
+    if ($("exportsOnly").checked) params.set("kind", "export");
+    else if (state.filter !== "all") params.set("kind", state.filter);
     try {
       hits = await api("search?" + params);
     } catch {
@@ -206,7 +200,7 @@ async function render() {
     }
     if (sequence !== request) return;
     const direct = items.filter((i) =>
-      [file(i), i.tags, ...i.keywords, visualText(i.id)].some((x) =>
+      [label(i), file(i), i.tags, ...i.keywords, visualText(i.id)].some((x) =>
         x.toLowerCase().includes(q.toLowerCase()),
       ),
     );
@@ -244,7 +238,7 @@ async function render() {
       : !list.length
         ? state.saved
           ? "Brak pasujących pozycji. Dodaj kadry z biblioteki przyciskiem +."
-          : state.filter === "export"
+          : $("exportsOnly").checked
             ? "Brak eksportów. Zapisz pierwsze zdjęcie JPEG w folderze Lightrooma."
             : "Brak materiałów dla tych filtrów."
         : q
@@ -252,7 +246,12 @@ async function render() {
             list.length +
             " · " +
             (state.semantic ? "Obraz i tekst" : "Tekst")
-          : "Wideo: " + movies + "   ·   Zdjęcia: " + (list.length - movies);
+          : state.trip &&
+              !state.saved &&
+              !state.day &&
+              items.length === state.items.length
+            ? ""
+            : "Filmy: " + movies + "   ·   Zdjęcia: " + (list.length - movies);
   draw();
 }
 function draw() {
@@ -466,19 +465,24 @@ function exportSelection(items) {
 }
 function changeView(saved) {
   state.saved = saved;
+  $("exportsOnly").checked = false;
   $("source").value = "";
   $("query").value = "";
   $("filters").firstElementChild.click();
 }
 $("all").onclick = () => goTrips("#trips");
-$("tripMaterials").onclick = () => {
-  tripView();
-  changeView(false);
+$("filterOpen").onclick = () => {
+  $("filterTray").hidden = !$("filterTray").hidden;
 };
-$("saved").onclick = () => {
-  state.saved = true;
-  tripView();
-  changeView(true);
+$("exportsOnly").onchange = () => render();
+$("findOpen").onclick = () => {
+  $("form").hidden = false;
+  $("query").focus();
+};
+$("findClose").onclick = () => {
+  $("query").value = "";
+  $("form").hidden = true;
+  render();
 };
 $("filters").onclick = (e) => {
   const b = e.target.closest("button");
@@ -530,6 +534,7 @@ document.onkeydown = (e) => {
     $("imports").open ||
     $("tripDialog").open ||
     $("cullCompare").open ||
+    $("projectMaker").open ||
     $("vlogDesk").open
   )
     return;
@@ -539,7 +544,7 @@ document.onkeydown = (e) => {
     if (e.key === "ArrowRight") openItem(current + 1);
   } else if (e.key === "/" && !$("tripLibrary").hidden) {
     e.preventDefault();
-    $("query").focus();
+    $("findOpen").click();
   }
 };
 const reload = () =>
@@ -548,6 +553,7 @@ const reload = () =>
     $("libraryError").textContent =
       "Brak połączenia. Odśwież stronę, aby spróbować ponownie.";
   });
+initProjects();
 initTrips();
 initCulls();
 reload();
@@ -679,13 +685,13 @@ function screen(format, keepTime = false) {
   for (const id of ["vertical", "landscape", "captioned"])
     $(id).setAttribute("aria-pressed", String(id === format));
 }
-$("cuts").onclick = () => showCuts();
-async function showCuts(ideaId, selectedSlug, story) {
+async function showCuts(ideaId, selectedSlug, story, versions) {
   try {
     let cuts = await api("cuts");
     if (state.trip && !selectedSlug && !ideaId && !story)
       cuts = cuts.filter((c) => c.assets?.some(inTrip));
     prepareMusic(cuts);
+    if (versions) cuts = cuts.filter((c) => versions.includes(c.slug));
     if (ideaId)
       cuts = cuts
         .filter((c) => c.slug.startsWith("idea-" + ideaId + "-"))
@@ -768,6 +774,7 @@ for (const id of ["vertical", "landscape", "captioned"])
   $(id).onclick = () => screen(id, true);
 $("dismissCut").onclick = () => $("screening").close();
 $("screening").onclose = () => {
+  refreshProjects();
   preview.pause();
   preview.removeAttribute("src");
   preview.load();
@@ -985,7 +992,10 @@ $("ideas").onclick = () => {
 };
 $("jumpIdeas").onclick = () => $("prompts").scrollIntoView({ block: "start" });
 $("dismissIdeas").onclick = () => $("director").close();
-$("director").onclose = () => clearTimeout(ideaTimer);
+$("director").onclose = () => {
+  clearTimeout(ideaTimer);
+  refreshProjects();
+};
 $("ideaForm").onsubmit = async (e) => {
   e.preventDefault();
   const photo = $("ideaPhoto").value;

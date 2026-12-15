@@ -53,7 +53,7 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - The default look is `native`. Video-only `log_preview` adjusts contrast and saturation for review. It does not implement any camera transfer function or manufacturer LUT. Video `exposure` accepts values from −2 to 2.
 - Sound events can overlap and lead or trail their picture. Speech gets a high-pass filter and loudness normalization. Remove sound events for silent sources. Optional `--music /private/bed.wav` mixes a local track at its existing level. The renderer pads the mix with silence and applies a limiter.
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
-- Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The **Montaże** dialog plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
+- Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The player in **Projekty** plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
 
 ## Direct a story
 
@@ -106,9 +106,18 @@ Preserve the entire output folder. Each OTIO file links to individual rendered s
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
 
+## Studio projects
+
+- Open a trip and use **Materiały** for browsing and search. Use **Wybór** to compare suggested takes or manage named selections. For trip 1 the direct links are `/#trip-1`, `/#trip-1/selects`, `/#trip-1/boards` and `/#trip-1/projects`.
+- Choose **Utwórz**, then **Rolka**, **Vlog** or **Karuzela**. For a photo reveal choose **Rolka → Historia zdjęcia**. Review the file counts. Start from the whole trip, current results, a selection or a shortlist. Expand **Wybierz konkretne pliki** to refine the set.
+- **Zapisz szkic** stores the title, format, brief and source IDs in SQLite. **Otwórz edytor** saves them before opening the editor. Each source refers to a whole file. For precise in/out points and ordering, keep the selection and export its JSON. New imports do not expand an existing draft. Re-exporting the same Lightroom file updates its image.
+- Open **Projekty** to resume or change sources under **Ustawienia**. Changes to individual cuts, slide order and crops in an editor last until that editor closes. Render or export to keep the result. If a collection moved out of the trip, pick new sources before continuing.
+- A project card opens its newest finished export. Use **Wersje** for prior exports. Studio groups existing story and idea variants by identifier and follows music and graphics parent links. Matching titles alone keep separate cards. Use **Użyj materiałów** to start a new project from an earlier export.
+- Agents can read `GET /api/projects/{trip}` and send `trip`, `kind` (`reel`, `photo`, `album` or `vlog`), `title`, `goal`, `source` (display label) and `assets` (array of capture IDs) to `POST /api/projects` with the Studio write headers. Include the current `id` and `version` to update. Reload after a conflict. For a saved project use its numeric `project` in the direction query and in direction or vlog scope, or as a query parameter for photo matches, photo stories and carousels.
+
 ## Studio ideas and opening comparisons
 
-Open **Pomysły** to start with a local suggestion or enter your own brief. A suggestion requires timed speech matching one of the Polish travel templates. Check the quotes and source ranges under **Wypowiedzi**. Use comma-separated alternatives for speech and a visual description for cutaways. An optional HTTPS reference is stored with its capture date. Studio never fetches the link or publishes footage.
+Open **Projekty → Pomysły na rolki** to start with a local suggestion or enter your own brief. A suggestion requires timed speech matching one of the Polish travel templates. Check the quotes and source ranges under **Wypowiedzi**. Use comma-separated alternatives for speech and a visual description for cutaways. An optional HTTPS reference is stored with its capture date. Studio never fetches the link or publishes footage.
 
 Choose a finished Lightroom JPEG for a three-second reveal. **Czekam na eksport JPEG** saves a placeholder and blocks generation. After import, use **Użyj jako wzoru** to make a new brief with the selected export. Feedback stays with each saved idea in the private SQLite catalog.
 
@@ -153,21 +162,21 @@ Create `typefaces.json` in the private proxy cache and restart Studio. Use fonts
 ```
 
 - The order above sets the initial roles for **Reportaż**, **Dziennik** and **Plakat**. Missing slots use the first entry. The selector lists every configured face. Invalid configuration disables typography and logs the error. Studio loads the fonts on startup and exposes only labels and version keys to the browser.
-- In **Montaże**, select a portrait cut with existing captions, then **Typografia**. Compare three treatments on one frame. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
+- In **Projekty**, select a portrait cut with existing captions, then **Typografia**. Compare three treatments on one frame. **Jasny kadr** and **Ciemny kadr** sample eight points in the clean video on the device. Scrub for other frames. On a phone, swipe across the samples and tap one to edit it. The small preview returns to the comparison.
 - Pick a representative quote. The comparison holds it and the opening title on screen for legibility checks. Export uses the reviewed cues and shows the optional heading for the first three seconds. Clear the heading to omit it. A title or subtitle already baked into any opening shot disables the extra heading.
 - Set dialogue and heading typefaces, size, tracking, vertical position, side margins, wrapping and backgrounds independently. Sizes are upper bounds on a 1080 × 1920 canvas. Long lines shrink to fit. **Zapamiętaj styl** saves the two styles without the heading in the current browser and origin. **Przywróć** restores a preset.
 - **Eksportuj nową wersję 9:16** uses the clean portrait MP4, preserves the audio and writes a separate MP4 and style manifest under `edits/SLUG/styles/ID/`. The identifier covers the source video, cue data, layout version, parameters and font hashes with face indices. Identical exports reuse their version. Use **Wczytaj styl** to restore an exported design while the same font versions remain installed. Keep the clean render, reviewed cues and private fonts for future changes. Existing MP4s remain untouched.
 
 ## Photography
 
-Use **Fotografie** in Studio or open a photo and select **Stwórz rolkę lub karuzelę**. Start with a Lightroom JPEG exported in sRGB with original capture time, or a camera JPEG with a prepared web cache. RAW files are excluded. Both outputs use the indexed Lightroom derivative or the camera JPEG cache. Large crops can upscale these images. Keep your full-resolution sources for final finishing.
+Use **Utwórz → Karuzela** or **Utwórz → Rolka → Historia zdjęcia** or open a photo and select **Stwórz rolkę lub karuzelę**. Start with a Lightroom JPEG exported in sRGB with original capture time, or a camera JPEG with a prepared web cache. RAW files are excluded. Both outputs use the indexed Lightroom derivative or the camera JPEG cache. Large crops can upscale these images. Keep your full-resolution sources for final finishing.
 
 ### Photo stories
 
 - Select the video collection. For photos without an explicit time zone Studio suggests an offset from DJI filenames and UTC timestamps where possible, otherwise UTC. Confirm the offset, especially when cameras were set to different time zones. Positive clock correction moves the photo later. A stored EXIF UTC offset takes precedence over the zone selector.
 - Review up to twelve candidates. The matcher combines time distance to the recording interval with visual similarity from the local index. It considers recordings within 30 minutes and the top 50 visual matches. A visual match can come from another day. Inspect the sources and timing before exporting.
 - Choose one to six complete speech excerpts or silent cutaways. Adjust the horizontal framing of each clip. The video budget is 55 seconds. A four-second full photo closes the story. A static photo with `fit: true` preserves the image inside both output shapes. Camera LUTs apply only to video.
-- **Montuj rolkę** renders both HD previews, the plan and editable timelines in a new bundle from the cached proxies. A configured director font adds a captioned vertical copy for spoken edits. Check speech recognition before publication. Previously generated edits remain in **Montaże**.
+- **Montuj rolkę** renders both HD previews, the plan and editable timelines in a new bundle from the cached proxies. A configured director font adds a captioned vertical copy for spoken edits. Check speech recognition before publication. Previously generated edits remain in **Projekty**.
 
 ### Carousels
 
@@ -185,7 +194,7 @@ Use the same private host and write headers as for ideas. Open `/#photo-ID` or `
 
 ## Automatic direction
 
-Open **Reżyseria** at `/#stories`. Select a video collection and optionally a collection of finished JPEGs. Review the proposed quotes, play the source, set the main quote with the radio button, uncheck unwanted lines or cutaways and adjust the portrait crop. The source preview shows the camera image before grading. **Montuj wersje** runs on the Studio host and continues when the browser closes. Under **Wersje**, compare the resulting edits and save or clear one preferred cut. This selection is shared by all allowed clients. Nothing is published.
+Choose **Utwórz → Rolka** or use `/#stories` across the archive. Select a video collection and optionally a collection of finished JPEGs. Review the proposed quotes, play the source, set the main quote with the radio button, uncheck unwanted lines or cutaways and adjust the portrait crop. The source preview shows the camera image before grading. **Montuj wersje** runs on the Studio host and continues when the browser closes. Under **Wersje**, compare the resulting edits and save or clear one preferred cut. This selection is shared by all allowed clients. Nothing is published.
 
 - Prepare local proxies, timed speech, scene labels and the same trusted `director.json` used for Studio ideas. Optionally run `cinebase study /private/cache /private/cache/study.json` with a fresh output path and restart Studio. A matching study adds a check every 250 ms for motion, clipping and loss of detail across each three-second cutaway window. Keep this report private and refresh it when proxy contents change.
 - Discovery uses the local catalog and deterministic rules. Each candidate uses one speaking recording. It favors questions, numbers, concise phrasing and available supporting shots. It filters incomplete or repeated transcript lines. Check speech recognition, context and repeated takes before sharing.
@@ -216,7 +225,7 @@ Use the same trusted host and JSON write headers as Studio ideas. Treat transcri
 
 ## Local story agent
 
-Use **Reżyseria → Historia z kilku nagrań** to edit across takes. Choose a main quote, uncheck unwanted lines and inserts, and describe the story in Polish. Optionally select the exact final spoken line under **Ostatnia wypowiedź**. Choose **Montuj i popraw z AI**. The browser can close while Studio works. Open **Wersje** to compare the original and the revision, inspect quote sources and select a favorite.
+Use **Utwórz → Rolka** and find **Historia z kilku nagrań** to edit across takes. Choose a main quote, uncheck unwanted lines and inserts, and describe the story in Polish. Optionally select the exact final spoken line under **Ostatnia wypowiedź**. Choose **Montuj i popraw z AI**. The browser can close while Studio works. Open **Wersje** to compare the original and the revision, inspect quote sources and select a favorite.
 
 The agent is optional. Prepare the [direction workflow](#automatic-direction), including the trusted caption font and local speech transcripts. In a private cache writable only by the Studio operator, provision these two local dependencies separately.
 
@@ -263,7 +272,7 @@ cinebase --db catalog.sqlite track /private/cache --limit 10
 
 ## Video culling
 
-Open **Selekcja AI** in a trip, or follow `#trip-1/selects` for trip 1. The day selector filters the current shortlist. Studio shows one candidate range per indexed video. Photos stay in the photography workflow.
+Open **Wybór → Propozycje AI** in a trip, or follow `#trip-1/selects` for trip 1. The day selector filters the current shortlist. Studio shows one candidate range per indexed video. Photos stay in the photography workflow.
 
 - **Wyróżnione** covers strong clips across days and subjects. Export the visible day's highlights or the whole trip as selection JSON. Open a frame to adjust the timing and add the range to a named selection.
 - **Duble** compares similar footage and repeated speech. Use **Odtwórz fragment** to preview a range. **Wyróżnij** on an alternative takes precedence over an unconfirmed AI winner.
@@ -289,7 +298,7 @@ The CLI reads `study.json`. Omit `--trip` for all trips. The optional second com
 
 ## Music in Studio
 
-Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use the same private proxies, LUTs, indexed photos and `director.json` as the original render. Open **Montaże**, select an edit, choose the track and press **Dodaj muzykę**. The player switches between the original and the scored version at the same time position. A new mix is a separate preview bundle. No track download endpoint is exposed.
+Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use the same private proxies, LUTs, indexed photos and `director.json` as the original render. Open **Projekty**, select an edit, choose the track and press **Dodaj muzykę**. The player switches between the original and the scored version at the same time position. A new mix is a separate preview bundle. No track download endpoint is exposed.
 
 - Studio estimates a single beat grid from the first 90 seconds of energy changes (70–180 BPM). A weak pulse leaves timing unchanged. Tempo changes, half time and double time can mislead detection.
 - At a cutaway's return to synchronized speech, move the boundary back by up to 12 frames to a beat. Keep at least one second of the cutaway. Leave titles, audio events, existing caption cues and total duration intact.
@@ -299,7 +308,7 @@ Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use
 
 ## Travel graphics
 
-Open **Montaże**, select a finished edit, then **Dodaj animację**. Choose a film title or a named map, enter a heading and optional kicker, and choose a local typeface. The animation covers up to four seconds from the start. Use a short establishing shot there. **Bez grafiki** returns to the source. **Zmień animację** renders a fresh version from that source. Add music before graphics.
+Open **Projekty**, select a finished edit, then **Dodaj animację**. Choose a film title or a named map, enter a heading and optional kicker, and choose a local typeface. The animation covers up to four seconds from the start. Use a short establishing shot there. **Bez grafiki** returns to the source. **Zmień animację** renders a fresh version from that source. Add music before graphics.
 
 - Set up the Studio typeface list and director settings first. Titles work without any map files. The first font labels the map and kicker. The selected display font draws the title.
 - For maps, store the [Natural Earth 1:10m land polygons](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) in `CACHE/atlas/land.geojson`. The [GeoJSON file](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson) used for testing had SHA-256 `1ac90796408bc6ad6911d69448485d3c4dbf2190370080368a09976e1c9f7416`. See the [public domain terms](https://www.naturalearthdata.com/about/terms-of-use/). Studio reads local polygons and never requests tiles.
@@ -321,13 +330,13 @@ Open **Montaże**, select a finished edit, then **Dodaj animację**. Choose a fi
 
 ## Travel vlogs
 
-Open **Vlog** in Studio or use `/#vlog`. Prepare local proxies, scene analysis, transcripts and the [director settings](#automatic-direction). Choose a source collection, a photo collection, a trip time zone, a duration limit and optional [music](#music-in-studio). Review the excerpts, change chapter names or exclude a recording or photo before pressing **Montuj vlog**. The next plan can substitute other eligible material.
+Open **Utwórz → Vlog** in Studio or use `/#vlog`. Prepare local proxies, scene analysis, transcripts and the [director settings](#automatic-direction). Choose a source collection, a photo collection, a trip time zone, a duration limit and optional [music](#music-in-studio). Review the excerpts, change chapter names or exclude a recording or photo before pressing **Montuj vlog**. The next plan can substitute other eligible material.
 
 - Each chapter uses a local calendar day. When there are too many days for the budget, the planner samples across the trip, including its first and last eligible days. It selects up to 14 days and six speech passages per day. At least two days and a minute of selected footage are required. The limit is a ceiling, not a target to fill with repeated material.
 - The planner uses transcript punctuation, shot quality and retake hints, then sorts selected passages chronologically. It draws from the direction candidates, reuses available face tracks and avoids repeating cutaways. This is a deterministic rough cut. Review names, continuity and transcription errors before exporting.
 - Up to one finished JPEG per selected day appears in its original framing. Ratings and exported revisions break ties. Select the Lightroom collection to use edited photographs. RAW files are excluded. With music the still gets a short interlude. Without music it covers the end of the last quote.
 - Studio renders 16:9 and 9:16 previews plus a captioned portrait, SRT and editable timelines. The player opens long cuts in landscape. Use chapter buttons to jump between days. Renders of at least one minute with multiple titles also include chapter markers in the MP4. **Rozdziały i tekst** downloads the chapter summary with speech source IDs and time ranges. Keep it private.
-- A render continues after the browser closes. Reopen **Montaże** for the result. A new edit keeps earlier versions available. [Travel graphics](#travel-graphics) can add an opening to a completed cut.
+- A render continues after the browser closes. Reopen **Projekty** for the result. A new edit keeps earlier versions available. [Travel graphics](#travel-graphics) can add an opening to a completed cut.
 
 ### Vlog API
 

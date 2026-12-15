@@ -66,7 +66,7 @@ function tripCard(trip, items, days) {
       "span",
       [
         "Dni: " + dated.length,
-        "Wideo: " + videos,
+        "Filmy: " + videos,
         "Zdjęcia: " + (items.length - videos),
       ].join("  ·  "),
     ),
@@ -123,66 +123,84 @@ function overview() {
 
 function tripView() {
   const match = location.hash.match(
-    /^#trip-(\d+)(?:\/(all|selects|unknown|-?\d+))?$/,
+    /^#trip-(\d+)(?:\/(all|selects|boards|projects|unknown|-?\d+))?$/,
   );
   const trip = state.trips.find((t) => t.id === Number(match?.[1]));
   const changed = trip?.id !== state.trip?.id;
+  const page = trip ? match[2] : location.hash.slice(1);
   state.trip = trip;
-  state.home = !trip && location.hash !== "#library";
+  state.home = !trip && !["library", "boards", "projects"].includes(page);
+  state.saved = page === "boards";
+  state.culling = !!trip && page === "selects";
+  state.projects = page === "projects";
   state.items = trip
     ? state.archive.filter((i) => trip.collections.includes(i.collection))
     : state.archive;
   state.tripAssets = new Set(state.items.map((i) => i.id));
-  state.scopeKey = JSON.stringify([
-    trip?.id,
-    trip?.version,
-    unique(state.items.map((i) => i.collection)).sort(),
-  ]);
-  const home = state.home && !state.saved;
-  $("tripHome").hidden = !home;
-  state.culling = !!trip && match[2] === "selects" && !state.saved;
-  $("tripLibrary").hidden = home || state.culling;
-  $("cullPanel").hidden = !state.culling;
-  $("cullOpen").hidden = !trip || state.saved;
-  if (trip) $("cullOpen").href = "#trip-" + trip.id + "/selects";
-  $("tripEdit").hidden = !trip;
-  if (home) overview();
   const names = unique(state.items.map((i) => i.collection)).sort();
+  state.scopeKey = JSON.stringify([trip?.id, trip?.version, names]);
+  state.name = trip?.name || "Biblioteka";
+  if (changed) {
+    state.board = "Moja selekcja";
+    state.focusDay = null;
+    $("form").hidden = $("filterTray").hidden = true;
+    $("exportsOnly").checked = false;
+  }
+  $("tripHome").hidden = !state.home;
+  $("workspace").hidden = state.home;
+  $("all").hidden = state.home;
+  $("tripLibrary").hidden = state.home || state.culling || state.projects;
+  $("cullPanel").hidden = !state.culling;
+  $("projectPanel").hidden = !state.projects;
+  $("tripEdit").hidden = !trip;
+  $("newProject").hidden = !trip;
+  $("selectTools").hidden = !state.culling && !state.saved;
+  $("cullDay").hidden = !state.culling;
+  $("cullOpen").hidden = !trip;
+  if (state.home) overview();
   options(
     "source",
     ["Wszystkie źródła", ...names],
     changed ? "" : $("source").value,
   );
   $("source").options[0].value = "";
-  state.name = trip?.name || "Biblioteka";
-  if (changed) state.board = "Moja selekcja";
-  state.day = null;
-  $("tripDays").replaceChildren();
-  if (!trip || !state.items.length) return;
   const days = groupDays(state.items);
-  const selected = match[2] || days[0]?.[0];
-  if (days.some(([d]) => d === selected)) state.day = selected;
-  const all = element("a", "Cały wyjazd");
-  all.href = "#trip-" + trip.id + "/all";
-  if (!state.day) all.setAttribute("aria-current", "page");
-  $("tripDays").append(all);
-  for (const [d, items] of days) {
-    const a = element("a", "");
-    a.href = "#trip-" + trip.id + "/" + d;
-    if (d === state.day) a.setAttribute("aria-current", "page");
-    a.append(
-      tripImage(cover(items)),
-      element("span", dayLabel(d)),
-      element("small", items.length),
-    );
-    $("tripDays").append(a);
-  }
-  const rail = $("tripDays"),
-    active = rail.querySelector("[aria-current]");
-  rail.hidden = state.saved;
-  if (!state.saved && active)
-    rail.scrollLeft =
-      active.offsetLeft - rail.clientWidth / 2 + active.clientWidth / 2;
+  const library = !state.saved && !state.culling && !state.projects;
+  state.day = library && trip && days.some(([d]) => d === page) ? page : null;
+  if (library) state.focusDay = state.day;
+  const root = trip ? "#trip-" + trip.id + "/" : "#";
+  $("workspaceName").textContent = state.name;
+  const dated = days.filter(([d]) => d !== "unknown");
+  const period =
+    trip && dated.length
+      ? (dated.length > 1 ? dayLabel(dated[0][0]) + " – " : "") +
+        dayLabel(dated.at(-1)[0], true) +
+        " · "
+      : "";
+  $("workspaceMeta").textContent =
+    period +
+    state.items.length +
+    " " +
+    { one: "plik", few: "pliki", many: "plików" }[
+      new Intl.PluralRules("pl").select(state.items.length)
+    ];
+  const link = (id, p, active) => {
+    $(id).href = root + p;
+    if (active) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  };
+  link("mediaTab", trip ? state.focusDay || "all" : "library", library);
+  link("selectTab", trip ? "selects" : "boards", state.saved || state.culling);
+  link("projectTab", "projects", state.projects);
+  link("cullOpen", "selects", state.culling);
+  link("saved", "boards", state.saved);
+  $("tripDays").replaceChildren(
+    new Option("Całość", "all"),
+    ...days.map(
+      ([day]) => new Option(dayLabel(day), day, false, state.day === day),
+    ),
+  );
+  $("tripDays").onchange = () => goTrips(root + $("tripDays").value);
 }
 
 function navigateTrips() {
@@ -190,15 +208,22 @@ function navigateTrips() {
   if ($("viewer").open) $("viewer").close();
   if ($("cullCompare").open) $("cullCompare").close();
   const before = state.trip?.id;
-  const browsing = !state.saved;
-  state.saved = false;
+  const wasSaved = state.saved;
+  if ($("projectMaker").open) $("projectMaker").close();
   clearTimeout(timer);
   tripView();
+  if (
+    activeProject &&
+    (!state.projects || activeProject.trip !== state.trip?.id)
+  ) {
+    for (const desk of document.querySelectorAll("dialog[data-mode][open]"))
+      desk.close();
+  }
   updateBoards();
-  if (browsing && before && before === state.trip?.id) {
-    state.limit = 40;
-    render();
-  } else changeView(false);
+  state.limit = 40;
+  if (before !== state.trip?.id || wasSaved !== state.saved || state.home)
+    changeView(state.saved);
+  else render();
 }
 function goTrips(hash) {
   if (location.hash === hash) navigateTrips();
