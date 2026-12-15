@@ -1,0 +1,785 @@
+:root {
+  --radius: 12px;
+  --soft: #ffffff0b;
+  --warm: #ffcb6b17;
+  --panel: #191b1e;
+  --muted: #adb1bb;
+  --pad: clamp(16px, 3vw, 44px);
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+}
+button,
+select {
+  font-size: 13px;
+  font-weight: 560;
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--gold);
+}
+h1,
+h2,
+.projectName {
+  letter-spacing: -0.035em;
+}
+main,
+.top {
+  max-width: 1600px;
+  padding-inline: var(--pad);
+}
+.top {
+  height: 58px;
+  gap: 14px;
+}
+.brand {
+  font-size: 19px;
+}
+.brand svg {
+  height: 25px;
+  width: 25px;
+}
+#sync {
+  margin-left: 0;
+}
+#tripEdit {
+  margin-left: auto;
+}
+#tripEdit[hidden] + #sync {
+  margin-left: auto;
+}
+#all {
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  padding-left: 17px;
+}
+#workspace {
+  margin: 24px 0 16px;
+}
+.workspaceTitle,
+.mediaBar,
+#filterTray,
+#selectTools,
+.projectBar,
+#projectFilters,
+.projectActions,
+.makerActions,
+.manualBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspaceTitle,
+.projectBar {
+  justify-content: space-between;
+}
+.workspaceTitle > div {
+  min-width: 0;
+}
+#workspaceName {
+  font-size: clamp(26px, 3vw, 36px);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+#workspaceMeta,
+#briefCount,
+#briefHint,
+#projectStatus,
+.projectBody p,
+#manualFiles small,
+.projectContext {
+  color: var(--muted);
+  font-size: 13px;
+}
+#workspaceMeta {
+  display: block;
+  margin-top: 5px;
+}
+#newProject {
+  padding: 0 17px;
+  min-height: 42px;
+}
+#workspace nav {
+  display: flex;
+  height: auto;
+  gap: 28px;
+  justify-content: start;
+  margin: 14px 0 0;
+  border-bottom: 1px solid var(--line);
+}
+#workspace a,
+#albumReviewZip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  font-weight: 580;
+  font-size: 14px;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--muted);
+}
+#workspace nav a {
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+#workspace a:hover,
+#workspace a[aria-current] {
+  color: var(--ink);
+  border-color: var(--gold);
+}
+#selectTools {
+  margin: 12px 0 0;
+  flex-wrap: wrap;
+}
+#selectTools a {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+#selectTools a[aria-current] {
+  background: var(--warm);
+  color: var(--gold);
+}
+#cullDay {
+  margin-left: auto;
+}
+.mediaBar {
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.mediaBar .filters {
+  width: auto;
+  gap: 6px;
+}
+#filters button,
+#projectFilters button,
+#cullTabs button {
+  border: 1px solid var(--line);
+  font-size: 13px;
+  border-radius: 24px;
+  padding: 0 14px;
+  min-height: 36px;
+}
+#filters button[aria-pressed="true"],
+#projectFilters button[aria-pressed="true"],
+#cullTabs button[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+#tripLibrary #tripDays,
+#cullDay,
+#source,
+#sort,
+#density,
+.projectActions select {
+  display: inline-flex;
+  height: 38px;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 0 10px;
+  overflow: visible;
+  position: static;
+  color: var(--ink);
+}
+#findOpen {
+  margin-left: auto;
+}
+#findOpen,
+#filterOpen {
+  padding: 0;
+  width: 38px;
+  flex-shrink: 0;
+}
+#findOpen:hover,
+#filterOpen.active,
+.mediaBar:has(+ #form:not([hidden])) #findOpen {
+  background: var(--warm);
+  color: var(--gold);
+}
+#filterTray,
+#form {
+  margin: 0 0 14px;
+  width: 100%;
+}
+#filterTray {
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+#filterTray label {
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  align-items: center;
+}
+#filterTray #sort {
+  margin-left: auto;
+}
+.galleryStatus:has(#info:empty) {
+  display: none;
+}
+#info {
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+#boardbar {
+  padding: 0 0 14px;
+}
+#gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 302px), 1fr));
+  gap: 20px 14px;
+}
+.frame {
+  border-radius: var(--radius);
+}
+.frame img.square {
+  object-fit: contain;
+}
+.caption b {
+  font-size: 14px;
+}
+#projectFilters,
+.projectBar,
+.projectActions {
+  flex-wrap: wrap;
+}
+#projectStatus:not(:empty) {
+  margin: 12px 0;
+}
+#projectGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 18px;
+  margin: 18px 0 36px;
+}
+#projectGrid article {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+  min-width: 0;
+}
+.projectFrame {
+  position: relative;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16/8.5;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 0;
+  background: #222428;
+}
+.projectFrame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.23s;
+}
+.projectFrame:hover img {
+  transform: scale(1.035);
+}
+.projectFrame span,
+.projectFrame small {
+  position: absolute;
+  background: #0d0e10d9;
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 5px 9px;
+  bottom: 10px;
+  right: 10px;
+}
+.projectFrame span {
+  left: 10px;
+  right: auto;
+  color: var(--gold);
+}
+.projectBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 10px;
+  padding: 15px;
+}
+.projectBody .projectName {
+  justify-content: start;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  font-size: 17px;
+  padding: 0;
+  font-weight: 620;
+  color: var(--ink);
+}
+.projectBody p,
+.projectContext,
+#albumReviewText {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.projectActions {
+  margin-top: auto;
+  gap: 6px;
+}
+.projectActions button {
+  background: var(--soft);
+  color: var(--ink);
+  padding: 0 9px;
+}
+.projectActions button:last-child,
+#albumReviewZip {
+  color: var(--gold);
+}
+.projectActions select {
+  width: 112px;
+  font-size: 12px;
+  padding: 0 6px;
+}
+#albumReview {
+  width: min(920px, 95vw);
+}
+#albumReviewStrip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 16px;
+}
+#albumReviewStrip img {
+  max-height: 62dvh;
+  max-width: 90%;
+  scroll-snap-align: center;
+  border-radius: 8px;
+}
+#albumReviewText {
+  padding: 0 16px 16px;
+}
+#projectMaker {
+  width: min(560px, 96vw);
+}
+#projectMaker .viewerTop,
+#albumReview .viewerTop {
+  border-bottom: 1px solid var(--line);
+}
+#formatsList,
+#briefForm {
+  display: grid;
+  padding: 22px;
+  gap: 15px;
+}
+#formatsList h2 {
+  font-size: 22px;
+}
+#formatsList button {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: 3px 8px;
+  align-items: center;
+  justify-items: start;
+  text-align: left;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  white-space: normal;
+}
+#formatsList button:hover {
+  border-color: var(--gold);
+}
+#formatsList svg {
+  grid-row: span 2;
+  color: var(--gold);
+  width: 23px;
+  height: 23px;
+}
+#formatsList b {
+  color: var(--ink);
+  font-size: 16px;
+}
+#formatsList small {
+  font-size: 13px;
+  font-weight: 400;
+}
+#briefForm > label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 0;
+}
+#briefForm :is(input:not([type="checkbox"]), textarea, select) {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+#briefForm textarea {
+  resize: vertical;
+}
+#briefForm {
+  grid-template-columns: minmax(0, 1fr);
+}
+#briefCount {
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+#briefError:not(:empty) {
+  color: #ffb6a7;
+}
+#briefError:empty {
+  display: none;
+}
+.makerActions {
+  flex-wrap: wrap;
+  justify-content: end;
+}
+#briefBack {
+  margin-right: auto;
+}
+#briefSave {
+  background: var(--soft);
+  color: var(--ink);
+}
+#manualFiles {
+  max-height: 31dvh;
+  overflow: auto;
+}
+#manualFiles label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  cursor: pointer;
+  font-size: 13px;
+}
+#manualFiles img {
+  width: 58px;
+  height: 38px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+#manualFiles span {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#manualFiles small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.manualBar {
+  margin: 8px 0;
+}
+.manualBar button {
+  padding: 0 5px;
+}
+.advanced,
+#manualPanel {
+  border-block: 1px solid var(--line);
+  margin: 8px 0;
+  padding: 0;
+  min-width: 0;
+}
+.advanced summary,
+#manualPanel summary {
+  padding: 13px 0;
+  font-weight: 580;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.advanced[open] {
+  padding-bottom: 14px;
+}
+.projectContext:not(:empty) {
+  margin: 14px auto 0;
+  max-width: 1400px;
+  padding: 0 24px;
+}
+#photography[data-mode] :is(#photoReel, #photoAlbum) {
+  display: none;
+}
+dialog:is(
+  #storyDesk,
+  #photography,
+  #vlogDesk,
+  #screening,
+  #director,
+  #artLab,
+  #typeLab
+) {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  background: var(--bg);
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  overscroll-behavior: contain;
+}
+dialog:is(
+    #storyDesk,
+    #photography,
+    #vlogDesk,
+    #screening,
+    #director,
+    #artLab,
+    #typeLab
+  )
+  .viewerTop {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  min-height: 58px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 8px var(--pad);
+}
+:is(.photoLayout, .storyLayout, .vlogBody, #storyLibrary) {
+  max-width: 1400px;
+  margin: auto;
+}
+#storyDesk #storyScene {
+  font-size: 13px;
+  margin: 0 0 10px;
+}
+#storyDesk #storyPlayer {
+  max-height: 42dvh;
+}
+#screening .details {
+  max-width: 1100px;
+  margin: auto;
+}
+#screening #preview {
+  height: min(58dvh, 110vw);
+}
+#formats #saveCut {
+  background: var(--gold);
+  color: var(--bg);
+  border-radius: 8px;
+  font-weight: 600;
+  margin-left: auto;
+}
+#vlogDesk .advanced {
+  margin: 0;
+}
+#vlogDesk .advanced label {
+  margin-bottom: 8px;
+}
+@media (min-width: 950px) {
+  #screening[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #screening .viewerTop {
+    grid-column: span 2;
+  }
+  #screening .stage {
+    display: grid;
+    align-content: center;
+    min-height: 0;
+  }
+  #screening #preview {
+    height: calc(100dvh - 65px);
+    width: 100%;
+    object-fit: contain;
+  }
+  #screening .details {
+    overflow: auto;
+    align-content: start;
+    margin: 0;
+    padding: 28px;
+    gap: 18px;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --pad: 14px;
+  }
+  .top {
+    gap: 4px;
+    height: 48px;
+  }
+  .top .brand {
+    display: none;
+  }
+  .top:has(#all[hidden]) .brand {
+    display: flex;
+    gap: 7px;
+    font-size: 18px;
+  }
+  .top #all {
+    border: 0;
+    padding: 0;
+  }
+  .top #sync {
+    margin-left: 8px;
+  }
+  .top #tripEdit {
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  #workspace {
+    margin: 9px 0 10px;
+  }
+  #workspace nav {
+    justify-content: space-around;
+    gap: 0;
+    margin-top: 4px;
+  }
+  #workspace nav a {
+    flex: 1;
+  }
+  #workspaceMeta {
+    font-size: 12px;
+  }
+  #newProject {
+    padding: 0 10px;
+    min-height: 40px;
+  }
+  #selectTools {
+    gap: 3px;
+  }
+  #selectTools a {
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  #selectTools #badge {
+    display: none;
+  }
+  #gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 9px;
+  }
+  #gallery.dense {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .frame {
+    aspect-ratio: 1.24;
+  }
+  .mediaBar,
+  .mediaBar .filters {
+    gap: 3px;
+  }
+  .mediaBar .filters {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+  .mediaBar {
+    margin-bottom: 10px;
+  }
+  #filters button,
+  #projectFilters button {
+    font-size: 12px;
+    padding: 0 9px;
+  }
+  #tripLibrary #tripDays,
+  #cullDay {
+    max-width: 103px;
+    padding: 0 5px;
+    font-size: 12px;
+  }
+  #filterOpen,
+  #findOpen {
+    width: 34px;
+  }
+  #info {
+    font-size: 11px;
+    margin: 0 0 8px;
+  }
+  #filterTray #sort {
+    margin-left: 0;
+  }
+  #projectMaker {
+    width: 100vw;
+    max-width: none;
+    max-height: 96dvh;
+    margin: auto 0 0;
+    border: 0;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #briefForm,
+  #formatsList {
+    padding: 16px;
+  }
+  #briefForm :is(input:not([type="checkbox"]), textarea, select) {
+    font-size: 16px;
+  }
+  .makerActions {
+    gap: 5px;
+  }
+  .makerActions button {
+    font-size: 12px;
+    padding: 0 8px;
+    min-height: 42px;
+  }
+  .projectContext:not(:empty) {
+    padding: 0 14px;
+    margin-top: 10px;
+  }
+  #storyDesk #storyList {
+    max-height: 138px;
+  }
+  #storyDesk #storyMeta,
+  #storyDesk #storyScene p {
+    display: none;
+  }
+  #storyDesk #storyDetail {
+    scroll-margin-top: 68px;
+  }
+  .vlogBody .advanced {
+    grid-column: 1/-1;
+  }
+  #screening #formats {
+    gap: 6px;
+  }
+  #screening .details {
+    padding: 12px;
+  }
+  #screening #formats a {
+    font-size: 12px;
+  }
+  #albumReviewZip {
+    font-size: 12px;
+  }
+}
+@media (max-width: 375px) {
+  #filters button {
+    font-size: 11px;
+    padding: 0 5px;
+  }
+  #findOpen,
+  #filterOpen {
+    width: 29px;
+  }
+  #tripLibrary #tripDays,
+  #cullDay {
+    font-size: 11px;
+    padding: 0 2px;
+    max-width: 87px;
+  }
+  #selectTools a {
+    padding: 0 4px;
+    font-size: 11px;
+  }
+}

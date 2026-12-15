@@ -79,7 +79,7 @@ fn pack(dir: &FsPath, album: &Album, images: &[Vec<u8>]) -> Result<()> {
     Ok(())
 }
 
-fn publish(app: &App, album: &Album) -> Web<Json<Value>> {
+fn publish(app: &App, album: &Album, project: Option<i64>) -> Web<Json<Value>> {
     let mut unique = HashSet::new();
     if !(2..=10).contains(&album.slides.len())
         || album.caption.chars().count() > 2200
@@ -92,7 +92,9 @@ fn publish(app: &App, album: &Album) -> Web<Json<Value>> {
         return Err(StatusCode::BAD_REQUEST);
     }
     let db = Catalog::read_view(&app.path).map_err(failed)?;
-    let items = db.studio_items().map_err(failed)?;
+    db.check_project_kind(project, "album")
+        .map_err(|_| StatusCode::CONFLICT)?;
+    let items = db.project_items(project).map_err(failed)?;
     let mut images = vec![];
     let mut hash = Sha256::new();
     hash.update(b"carousel-v1");
@@ -131,6 +133,7 @@ fn publish(app: &App, album: &Album) -> Web<Json<Value>> {
 
 pub(in crate::studio) async fn carousel(
     State(app): State<App>,
+    Query(project): Query<ProjectRef>,
     Json(data): Json<Album>,
 ) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
@@ -138,7 +141,18 @@ pub(in crate::studio) async fn carousel(
             .photography
             .try_lock()
             .map_err(|_| StatusCode::CONFLICT)?;
-        publish(&app, &data)
+        let result = publish(&app, &data, project.project)?;
+        super::super::projects::record(
+            &app,
+            project.project,
+            &format!(
+                "album-{}",
+                result.0["id"]
+                    .as_str()
+                    .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
+            ),
+        )?;
+        Ok(result)
     })
     .await
     .map_err(failed)?
@@ -157,7 +171,7 @@ fn file_path(root: &FsPath, id: &str, name: &str) -> Option<PathBuf> {
     (directory(&folder) && path.symlink_metadata().ok()?.is_file()).then_some(path)
 }
 
-pub(super) fn existing(app: &App, cover: i64) -> Result<Vec<Value>> {
+pub(in crate::studio) fn existing(app: &App, cover: Option<i64>) -> Result<Vec<Value>> {
     let mut list = vec![];
     let Some(root) = app
         .options
@@ -182,8 +196,14 @@ pub(super) fn existing(app: &App, cover: i64) -> Result<Vec<Value>> {
         let Ok(album) = serde_json::from_slice::<Album>(&fs::read(path)?) else {
             continue;
         };
-        if album.cover == cover {
-            list.push(json!({"id":id,"album":album}));
+        if cover.is_none_or(|id| album.cover == id) {
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |t| t.as_secs());
+            list.push(json!({"id":id,"album":album,"modified":modified}));
         }
     }
     Ok(list)

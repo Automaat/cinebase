@@ -91,3 +91,17 @@ END;
 CREATE VIEW IF NOT EXISTS trip_culls AS
     SELECT r.* FROM cull_rows r JOIN assets a ON r.asset=a.id
     JOIN trip_sources s ON s.collection=a.collection AND s.trip=r.trip WHERE r.valid=1;
+
+CREATE TABLE IF NOT EXISTS projects(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip INTEGER NOT NULL REFERENCES trips(id),
+    kind TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL,
+    source TEXT NOT NULL, assets TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+    modified INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS by_project_trip ON projects(trip,modified);
+CREATE TABLE IF NOT EXISTS project_outputs(
+    project INTEGER NOT NULL REFERENCES projects(id),
+    family TEXT NOT NULL,
+    PRIMARY KEY(project,family)
+);

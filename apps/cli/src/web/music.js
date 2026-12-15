@@ -34,7 +34,7 @@ function refreshMusic(slug) {
   toggle.textContent = cut?.music ? "Posłuchaj oryginału" : "Posłuchaj miksu";
   $("scoreMake").disabled = !!musicJob;
   $("scoreInfo").textContent = musicJob
-    ? "Trwa miksowanie. Gotowa wersja trafi do Montaży."
+    ? "Trwa miksowanie. Gotowa wersja trafi do Projektów."
     : info
       ? [
           cut?.music ? "Miks" : "Oryginał",

@@ -41,7 +41,7 @@
     player.pause();
   }
   function start(chosen) {
-    photos = state.items.filter(
+    photos = projectItems().filter(
       (i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path),
     );
     $("photoChoice").replaceChildren(
@@ -50,7 +50,9 @@
       ),
     );
     const videos = unique(
-      state.items.filter((i) => i.kind === "video").map((i) => i.collection),
+      projectItems()
+        .filter((i) => i.kind === "video")
+        .map((i) => i.collection),
     );
     options(
       "photoVideos",
@@ -63,7 +65,7 @@
     $("photoChoice").hidden = !photos.length;
     panel.showModal();
     panel.scrollTop = 0;
-    view(false);
+    view(activeProject?.kind === "album");
     choose(chosen || photos[0]);
   }
   function choose(photo) {
@@ -75,8 +77,9 @@
     $("photoHero").hidden = !hero;
     $("photoStrip").replaceChildren();
     $("photoVersions").replaceChildren();
-    $("albumCaption").value = "";
-    $("photoTitle").value = "Zanim powstało to zdjęcie";
+    $("albumCaption").value =
+      activeProject?.kind === "album" ? activeProject.goal : "";
+    $("photoTitle").value = activeProject?.title || "Zanim powstało to zdjęcie";
     $("photoMeta").textContent = "";
     player.pause();
     player.hidden = true;
@@ -110,6 +113,7 @@
     if (!hero || !$("photoAdjust").reportValidity()) return;
     const seq = ++sequence;
     const query = new URLSearchParams({
+      ...projectScope(),
       collection: $("photoVideos").value,
       offset: $("photoOffset").value,
       correction: $("photoAdjust").value || "0",
@@ -339,7 +343,19 @@
     return { photo: ref(item(id)), fill: false, focus: 50 };
   }
   function autoAlbum() {
-    slides = (response?.suggested || [hero.id]).filter(item).map(slide);
+    const ids = (response?.suggested || [hero.id]).filter((id) =>
+      photos.some((p) => p.id === id),
+    );
+    if (activeProject?.kind === "album" && ids.length < 2)
+      ids.push(
+        ...photos
+          .map((p) => p.id)
+          .filter((id) => !ids.includes(id))
+          .slice(0, 6),
+      );
+    slides = unique([hero.id, ...ids])
+      .slice(0, 10)
+      .map(slide);
     drawSlides();
   }
   function drawSlides() {
@@ -450,7 +466,10 @@
               speech,
             })),
           };
-      const result = await api(isAlbum ? "carousels" : "photo-story", body);
+      const result = await api(
+        (isAlbum ? "carousels" : "photo-story") + projectQuery(),
+        body,
+      );
       if (seq !== sequence || !panel.open) return;
       message("");
       if (isAlbum) {
@@ -492,7 +511,7 @@
   window.addEventListener("hashchange", linkedPhoto);
   if (state.items.length) linkedPhoto();
   else window.addEventListener("cinebase-loaded", linkedPhoto, { once: true });
-  $("photoOpen").onclick = () => start();
+  projectEditors.album = projectEditors.photo = () => start();
   $("fromPhoto").onclick = () => start(visible[current].item);
   $("photoChoice").onchange = (e) => choose(item(Number(e.target.value)));
   $("photoVideos").onchange = () => {

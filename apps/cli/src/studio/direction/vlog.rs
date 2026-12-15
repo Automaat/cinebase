@@ -327,8 +327,10 @@ fn prepare(app: &App, input: &Input) -> Web<Job> {
         None
     };
     let db = Catalog::read_view(&app.path).map_err(failed)?;
+    db.check_project_kind(input.scope.project, "vlog")
+        .map_err(|_| StatusCode::CONFLICT)?;
     let pitches = stories(app, &db, &input.scope)?;
-    let items = db.studio_items().map_err(failed)?;
+    let items = db.project_items(input.scope.project).map_err(failed)?;
     let days = select(input, &items, &pitches, &app.visuals);
     if days.len() < 2 {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -429,6 +431,7 @@ pub(in crate::studio) async fn create(
     State(app): State<App>,
     Json(data): Json<Input>,
 ) -> Web<Json<Value>> {
+    let project = data.scope.project;
     let worker = app.clone();
     let (job, render) =
         tokio::task::spawn_blocking(move || prepare(&worker, &data).map(|j| (j, data.render)))
@@ -440,7 +443,10 @@ pub(in crate::studio) async fn create(
     if token != job.slug {
         return Err(StatusCode::CONFLICT);
     }
-    schedule(app, job.slug.clone(), move |cache| job.run(cache))
+    let family = job.slug.clone();
+    let result = schedule(app.clone(), job.slug.clone(), move |cache| job.run(cache))?;
+    super::super::projects::record(&app, project, &family)?;
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ use std::collections::HashSet;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::studio) struct Scope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<i64>,
     pub collection: String,
     #[serde(default)]
     pub photos: String,
@@ -138,7 +140,7 @@ pub(super) fn scan(
     visuals: &crate::visuals::Index,
     playable: impl Fn(i64) -> bool,
 ) -> Result<Vec<Pitch>> {
-    let items = db.studio_items()?;
+    let items = db.project_items(scope.project)?;
     let mut picks = std::collections::HashMap::new();
     if let Some(trip) = db
         .trips()?
@@ -513,6 +515,7 @@ mod tests {
             cutaways: vec![2],
             omit: vec![],
             scope: Scope {
+                project: None,
                 collection: "trip".into(),
                 photos: "album".into(),
                 offset: 0,

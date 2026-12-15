@@ -1,0 +1,509 @@
+"use strict";
+
+const projectKinds = {
+  reel: "Rolka",
+  photo: "Rolka ze zdjęciem",
+  vlog: "Vlog",
+  album: "Karuzela",
+};
+const projectEditors = {};
+let activeProject = null;
+let projectFilter = "all",
+  projectTrip;
+const projectItems = () =>
+  activeProject
+    ? state.items.filter((i) => activeProject.files.has(i.id))
+    : state.items;
+const projectQuery = () =>
+  activeProject ? "?project=" + activeProject.id : "";
+const projectScope = () => (activeProject ? { project: activeProject.id } : {});
+function refreshProjects() {
+  if (state.projects && !document.querySelector("dialog[open]")) render();
+}
+function editProject(p) {
+  const files = new Set(p.assets);
+  if (!p.assets.every(inTrip)) return maker(p);
+  activeProject = { ...p, files };
+  const desk = $(
+    p.kind === "vlog"
+      ? "vlogDesk"
+      : p.kind === "reel"
+        ? "storyDesk"
+        : "photography",
+  );
+  desk.querySelector(".viewerTop strong").textContent = p.title;
+  desk.querySelector(".projectContext").textContent = [
+    projectKinds[p.kind],
+    p.source,
+    "Pliki · " + p.assets.length,
+    p.goal,
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
+  desk.dataset.mode = p.kind;
+  projectEditors[p.kind]();
+  desk.scrollTop = 0;
+}
+
+function projectCard(p, versions) {
+  const card = element("article", "");
+  const current = versions[0];
+  const album = p.kind === "album";
+  const open = () => {
+    if (!current) return editProject(p);
+    if (album) return showAlbum(current);
+    showCuts(
+      null,
+      current.slug,
+      null,
+      versions.map((c) => c.slug),
+    );
+  };
+  const frame = action("", open);
+  frame.className = "projectFrame";
+  frame.setAttribute("aria-label", p.title);
+  const cover =
+    current?.cover || current?.assets?.find(inTrip) || p.assets.find(inTrip);
+  if (cover) {
+    const img = new Image();
+    img.loading = "lazy";
+    img.alt = "";
+    img.src =
+      album && current ? "/album/" + current.id + "/01.jpg" : "/image/" + cover;
+    frame.append(img);
+  }
+  frame.append(
+    element("span", projectKinds[p.kind]),
+    element(
+      "small",
+      current
+        ? album
+          ? current.slides.length + " zdjęć"
+          : clock((current.frames * 1000) / 30)
+        : "Szkic",
+    ),
+  );
+  const body = element("div", "");
+  body.className = "projectBody";
+  const name = action(p.title, open);
+  name.className = "projectName";
+  body.append(name);
+  if (p.goal) body.append(element("p", p.goal));
+  const controls = element("div", "");
+  controls.className = "projectActions";
+  if (current) {
+    const history = element("select", "");
+    history.setAttribute("aria-label", "Historia wersji · " + p.title);
+    history.add(new Option("Wersje · " + versions.length, ""));
+    versions.forEach((v, i) =>
+      history.add(
+        new Option(
+          versions.length -
+            i +
+            " · " +
+            (album ? v.slides.length + " zdjęć" : v.name) +
+            " · " +
+            new Date(v.modified * 1000).toLocaleDateString("pl-PL"),
+          i,
+        ),
+      ),
+    );
+    history.onchange = () => {
+      if (history.value === "") return;
+      const v = versions[Number(history.value)];
+      history.value = "";
+      if (album) showAlbum(v);
+      else
+        showCuts(
+          null,
+          v.slug,
+          null,
+          versions.map((c) => c.slug),
+        );
+    };
+    controls.append(history);
+  }
+  if (p.id) {
+    controls.append(action("Ustawienia", () => maker(p)));
+    if (current) controls.append(action("Edytuj", () => editProject(p)));
+    else controls.append(action("Kontynuuj", open));
+  } else if (state.trip) {
+    controls.append(action("Użyj materiałów", () => maker(null, p)));
+  }
+  body.append(controls);
+  card.append(frame, body);
+  return card;
+}
+function showAlbum(a) {
+  const strip = $("albumReviewStrip");
+  strip.replaceChildren(
+    ...a.slides.map((s, i) => {
+      const img = new Image();
+      img.src =
+        "/album/" + a.id + "/" + String(i + 1).padStart(2, "0") + ".jpg";
+      img.alt = "Slajd " + (i + 1);
+      return img;
+    }),
+  );
+  $("albumReviewText").textContent = a.caption;
+  $("albumReviewZip").href = "/album/" + a.id + "/carousel.zip";
+  $("albumReview").showModal();
+}
+async function loadProjects(request) {
+  const trip = state.trip?.id || 0;
+  if (projectTrip !== trip) {
+    projectTrip = trip;
+    projectFilter = "all";
+    $("projectGrid").replaceChildren();
+    $("projectFilters").replaceChildren();
+  }
+  $("projectStatus").textContent = "Wczytuję projekty…";
+  try {
+    const [cuts, data, runs, ideas] = await Promise.all([
+      api("cuts"),
+      api("projects/" + trip),
+      api("direction/runs").catch(() => ({ runs: [] })),
+      api("ideas").catch(() => ({ cards: [] })),
+    ]);
+    if (request !== sequence || !state.projects) return;
+    const groups = new Map();
+    function add(family, v) {
+      if (!v.assets.some(inTrip)) return;
+      if (!groups.has(family)) groups.set(family, []);
+      groups.get(family).push(v);
+    }
+    for (const c of cuts) add(c.family, c);
+    for (const { album, id, modified } of data.albums)
+      add("album-" + id, {
+        ...album,
+        id,
+        modified,
+        assets: album.slides.map((s) => s.photo.id),
+      });
+    const used = new Set();
+    const entries = data.projects.map((p) => {
+      p.outputs.forEach((f) => used.add(f));
+      const versions = p.outputs
+        .flatMap((f) => groups.get(f) || [])
+        .sort((a, b) => b.modified - a.modified);
+      return { p, versions };
+    });
+    for (const [family, versions] of groups) {
+      if (used.has(family)) continue;
+      const base = versions.find((v) => v.slug === family) || versions.at(-1);
+      const story = runs.runs.find((r) => "story-" + r.id === family);
+      const idea = ideas.cards.find(
+        (c) => "idea-" + c.idea.id === family,
+      )?.idea;
+      const kind = family.startsWith("album-")
+        ? "album"
+        : family.startsWith("vlog-")
+          ? "vlog"
+          : family.startsWith("photo-")
+            ? "photo"
+            : "reel";
+      const title =
+        story?.title || idea?.brief.title || base.name || "Karuzela zdjęć";
+      entries.push({
+        p: {
+          kind,
+          title,
+          assets: unique(versions.flatMap((v) => v.assets)).filter(inTrip),
+          goal: story?.goal !== title ? story?.goal : "",
+        },
+        versions,
+      });
+    }
+    entries.sort(
+      (a, b) =>
+        Math.max(b.p.modified || 0, b.versions[0]?.modified || 0) -
+        Math.max(a.p.modified || 0, a.versions[0]?.modified || 0),
+    );
+    const filters = [
+      ["all", "Wszystkie", () => true],
+      ["draft", "Szkice", (e) => !e.versions.length],
+      ["done", "Gotowe", (e) => e.versions.length],
+    ];
+    function paint() {
+      const shown = entries.filter(
+        filters.find((f) => f[0] === projectFilter)[2],
+      );
+      $("projectFilters").replaceChildren(
+        ...filters.map(([id, text, test]) => {
+          const b = action(text + " · " + entries.filter(test).length, () => {
+            projectFilter = id;
+            paint();
+          });
+          b.setAttribute("aria-pressed", projectFilter === id);
+          return b;
+        }),
+      );
+      $("projectStatus").textContent = shown.length
+        ? ""
+        : "Nie ma tu jeszcze projektów.";
+      $("projectGrid").replaceChildren(
+        ...shown.map((e) => projectCard(e.p, e.versions)),
+      );
+    }
+    paint();
+  } catch {
+    if (request === sequence)
+      $("projectStatus").textContent =
+        "Nie udało się odczytać projektów. Odśwież stronę.";
+  }
+}
+
+let draft,
+  initial,
+  kind,
+  available = [],
+  picked = new Set(),
+  pool = [],
+  highlightIds = [],
+  sourceLabel;
+async function maker(saved, seed) {
+  const trip = state.trip;
+  if (!trip) return;
+  highlightIds = [];
+  const rows = await api("culls/" + trip.id).catch(() => []);
+  if (state.trip !== trip || document.querySelector("dialog[open]")) return;
+  highlightIds = rows
+    .filter(isTop)
+    .filter(
+      (r) =>
+        !state.culling ||
+        !state.focusDay ||
+        String(state.days[r.asset] ?? "unknown") === state.focusDay,
+    )
+    .map((r) => r.asset);
+
+  draft = saved;
+  initial = saved || seed;
+  $("briefError").textContent = "";
+  $("briefForm").hidden = true;
+  $("formatsList").hidden = false;
+  $("makerTitle").textContent = "Nowy projekt";
+  $("projectMaker").showModal();
+  if (initial) configure(initial.kind);
+}
+
+function configure(mode) {
+  kind = mode;
+  $("formatsList").hidden = true;
+  $("briefForm").hidden = false;
+  $("makerTitle").textContent =
+    (draft ? "Edytuj · " : "Nowy projekt · ") + projectKinds[kind];
+  $("briefTitle").maxLength = mode === "vlog" ? 48 : 80;
+  $("briefTitle").value = (
+    initial?.title || state.name + " · " + projectKinds[mode]
+  ).slice(0, $("briefTitle").maxLength);
+  $("briefMode").value = mode === "photo" ? "photo" : "reel";
+  $("reelKind").hidden = !!draft || !["reel", "photo"].includes(mode);
+  $("briefGoal").value = (initial?.goal || "").slice(0, 220);
+  $("briefBack").hidden = !!initial;
+  $("manualPanel").open = false;
+  $("manualSearch").value = "";
+  $("briefError").textContent = "";
+  const select = $("briefScope");
+  select.replaceChildren();
+  if (initial)
+    select.add(
+      new Option(
+        draft ? "Zapisane materiały" : "Z wybranego montażu",
+        "initial",
+      ),
+    );
+  if (!initial && state.saved && boardPicks().length)
+    select.add(new Option("Moja selekcja · " + state.board, "board"));
+  if (!initial && state.culling && highlightIds.length && kind !== "album")
+    select.add(new Option("Wyróżnione przez AI", "top"));
+  if (state.focusDay && kind !== "vlog" && !state.projects)
+    select.add(new Option(dayLabel(state.focusDay), "day"));
+  select.add(new Option("Cały wyjazd", "all"));
+  if (boardPicks().length && !select.querySelector("[value=board]"))
+    select.add(new Option("Moja selekcja · " + state.board, "board"));
+  if (
+    highlightIds.length &&
+    kind !== "album" &&
+    !select.querySelector("[value=top]")
+  )
+    select.add(new Option("Wyróżnione przez AI", "top"));
+  if (
+    !initial &&
+    !state.saved &&
+    !state.culling &&
+    !state.projects &&
+    ($("source").value ||
+      $("query").value ||
+      $("exportsOnly").checked ||
+      state.filter !== "all") &&
+    visible.length
+  ) {
+    select.add(new Option("Bieżące wyniki", "results"), 0);
+    select.value = "results";
+  }
+  for (const [day] of groupDays(state.items))
+    if ((state.projects || day !== state.focusDay) && kind !== "vlog")
+      select.add(new Option(dayLabel(day), "day" + day));
+  updateBrief();
+}
+function updateBrief() {
+  if (!draft && ["photo", "reel"].includes(kind)) kind = $("briefMode").value;
+  $("briefPrompt").textContent = {
+    reel: "Co ma zapamiętać widz? · dla agenta AI",
+    photo: "Notatka do rolki",
+    album: "Opis karuzeli",
+    vlog: "Notatka do vloga",
+  }[kind];
+  $("briefHint").textContent = {
+    reel: "Potrzebna jest wypowiedź z transkrypcją. W edytorze wybierzesz historię lub zlecisz montaż AI.",
+    photo: "Wybierz zdjęcie i filmy do opowieści o jego powstaniu.",
+    vlog: "Wybierz co najmniej dwa dni z wypowiedziami. Montaż używa jednego źródła wideo.",
+    album:
+      "Wybierz co najmniej dwa zdjęcia. Układ slajdów zmienisz w edytorze.",
+  }[kind];
+  const v = $("briefScope").value;
+  const ids = {
+    initial: initial?.assets,
+    top: highlightIds,
+    board: boardPicks().map((p) => p.asset),
+    results: visible.map((e) => e.item.id),
+  }[v];
+  const included = ids && new Set(ids);
+  pool = state.items.filter(
+    (i) =>
+      (kind !== "album" || i.kind === "photo") &&
+      (!included || included.has(i.id)) &&
+      (!v.startsWith("day") || tripDay(i) === (v.slice(3) || state.focusDay)),
+  );
+  sourceLabel =
+    v === "initial" && draft
+      ? draft.source
+      : $("briefScope").selectedOptions[0].text;
+  picked = new Set(pool.map((i) => i.id));
+  $("manualSearch").value = "";
+  drawFiles();
+}
+
+function briefCount() {
+  available = pool.filter((i) => picked.has(i.id));
+  const video = available.filter((i) => i.kind === "video");
+  const photos = available.length - video.length;
+  const valid =
+    kind === "album"
+      ? photos >= 2
+      : kind === "photo"
+        ? photos && video.length
+        : kind === "vlog"
+          ? new Set(video.map(tripDay).filter((d) => d !== "unknown")).size >= 2
+          : video.length;
+  $("briefCount").textContent =
+    "Filmy · " + video.length + "    Zdjęcia · " + photos + "    Całe pliki";
+  $("briefOpen").disabled = $("briefSave").disabled = !valid;
+}
+function drawFiles() {
+  briefCount();
+  if (!$("manualPanel").open) {
+    $("manualFiles").replaceChildren();
+    return;
+  }
+  const q = $("manualSearch").value.trim().toLowerCase();
+  $("manualFiles").replaceChildren(
+    ...pool
+      .filter(
+        (i) =>
+          file(i).toLowerCase().includes(q) ||
+          label(i).toLowerCase().includes(q),
+      )
+      .map((i) => {
+        const row = element("label", "");
+        const input = element("input", "");
+        input.type = "checkbox";
+        input.checked = picked.has(i.id);
+        input.onchange = () => {
+          if (input.checked) picked.add(i.id);
+          else picked.delete(i.id);
+          briefCount();
+        };
+        row.append(
+          input,
+          tripImage(i),
+          element("span", label(i)),
+          element("small", dayLabel(tripDay(i))),
+        );
+        return row;
+      }),
+  );
+}
+function initProjects() {
+  $("newProject").onclick = () => maker(null);
+  $("manualPanel").ontoggle = () => {
+    if ($("projectMaker").open) drawFiles();
+  };
+  $("makerClose").onclick = () => $("projectMaker").close();
+  $("albumReviewClose").onclick = () => $("albumReview").close();
+  for (const btn of $("formatsList").querySelectorAll("button"))
+    btn.onclick = () => configure(btn.dataset.kind);
+  $("briefBack").onclick = () => makerStepBack();
+  $("briefScope").onchange = $("briefMode").onchange = updateBrief;
+  $("manualSearch").oninput = drawFiles;
+  $("checkAll").onclick = () => {
+    picked = new Set(pool.map((i) => i.id));
+    drawFiles();
+  };
+  $("checkNone").onclick = () => {
+    picked.clear();
+    drawFiles();
+  };
+  $("briefForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const title = $("briefTitle").value.trim();
+    if (!title || !available.length) return;
+    const launch = e.submitter === $("briefOpen");
+    const trip = state.trip.id;
+    const input = {
+      id: draft?.id,
+      version: draft?.version,
+      trip,
+      kind,
+      title,
+      goal: $("briefGoal").value.trim(),
+      assets: available.map((i) => i.id),
+      source: picked.size === pool.length ? sourceLabel : "Wybór ręczny",
+    };
+    $("briefOpen").disabled = $("briefSave").disabled = true;
+    try {
+      const p = await api("projects", input);
+      if (!state.trip || state.trip.id !== trip || !$("projectMaker").open)
+        return;
+      $("projectMaker").close();
+      projectFilter = "all";
+      goTrips("#trip-" + trip + "/projects");
+      if (launch) editProject(p);
+    } catch {
+      $("briefError").textContent =
+        "Nie udało się zapisać. Odśwież projekt i sprawdź materiały.";
+    } finally {
+      briefCount();
+    }
+  };
+  for (const id of ["storyDesk", "photography", "vlogDesk"]) {
+    const desk = $(id);
+    const context = element("p", "");
+    context.className = "projectContext";
+    desk.querySelector(".viewerTop").after(context);
+    const neutral = desk.querySelector(".viewerTop strong").textContent;
+    desk.addEventListener("close", () => {
+      activeProject = null;
+      desk.querySelector(".viewerTop strong").textContent = neutral;
+      delete desk.dataset.mode;
+      context.textContent = "";
+      refreshProjects();
+    });
+  }
+}
+function makerStepBack() {
+  $("briefForm").hidden = true;
+  $("formatsList").hidden = false;
+  $("makerTitle").textContent = "Nowy projekt";
+}

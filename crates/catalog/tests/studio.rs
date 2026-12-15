@@ -224,3 +224,62 @@ fn trip_days_use_local_time_and_scope_results_before_pagination() {
             .is_empty()
     );
 }
+
+#[test]
+fn projects_keep_an_explicit_selection_and_version_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let mut db = Catalog::open(&path).unwrap();
+    let a = db.publish_export("lr", export("first", 10)).unwrap();
+    let b = db.publish_export("camera", export("second", 20)).unwrap();
+    let other = db.publish_export("elsewhere", export("third", 30)).unwrap();
+    let mut trip = cinebase_catalog::Trip {
+        id: 0,
+        version: 0,
+        name: "North".into(),
+        offset: 120,
+        cover: None,
+        collections: ["camera".into(), "lr".into()].into(),
+    };
+    trip.id = db.save_trip(&trip, None).unwrap();
+    trip.version = 1;
+    let mut draft = cinebase_catalog::Project {
+        id: 0,
+        version: 0,
+        trip: trip.id,
+        kind: "album".into(),
+        title: "Lakes".into(),
+        goal: "Two views".into(),
+        source: "Manual".into(),
+        assets: [a, other].into(),
+        modified: 0,
+        outputs: vec![],
+    };
+    assert!(db.save_project(&draft).is_err());
+    draft.assets.remove(&other);
+    assert!(db.save_project(&draft).is_err());
+    draft.assets.insert(b);
+    let id = db.save_project(&draft).unwrap();
+    db.check_project_kind(Some(id), "album").unwrap();
+    assert!(db.check_project_kind(Some(id), "photo").is_err());
+    db.record_output(id, "album-1").unwrap();
+    db.record_output(id, "album-1").unwrap();
+    db.record_output(id, "album-2").unwrap();
+    drop(db);
+    let mut db = Catalog::open(&path).unwrap();
+    let mut saved = db.projects(trip.id).unwrap().pop().unwrap();
+    assert_eq!(saved.outputs, ["album-1", "album-2"]);
+    assert_eq!(saved.assets, draft.assets);
+    saved.title = "Lake trip".into();
+    assert_eq!(id, db.save_project(&saved).unwrap());
+    assert!(db.save_project(&saved).is_err());
+    trip.collections.insert("elsewhere".into());
+    db.save_trip(&trip, None).unwrap();
+    assert_eq!(db.project_items(Some(id)).unwrap().len(), 2);
+    assert_eq!(db.project_items(None).unwrap().len(), 3);
+    trip.version += 1;
+    trip.collections.remove("lr");
+    db.save_trip(&trip, None).unwrap();
+    assert!(db.project_items(Some(id)).is_err());
+    assert_eq!(db.projects(trip.id).unwrap()[0].title, "Lake trip");
+}

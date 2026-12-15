@@ -204,6 +204,10 @@
         data.runs = data.runs.filter((r) =>
           state.trip.collections.includes(r.brief.scope.collection),
         );
+      if (activeProject)
+        data.runs = data.runs.filter(
+          (r) => r.brief.scope.project === activeProject.id,
+        );
       history = data;
       library();
       controls();
@@ -342,13 +346,13 @@
           e.status === 422
             ? "Za mało materiału. Dodaj wypowiedź, zdjęcie lub przebitkę."
             : e.status === 409
-              ? "Materiały się zmieniły. Otwórz ponownie Reżyserię."
+              ? "Materiały się zmieniły. Otwórz ponownie edytor rolki."
               : "Nie udało się przygotować planu.";
     }
   }
   function choose(story) {
     selected = story;
-    $("agentGoal").value = "";
+    $("agentGoal").value = activeProject?.goal || "";
     $("agentEnd").replaceChildren();
     $("agentProblem").textContent = "";
     list();
@@ -459,6 +463,7 @@
     $("storyList").replaceChildren();
     $("storyCount").textContent = "Szukam historii…";
     scope = {
+      ...projectScope(),
       collection: $("storySource").value,
       photos: $("storyStills").value,
       offset: Number($("storyZone").value),
@@ -498,12 +503,12 @@
       history = { runs: [], busy: history.busy };
       library();
       const videos = unique(
-        state.items
+        projectItems()
           .filter((i) => state.playable.includes(i.id))
           .map((i) => i.collection),
       );
       const photos = unique(
-        state.items
+        projectItems()
           .filter((i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path))
           .map((i) => i.collection),
       );
@@ -524,6 +529,7 @@
         ...photos.map((c) => new Option(c, c)),
       );
       source();
+      $("storyOptions").open = false;
     }
     if (id) showLibrary(id);
     else {
@@ -554,7 +560,7 @@
         e.status === 422
           ? "Brakuje drugiego nagrania z wypowiedzią i czasem rejestracji. Wybierz inny cytat."
           : e.status === 409
-            ? "Trwa montaż lub zmieniły się materiały. Otwórz ponownie Reżyserię."
+            ? "Trwa montaż lub zmieniły się materiały. Otwórz ponownie edytor rolki."
             : "Nie udało się uruchomić lokalnego modelu.";
     } finally {
       loading = false;
@@ -576,7 +582,7 @@
     } catch (e) {
       status(
         e.status === 409
-          ? "Trwa inny montaż lub zmienił się plan. Otwórz ponownie Reżyserię."
+          ? "Trwa inny montaż lub zmienił się plan. Otwórz ponownie edytor rolki."
           : "Nie udało się uruchomić montażu.",
       );
     } finally {
@@ -607,7 +613,7 @@
   $("storyFilter").oninput = list;
   $("storySource").onchange = source;
   $("storyStills").onchange = $("storyZone").onchange = discover;
-  $("storyOpen").onclick = () => open();
+  projectEditors.reel = () => open();
   $("storyClose").onclick = () => panel.close();
   $("storyBrowse").onclick = () => section(false);
   $("storySaved").onclick = () => showLibrary();

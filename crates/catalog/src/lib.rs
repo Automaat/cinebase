@@ -10,6 +10,8 @@ pub use insights::{Cue, Scene};
 mod inventory;
 mod metadata;
 mod moments;
+mod projects;
+pub use projects::Project;
 mod queue;
 mod studio;
 mod trips;
