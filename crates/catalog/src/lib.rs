@@ -1,6 +1,8 @@
 //! Searchable, file-level catalog. Probing and analysis are opt-in.
 
 mod captures;
+mod culling;
+pub use culling::{Cull, CullDecision, CullFlag, Recommendation};
 mod ideas;
 pub use ideas::{Idea, Inspiration};
 mod insights;

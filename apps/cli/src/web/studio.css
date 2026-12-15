@@ -2186,3 +2186,265 @@ body:has(dialog[open]) {
     font-size: 12px;
   }
 }
+
+.tripPath #cullOpen {
+  color: var(--gold);
+  font-weight: 650;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #ffcb6b12;
+}
+#cullCount {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+#cullPanel .tripHeading {
+  margin: 10px 0 16px;
+}
+#cullDay {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+#cullTabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+#cullTabs button {
+  border-radius: 24px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+}
+#cullTabs button[aria-pressed="true"] {
+  color: #261e0e;
+  background: var(--gold);
+  border-color: transparent;
+}
+#cullStatus,
+#cullNote {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px 0 18px;
+}
+#cullGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(315px, 100%), 1fr));
+  gap: 16px;
+  margin-bottom: 32px;
+}
+#cullGrid article {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  min-width: 0;
+}
+.cullFrame {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 16/9;
+  height: auto;
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 0;
+  background: #101113;
+}
+.cullFrame img {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  transition: transform 0.25s;
+}
+.cullFrame:hover img {
+  transform: scale(1.05);
+}
+.cullFrame span,
+.cullFrame strong {
+  position: absolute;
+  font-size: 12px;
+  font-weight: 600;
+  right: 10px;
+  bottom: 9px;
+  color: white;
+  background: #101215d9;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.cullFrame strong {
+  top: 11px;
+  left: 11px;
+  bottom: auto;
+  right: auto;
+}
+.cullFrame strong[data-flag="highlight"],
+.cullFrame strong[data-flag="best"] {
+  color: var(--gold);
+}
+.cullFrame strong[data-flag="reject"] {
+  color: #ffb3a5;
+}
+.cullBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+.cullLine,
+.cullControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cullLine b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cullLine small {
+  font-feature-settings: "tnum";
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.cullBody p,
+.cullBody blockquote,
+#cullPairs blockquote {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cullBody blockquote {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cullControls {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cullControls button {
+  background: #ffffff0b;
+  color: var(--ink);
+}
+.cullControls select {
+  padding: 0 6px;
+}
+.compareTakes {
+  align-self: start;
+  padding: 0;
+  color: var(--gold);
+}
+#cullMore {
+  display: flex;
+  border: 1px solid var(--line);
+  margin: 0 auto 32px;
+}
+#cullCompare {
+  width: min(980px, 95vw);
+}
+#cullCompare .viewerTop {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 2;
+}
+#cullPairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  padding: 0 16px;
+}
+#cullPairs section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+#cullPairs video {
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #080808;
+}
+#cullPairs small {
+  color: var(--muted);
+}
+#cullPairs section > button {
+  color: var(--gold);
+}
+#cullNote {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  padding: 14px 18px;
+}
+@media (max-width: 680px) {
+  #cullPairs {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 8px;
+  }
+  #cullPanel .tripHeading {
+    gap: 6px;
+  }
+  #cullPanel h1 {
+    font-size: 26px;
+  }
+  .tripPath #cullOpen {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .cullControls button {
+    padding: 0 8px;
+  }
+  #cullCompare .cullControls select {
+    max-width: 124px;
+  }
+}
+
+#cullTools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0 16px;
+}
+#cullStatus {
+  padding: 0;
+  flex: 1;
+}
+#cullExport,
+#cullFilter {
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+#cullTabs {
+  flex-wrap: wrap;
+}
+@media (max-width: 680px) {
+  #cullTabs button {
+    padding: 0 9px;
+    font-size: 12px;
+    min-height: 34px;
+  }
+  #cullTools {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #cullStatus {
+    flex-basis: 100%;
+  }
+}

@@ -1,6 +1,7 @@
 mod analyze;
 mod cache;
 mod captions;
+mod culling;
 mod direct;
 mod edit;
 mod enrich;
@@ -51,6 +52,8 @@ enum Command {
     Draft(edit::Draft),
     /// Measure motion, exposure and texture on cached video at four samples per second
     Study(study::Study),
+    /// Refresh trip video recommendations and optionally compare close takes locally
+    Cull(culling::Options),
     /// Index visual descriptions of local proxies for Studio
     Visuals(visuals::Options),
     /// Cache subject positions for automatic portrait framing
@@ -205,6 +208,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "vision")]
         Command::Track(o) => print_json(visuals::tracking::index(&db, o)?),
         Command::Visuals(o) => print_json(visuals::index(&db, o)?),
+        Command::Cull(o) => print_json(culling::run(&mut db, o)?),
         Command::Study(o) => print_json(study::study(&db, o)?),
         Command::Draft(o) => print_json(edit::draft(&db, o)?),
         Command::Captions(o) => print_json(o.run(&db)?),

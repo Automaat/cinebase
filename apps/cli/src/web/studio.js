@@ -144,6 +144,11 @@ async function render() {
   const request = ++sequence;
   const q = $("query").value.trim();
   if ($("viewer").open) return;
+  if (state.culling) {
+    $("saved").setAttribute("aria-pressed", "false");
+    $("all").setAttribute("aria-pressed", "true");
+    return loadCulls(request);
+  }
   const source = $("source").value;
   const items = state.items.filter(
     (i) =>
@@ -446,9 +451,10 @@ $("boardForm").onsubmit = (e) => {
   $("newBoard").close();
   chooseBoard(name);
 };
-$("download").onclick = () => {
+$("download").onclick = () => exportSelection(boardPicks());
+function exportSelection(items) {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify({ version: 1, items: boardPicks() }, null, 2)], {
+    new Blob([JSON.stringify({ version: 1, items }, null, 2)], {
       type: "application/json",
     }),
   );
@@ -457,7 +463,7 @@ $("download").onclick = () => {
   link.download = "cinebase-selection.json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-};
+}
 function changeView(saved) {
   state.saved = saved;
   $("source").value = "";
@@ -523,6 +529,7 @@ document.onkeydown = (e) => {
     $("newBoard").open ||
     $("imports").open ||
     $("tripDialog").open ||
+    $("cullCompare").open ||
     $("vlogDesk").open
   )
     return;
@@ -542,6 +549,7 @@ const reload = () =>
       "Brak połączenia. Odśwież stronę, aby spróbować ponownie.";
   });
 initTrips();
+initCulls();
 reload();
 setInterval(() => {
   if (

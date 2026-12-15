@@ -74,6 +74,7 @@ fn passage(p: &Pitch, quality: u8) -> Option<Passage> {
         let rank = u32::from(quality) / 4
             + (frames / FPS).min(13) * 2
             + u32::from(i == 0) * 20
+            + u32::from(p.select_ms == Some(l.start_ms)) * 12
             + u32::from(text.contains('?')) * 3
             + u32::from(text.starts_with(char::is_uppercase)) * 8
             + u32::from(p.preferred.is_none()) * 40;
@@ -483,6 +484,7 @@ mod tests {
             &[],
         );
         Pitch {
+            select_ms: None,
             asset: id,
             preferred: None,
             hook: 200,

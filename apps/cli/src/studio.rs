@@ -142,11 +142,37 @@ async fn save_trip(
     State(app): State<App>,
     Json(data): Json<cinebase_catalog::Trip>,
 ) -> Web<Json<Value>> {
-    let mut db = app.db.lock().map_err(failed)?;
-    let id = db
-        .save_trip(&data, watch_source(&app))
-        .map_err(|_| StatusCode::CONFLICT)?;
-    Ok(Json(json!({"id":id})))
+    tokio::task::spawn_blocking(move || {
+        let mut db = app.db.lock().map_err(failed)?;
+        let id = db
+            .save_trip(&data, watch_source(&app))
+            .map_err(|_| StatusCode::CONFLICT)?;
+        if let Some(trip) = db.trips().map_err(failed)?.iter().find(|t| t.id == id) {
+            let mut judge = crate::culling::Judge::cached(app.options.cache.as_deref());
+            if let Err(e) =
+                crate::culling::refresh(&mut db, trip, &app.study, &app.visuals, &mut judge)
+            {
+                eprintln!("Studio selection refresh failed: {e}");
+            }
+        }
+        Ok(Json(json!({"id":id})))
+    })
+    .await
+    .map_err(failed)?
+}
+
+async fn culls(State(app): State<App>, Path(trip): Path<i64>) -> Web<Json<Value>> {
+    let db = app.db.lock().map_err(failed)?;
+    Ok(Json(json!(db.culls(trip).map_err(failed)?)))
+}
+
+async fn decide_cull(
+    State(app): State<App>,
+    Json(data): Json<cinebase_catalog::CullDecision>,
+) -> Web<Json<Value>> {
+    let db = app.db.lock().map_err(failed)?;
+    db.decide_cull(&data).map_err(|_| StatusCode::CONFLICT)?;
+    Ok(Json(json!({"ok":true})))
 }
 
 async fn library(State(app): State<App>) -> Web<Json<Value>> {
@@ -544,6 +570,17 @@ fn router(app: App) -> Router {
                 )
             }),
         )
+        .route("/api/culls/{trip}", get(culls))
+        .route("/api/culls", post(decide_cull))
+        .route(
+            "/culling.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/culling.js"),
+                )
+            }),
+        )
         .route("/api/library", get(library))
         .route("/api/search", get(search))
         .route("/api/pick", post(pick))
@@ -613,7 +650,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
             }
         })
         .unwrap_or_default();
-    let db = Catalog::open(&path)?;
+    let mut db = Catalog::open(&path)?;
     let (visuals, tracks) = if let Some(cache) = &options.cache {
         let items = db.studio_items()?;
         (
@@ -623,6 +660,12 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
     } else {
         Default::default()
     };
+    let mut judge = crate::culling::Judge::cached(options.cache.as_deref());
+    for trip in db.trips()? {
+        if let Err(e) = crate::culling::refresh(&mut db, &trip, &study, &visuals, &mut judge) {
+            eprintln!("Studio selection refresh failed: {e}");
+        }
+    }
     let app = Arc::new(Studio {
         visuals,
         tracks,

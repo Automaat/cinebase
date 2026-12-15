@@ -4,7 +4,7 @@ use crate::{
     propose::{Line, phrases},
 };
 use anyhow::{Result, ensure};
-use cinebase_catalog::{Catalog, Cue, Scene, StudioItem, is_jpeg, timestamp};
+use cinebase_catalog::{Catalog, Cue, CullFlag, Scene, StudioItem, is_jpeg, timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -29,6 +29,8 @@ impl Scope {
 
 #[derive(Serialize)]
 pub(super) struct Pitch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preferred: Option<i64>,
     pub asset: i64,
@@ -137,6 +139,16 @@ pub(super) fn scan(
     playable: impl Fn(i64) -> bool,
 ) -> Result<Vec<Pitch>> {
     let items = db.studio_items()?;
+    let mut picks = std::collections::HashMap::new();
+    if let Some(trip) = db
+        .trips()?
+        .iter()
+        .find(|t| t.collections.contains(&scope.collection))
+    {
+        for c in db.culls(trip.id)? {
+            picks.insert(c.info.asset, c);
+        }
+    }
     let mut tracks = vec![];
     let mut pool = vec![];
     let mut photos = vec![];
@@ -151,13 +163,22 @@ pub(super) fn scan(
         if item.collection != scope.collection || item.kind != "video" || !playable(item.id) {
             continue;
         }
+        let pick = picks.get(&item.id);
+        let flag = pick.map(|c| c.effective());
+        if matches!(
+            flag,
+            Some(CullFlag::Reject | CullFlag::AudioOnly | CullFlag::Duplicate)
+        ) {
+            continue;
+        }
         let cues = db.speech(item.id)?;
         if !cues.is_empty() {
             let lines = quotes(item.id, &cues);
             if !lines.is_empty() {
                 tracks.push((item, lines));
             }
-        } else if item.duration >= 3000
+        } else if flag != Some(CullFlag::Alternative)
+            && item.duration >= 3000
             && let Some(at) = time(item, 0)
             && let Some(scene) = db
                 .scenes(item.id)?
@@ -173,10 +194,18 @@ pub(super) fn scan(
                         scene.quality += crate::direct::insert_quality(&cap.samples, start)? * 0.35;
                     }
                     if let Some(view) = visuals.get(&item.id) {
-                        if view.quality < 2 {
+                        if view.quality < 2 && !pick.is_some_and(|c| c.decision.is_some()) {
                             return None;
                         }
                         scene.quality += f32::from(view.score) / 300.;
+                    }
+                    if let Some(c) = pick {
+                        if c.info.moment == scene.moment {
+                            scene.quality += 0.35;
+                        }
+                        if matches!(c.effective(), CullFlag::Best | CullFlag::Highlight) {
+                            scene.quality += 0.25;
+                        }
                     }
                     Some(scene)
                 })
@@ -191,9 +220,23 @@ pub(super) fn scan(
     }
     let mut stories = vec![];
     for (item, lines) in tracks {
+        let pick = picks.get(&item.id);
+        let select_ms = pick
+            .filter(|c| {
+                matches!(
+                    c.effective(),
+                    CullFlag::Best | CullFlag::Highlight | CullFlag::Keeper
+                )
+            })
+            .map(|c| c.info.start_ms);
         let hook = lines
             .iter()
-            .max_by_key(|l| (strength(l), std::cmp::Reverse(l.start_ms)))
+            .max_by_key(|l| {
+                (
+                    strength(l) + 2 * usize::from(select_ms == Some(l.start_ms)),
+                    std::cmp::Reverse(l.start_ms),
+                )
+            })
             .unwrap();
         let at = time(item, 0).map(|t| t + hook.start_ms / 1000);
         let cutaways = at.map_or_else(Vec::new, |t| inserts(&pool, t));
@@ -224,7 +267,36 @@ pub(super) fn scan(
         stories.push((
             score,
             Pitch {
-                preferred: visuals.get(&item.id).and_then(|v| v.preferred),
+                select_ms,
+                preferred: match pick {
+                    Some(c) if c.preferred.is_some() && c.effective() == CullFlag::Alternative => {
+                        c.preferred
+                    }
+                    Some(c)
+                        if c.effective() == CullFlag::Alternative
+                            && c.info.group != item.id
+                            && picks.get(&c.info.group).is_some_and(|other| {
+                                matches!(
+                                    other.effective(),
+                                    CullFlag::Best | CullFlag::Keeper | CullFlag::Highlight
+                                )
+                            }) =>
+                    {
+                        Some(c.info.group)
+                    }
+                    Some(c) if c.decision.is_some() || c.effective() == CullFlag::Best => None,
+                    _ => visuals
+                        .get(&item.id)
+                        .and_then(|v| v.preferred)
+                        .filter(|id| {
+                            !picks.get(id).is_some_and(|c| {
+                                matches!(
+                                    c.effective(),
+                                    CullFlag::Reject | CullFlag::AudioOnly | CullFlag::Duplicate
+                                )
+                            })
+                        }),
+                },
                 asset: item.id,
                 hook: hook.start_ms,
                 lines,
@@ -236,7 +308,12 @@ pub(super) fn scan(
     stories.sort_by_key(|(score, p)| {
         let v = visuals.get(&p.asset);
         (
-            v.is_some_and(|x| x.preferred.is_some()),
+            p.preferred.is_some(),
+            std::cmp::Reverse(
+                picks
+                    .get(&p.asset)
+                    .is_some_and(|c| matches!(c.effective(), CullFlag::Highlight | CullFlag::Best)),
+            ),
             std::cmp::Reverse(*score),
             std::cmp::Reverse(v.map(|x| x.score)),
             p.asset,
@@ -404,6 +481,7 @@ mod tests {
 
     fn example() -> (Pitch, Brief) {
         let pitch = Pitch {
+            select_ms: None,
             preferred: None,
             asset: 1,
             hook: 6500,
