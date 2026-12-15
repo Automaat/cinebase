@@ -15,6 +15,7 @@ function compareTimeline(a, b) {
   const sections = [
     ["Ujęcia i napisy", a.plan?.shots, b.plan?.shots],
     ["Dźwięk", a.plan?.audio, b.plan?.audio],
+    ["Obróbka dźwięku", a.plan?.sound, b.plan?.sound],
     ["Slajdy", a.editor?.slides, b.editor?.slides],
     ["Rozdziały", a.editor?.titles, b.editor?.titles],
     ["Pominięcia", a.editor?.omit, b.editor?.omit],

@@ -172,6 +172,15 @@ fn agent_plan_validates_ranges_scope_and_locks() {
     assert_eq!(write(&db, id, json!("reset")), Err(StatusCode::CONFLICT));
     write(&db, id, json!({"locks":[]})).unwrap();
     write(&db, id, json!({"plan":updated})).unwrap();
+    write(&db, id, json!({"locks":["audio"]})).unwrap();
+    updated["sound"] = json!({"target_lufs":-16});
+    assert_eq!(
+        write(&db, id, json!({"plan":updated})),
+        Err(StatusCode::CONFLICT)
+    );
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let finished = write(&db, id, json!({"plan":updated})).unwrap();
+    assert_eq!(finished["plan"]["sound"]["target_lufs"], -16);
 }
 
 #[test]

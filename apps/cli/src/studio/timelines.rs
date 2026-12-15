@@ -324,7 +324,10 @@ fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Val
             let changed = match lock {
                 Lock::Editor => old["editor"] != new["editor"],
                 Lock::Shots => old["plan"]["shots"] != new["plan"]["shots"],
-                Lock::Audio => old["plan"]["audio"] != new["plan"]["audio"],
+                Lock::Audio => {
+                    old["plan"]["audio"] != new["plan"]["audio"]
+                        || old["plan"]["sound"] != new["plan"]["sound"]
+                }
             };
             if changed {
                 return Err(StatusCode::CONFLICT);
