@@ -135,11 +135,34 @@ pub(super) fn review(
 }
 
 pub(super) fn hide_wildlife_locations(events: &mut [TripEvent]) {
-    // A companion angle or another visit to the same cluster can identify the site.
+    // Walk chronological intervals across event boundaries. The displayed list of
+    // simultaneous angles is capped, so it cannot define the privacy boundary.
+    let sightings: Vec<_> = events
+        .iter()
+        .flat_map(|e| &e.sources)
+        .filter(|s| s.labels.wildlife)
+        .filter_map(|s| {
+            let start = s.utc_ms?;
+            Some((start, start.saturating_add(s.duration_ms)))
+        })
+        .collect();
+    let mut sightings = sightings.into_iter().peekable();
     let mut private = BTreeSet::new();
     let mut fixes = Vec::new();
     for e in events.iter_mut() {
-        if e.sources.iter().any(|s| s.labels.wildlife) {
+        let protected = e.sources.iter().any(|s| {
+            if s.labels.wildlife {
+                return true;
+            }
+            let Some(start) = s.utc_ms else { return false };
+            while sightings.peek().is_some_and(|&(_, end)| end <= start) {
+                sightings.next();
+            }
+            sightings
+                .peek()
+                .is_some_and(|&(other, _)| other < start.saturating_add(s.duration_ms))
+        });
+        if protected {
             for s in &mut e.sources {
                 private.extend(s.place.take());
                 fixes.extend(s.gps.take());

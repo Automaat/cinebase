@@ -97,8 +97,9 @@ CREATE INDEX IF NOT EXISTS by_label_asset ON event_labels(asset);
 CREATE TRIGGER IF NOT EXISTS forget_labels AFTER DELETE ON moments BEGIN
     DELETE FROM event_labels WHERE asset=old.asset;
 END;
-CREATE TRIGGER IF NOT EXISTS replace_labels AFTER UPDATE OF embedding ON moments
-WHEN old.embedding != new.embedding OR old.preview != new.preview OR old.model != new.model BEGIN
+DROP TRIGGER IF EXISTS replace_labels;
+CREATE TRIGGER IF NOT EXISTS replace_visual_labels AFTER UPDATE OF embedding,preview ON moments
+WHEN old.embedding != new.embedding OR old.preview != new.preview BEGIN
     DELETE FROM event_labels WHERE asset=old.asset;
 END;
 
