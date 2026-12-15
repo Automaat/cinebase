@@ -14,6 +14,7 @@
   <script src="/culling.js" defer></script>
   <script src="/trips.js" defer></script>
   <script src="/events.js" defer></script>
+  <script src="/grading.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
@@ -363,6 +364,35 @@
       </div>
       <button id="tripCover" hidden>Ustaw jako okładkę wyjazdu</button>
       <small id="problem" role="status"></small>
+      <details id="grading" hidden>
+        <summary>Kolor i kadr</summary>
+        <p id="cameraInfo"></p>
+        <fieldset id="gradeFields" disabled>
+          <label>Profil wejściowy
+            <select id="gradeProfile">
+              <option value="unknown">Nieznany</option>
+              <option value="rec709">Rec.709 / po korekcji</option>
+              <option value="slog3">Sony S-Log3</option>
+              <option value="dlog">DJI D-Log</option>
+              <option value="dlog_m">DJI D-Log M</option>
+            </select>
+          </label>
+          <label>Gamut<select id="gradeGamut"></select></label>
+          <label>Konwersja<select id="gradeLut"></select></label>
+          <label>Dopasuj światło i kolor do<select id="gradeTarget"></select></label>
+          <label><input id="gradeSteady" type="checkbox" /> Stabilizuj obraz</label>
+          <label><input id="gradeTrack" type="checkbox" /> Śledź twarz w pionie</label>
+          <small>Ustawienia zastąpią wygląd kolekcji w nowych montażach. Sprawdź profil proxy i oryginału.</small>
+          <button id="gradeCompare">Porównaj od początku zakresu</button>
+          <div id="gradePair" hidden>
+            <div>Przed<canvas width="180" height="320"></canvas></div>
+            <div>Po<canvas width="180" height="320"></canvas></div>
+          </div>
+          <button class="accent" id="gradeSave">Zapisz dla nagrania</button>
+          <button id="gradeClear">Przywróć ustawienia kolekcji</button>
+        </fieldset>
+        <p id="gradeStatus" role="status"></p>
+      </details>
       <details id="insights" hidden>
         <summary id="scene"></summary>
         <div id="cues"></div>
@@ -654,6 +684,10 @@
     <div class="details">
       <div id="compare" role="group" aria-label="Porównaj wersje" hidden></div>
       <select id="revision" aria-label="Wersja montażu"></select>
+      <details id="gradeReport" hidden>
+        <summary>Kontrola obrazu · 9:16</summary>
+        <div id="gradeNotes"></div>
+      </details>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
       <details class="advanced" id="finishTools">
         <summary>Dźwięk, muzyka i animacja</summary>

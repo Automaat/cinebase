@@ -5,6 +5,7 @@ mod culling;
 mod direct;
 mod edit;
 mod enrich;
+mod finishing;
 mod framing;
 mod lightroom;
 mod mcp;
