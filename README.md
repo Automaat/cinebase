@@ -90,7 +90,7 @@ Rust callers use `Catalog::trip_events(trip)` and `cinebase_catalog::events::Eve
 
 The vocabulary covers eight Arctic and coastal species and seven general settings. Each prompt takes its best frame cosine. A background winner, a top score below 0.15, a lead below 0.015 or missing evidence leaves the field unknown. Confidence is the lead over the runner-up, capped at 1. Treat it as a relative score. An unfamiliar species can still resemble a listed one.
 
-No geocoding or location input enters scoring. Any suggested or approved species hides its event's map points and place IDs, including other visits to those clusters. Original local metadata remains intact. Keep the catalog, event names, quotes and media private.
+No geocoding or location input enters scoring. Any suggested or approved species hides its event's map points and place IDs, including other visits to those clusters and clusters with a point within 1 km of the event. When a collection moves to another trip, wildlife captures retain this protection while the labels stay in the original trip. Original local metadata remains intact. Keep the catalog, event names, quotes and media private.
 
 Studio reads allowed choices from `species` and `places` in the timeline response. Each source's `labels.species` and `labels.place` is null for missing or uncertain evidence, or contains `value` and `confidence`. Reviewed values have null confidence. Use the same revision and asset envelope as above with `{"op":"label","kind":"place","value":"las"}` or `{"op":"label","kind":"species","value":null}` for a reviewed unknown.
 

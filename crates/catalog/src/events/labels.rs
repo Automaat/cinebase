@@ -68,6 +68,8 @@ pub struct Label {
 pub struct Labels {
     pub species: Option<Label>,
     pub place: Option<Label>,
+    #[serde(skip)]
+    wildlife: bool,
 }
 
 impl Labels {
@@ -85,18 +87,28 @@ pub(super) fn read(db: &Connection, trip: i64) -> Result<BTreeMap<i64, Labels>> 
     if !db.table_exists(None, "event_labels")? {
         return Ok(result);
     }
-    let mut stmt =
-        db.prepare("SELECT asset,kind,value,confidence FROM event_labels WHERE trip=?")?;
+    // A transfer preserves site protection while decisions stay in their original trip.
+    let mut stmt = db.prepare(
+        "SELECT l.asset,l.kind,l.value,l.confidence,l.trip FROM event_labels l
+         JOIN assets a ON a.id=l.asset JOIN trip_sources t ON t.collection=a.collection
+         WHERE t.trip=?1 AND (l.trip=?1 OR (l.kind='species' AND l.value IS NOT NULL))",
+    )?;
     let mut rows = stmt.query([trip])?;
     while let Some(row) = rows.next()? {
         let labels = result.entry(row.get(0)?).or_default();
-        let slot = match row.get_ref(1)?.as_str()? {
+        let kind = row.get_ref(1)?.as_str()?;
+        let value: Option<String> = row.get(2)?;
+        labels.wildlife |= kind == "species" && value.is_some();
+        if row.get::<_, i64>(4)? != trip {
+            continue;
+        }
+        let slot = match kind {
             "species" => &mut labels.species,
             "place" => &mut labels.place,
             _ => continue,
         };
         *slot = Some(Label {
-            value: row.get(2)?,
+            value,
             confidence: row.get(3)?,
         });
     }
@@ -125,15 +137,22 @@ pub(super) fn review(
 pub(super) fn hide_wildlife_locations(events: &mut [TripEvent]) {
     // A companion angle or another visit to the same cluster can identify the site.
     let mut private = BTreeSet::new();
+    let mut fixes = Vec::new();
     for e in events.iter_mut() {
-        if e.sources
-            .iter()
-            .any(|s| s.labels.species.as_ref().is_some_and(|l| l.value.is_some()))
-        {
+        if e.sources.iter().any(|s| s.labels.wildlife) {
             for s in &mut e.sources {
                 private.extend(s.place.take());
-                s.gps = None;
+                fixes.extend(s.gps.take());
             }
+        }
+    }
+    // Clusters are anchored at the first fix, so a nearby point can fall across an edge.
+    for s in events.iter().flat_map(|e| &e.sources) {
+        if let (Some(place), Some(gps)) = (s.place, s.gps)
+            && !private.contains(&place)
+            && fixes.iter().any(|&p| super::nearby(p, gps))
+        {
+            private.insert(place);
         }
     }
     for e in events {
@@ -192,7 +211,9 @@ impl Catalog {
         let tx = self.0.transaction()?;
         tx.query_row("SELECT id FROM trips WHERE id=?", [trip], |_| Ok(()))?;
         tx.execute(
-            "DELETE FROM event_labels WHERE trip=? AND confidence IS NOT NULL",
+            "DELETE FROM event_labels WHERE trip=?1 AND confidence IS NOT NULL
+             AND asset IN (SELECT a.id FROM assets a JOIN trip_sources t
+                           ON a.collection=t.collection WHERE t.trip=?1)",
             [trip],
         )?;
         let mut count = 0;

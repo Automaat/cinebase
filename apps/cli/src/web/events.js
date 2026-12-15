@@ -221,7 +221,10 @@ async function loadEvents(request) {
     for (const { block, day, merge, approved } of filters) {
       block.hidden = !!query && !approved.some(label => label.includes(query));
       merge.hidden = !!query;
-      if (!block.hidden) day.hidden = empty.hidden = false;
+      if (!block.hidden) {
+        day.hidden = false;
+        empty.hidden = true;
+      }
     }
   };
   search.oninput();

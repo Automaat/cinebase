@@ -333,6 +333,49 @@ fn offline_labels_require_review_and_protect_companion_angles_and_revisits() {
 }
 
 #[test]
+fn transferred_wildlife_keeps_its_privacy_across_cluster_edges() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let mut assets = Vec::new();
+    for (i, lat) in [63., 63.0072, 63.0144, 63.1].into_iter().enumerate() {
+        assets.push(add(
+            &mut db,
+            &format!("{i}.jpg"),
+            "card",
+            "A",
+            "",
+            Some([lat, 16.]),
+        ));
+    }
+    let t = trip(&mut db, &["card"]);
+    let before = db.trip_events(t).unwrap();
+    assert_eq!(before.events[1].place, Some(assets[0]));
+    assert_eq!(before.events[2].place, Some(assets[2]));
+    db.edit_event(
+        t,
+        &before.revision,
+        assets[1],
+        EventEdit::Label {
+            kind: LabelKind::Species,
+            value: Some("bielik".into()),
+        },
+    )
+    .unwrap();
+    let mut old = db.trips().unwrap().remove(0);
+    old.collections.clear();
+    db.save_trip(&old, None).unwrap();
+    let moved = trip(&mut db, &["card"]);
+    let after = db.trip_events(moved).unwrap();
+    assert!(after.events[1].sources[0].labels.species.is_none());
+    for event in &after.events[..3] {
+        assert!(event.place.is_none());
+        assert!(event.sources[0].place.is_none());
+        assert!(event.sources[0].gps.is_none());
+    }
+    assert_eq!(after.events[3].place, Some(assets[3]));
+    assert!(after.events[3].sources[0].gps.is_some());
+}
+
+#[test]
 fn unknown_for_missing_weak_tied_or_replaced_visual_evidence() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let a = add(&mut db, "a.jpg", "card", "A", "", None);
