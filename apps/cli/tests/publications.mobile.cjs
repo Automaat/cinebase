@@ -39,6 +39,8 @@ test("private mobile publication planning uses local requests only", async () =>
         const body = req.postDataJSON();
         const c = body.change;
         if (body.revision !== revision || req.headers()["x-cinebase"] !== "1") errors.push("write");
+        if (c.op === "add" && c.reference.url.startsWith("http:"))
+          return route.fulfill({ status: 422 });
         if (c.op === "add") journal.references[1] = c.reference;
         else if (c.op === "plan")
           journal.calendar["1-2"] = {
@@ -61,9 +63,13 @@ test("private mobile publication planning uses local requests only", async () =>
     await page.locator("#publications summary").click();
     const ref = page.locator("#referenceForm");
     await ref.locator("[name=title]").fill("<img> travel");
-    await ref.locator("[name=url]").fill("https://example.org/" + "a".repeat(150));
+    await ref.locator("[name=url]").fill("http://example.org/ref");
     await ref.locator("[name=hook]").fill("Test");
     await ref.locator("[name=seconds]").fill("2, 4, 2");
+    await ref.locator("button").click();
+    await page.getByText(/Sprawdź link HTTPS/).waitFor();
+    assert.equal(await ref.locator("[name=title]").inputValue(), "<img> travel");
+    await ref.locator("[name=url]").fill("https://example.org/" + "a".repeat(150));
     await ref.locator("button").click();
     await page.getByText(/otwarcie 25%/).waitFor();
     assert.equal(await page.locator("#publicationLibrary img").count(), 0);

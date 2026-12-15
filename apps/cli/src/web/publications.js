@@ -278,12 +278,17 @@ async function loadPublications() {
       } catch (error) {
         if (!current()) return;
         body.disabled = false;
-        status.textContent =
-          error.status === 409
-            ? "Zmieniono dane. Zamknij i otwórz panel, aby odświeżyć."
-            : error.status === 422 || error.status === 413
-              ? "Sprawdź dane, identyfikatory opublikowanych wpisów i format pliku."
-              : "Nie potwierdzono zapisu. Sprawdź połączenie ze Studio i otwórz panel ponownie.";
+        if (error.status === 409) {
+          status.textContent = "Zmieniono dane. Zamknij i otwórz panel, aby odświeżyć.";
+        } else if (error.status === 422 && change.op === "add") {
+          status.textContent =
+            "Sprawdź link HTTPS i dane inspiracji. Jeśli materiał zniknął z wyjazdu, wybierz inny.";
+        } else if (error.status === 422 || error.status === 413) {
+          status.textContent = "Sprawdź dane, identyfikatory opublikowanych wpisów i format pliku.";
+        } else {
+          status.textContent =
+            "Nie potwierdzono zapisu. Sprawdź połączenie ze Studio i otwórz panel ponownie.";
+        }
       }
     };
     session.save = save;

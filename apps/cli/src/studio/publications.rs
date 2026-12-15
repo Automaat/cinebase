@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, State},
     http::{StatusCode, Uri},
 };
-use cinebase_catalog::Catalog;
+use cinebase_catalog::{Catalog, JournalWrite};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -267,13 +267,14 @@ fn save(db: &mut Catalog, trip: i64, edit: Edit) -> Web<i64> {
     }
     let attachment = journal.apply(trip, edit)?;
     let document = serde_json::to_string(&journal).map_err(failed)?;
-    if !db
+    match db
         .save_publication_journal(trip, revision, &document, attachment)
         .map_err(failed)?
     {
-        return Err(StatusCode::CONFLICT);
+        JournalWrite::Saved => Ok(revision + 1),
+        JournalWrite::Conflict => Err(StatusCode::CONFLICT),
+        JournalWrite::InvalidAttachment => Err(INVALID),
     }
-    Ok(revision + 1)
 }
 
 pub(super) async fn list(State(app): State<App>, Path(trip): Path<i64>) -> Web<Json<View>> {

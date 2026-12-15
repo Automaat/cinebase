@@ -27,6 +27,13 @@ impl Trip {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum JournalWrite {
+    Saved,
+    Conflict,
+    InvalidAttachment,
+}
+
 impl Catalog {
     pub fn publication_journal(&self, trip: i64) -> Result<(i64, Option<String>)> {
         Ok(self.0.query_row(
@@ -44,7 +51,7 @@ impl Catalog {
         revision: i64,
         document: &str,
         attachment: Option<i64>,
-    ) -> Result<bool> {
+    ) -> Result<JournalWrite> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -62,7 +69,7 @@ impl Catalog {
                 )
                 .optional()?;
             if valid != Some(true) {
-                return Ok(false);
+                return Ok(JournalWrite::InvalidAttachment);
             }
         }
         let written = tx.execute(
@@ -73,7 +80,11 @@ impl Catalog {
             (trip, revision, document),
         )?;
         tx.commit()?;
-        Ok(written == 1)
+        Ok(if written == 1 {
+            JournalWrite::Saved
+        } else {
+            JournalWrite::Conflict
+        })
     }
 
     pub fn trips(&self) -> Result<Vec<Trip>> {

@@ -38,7 +38,10 @@ fn journal_is_scoped_and_rejects_stale_or_invalid_changes() {
     let mut db = setup();
     assert_eq!(write(&mut db, 0, reference()), Ok(1));
     assert_eq!(write(&mut db, 0, reference()), Err(StatusCode::CONFLICT));
-    assert!(!db.save_publication_journal(1, 0, "{}", None).unwrap());
+    assert_eq!(
+        db.save_publication_journal(1, 0, "{}", None).unwrap(),
+        JournalWrite::Conflict
+    );
     assert_eq!(read(&db, 2).unwrap().0, 0);
     for url in [
         "",
@@ -97,7 +100,8 @@ fn authorized_attachments_are_trip_local_and_never_suggested_as_new_footage() {
         assert_eq!(write(&mut db, 0, change.clone()), Err(INVALID));
         change["authorized"] = json!(true);
         if collection == "two" {
-            assert_eq!(write(&mut db, 0, change.clone()), Err(StatusCode::CONFLICT));
+            assert_eq!(write(&mut db, 0, change.clone()), Err(INVALID));
+            assert_eq!(read(&db, 1).unwrap().0, 0);
         } else {
             assert_eq!(view(&db, 1).unwrap().candidates[0].asset, id);
             assert_eq!(write(&mut db, 0, change.clone()), Ok(1));
@@ -131,6 +135,15 @@ fn offline_calendar_accepts_sparse_patches_and_rejects_whole_bad_batches() {
     )
     .unwrap();
     write(&mut db, 3, csv).unwrap();
+    assert_eq!(
+        write(
+            &mut db,
+            4,
+            json!({"op":"schedule","id":"1-2","day":day,"published":false}),
+        ),
+        Err(INVALID)
+    );
+    assert!(read(&db, 1).unwrap().1.calendar["1-2"].published);
     let metrics = |db: &Catalog| json!(read(db, 1).unwrap().1.calendar["1-2"].metrics);
     assert_eq!(
         metrics(&db),
