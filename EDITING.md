@@ -146,7 +146,7 @@ Validate a Resolve import in an isolated 30 fps project at the chosen dimensions
 | API format | Project | Selection |
 | --- | --- | --- |
 | `cinematic` | Reel | Short alternating camera angles, including ambient or silent footage |
-| `photo` | Photo story | Clips from one video collection leading to a fitted JPEG reveal |
+| `photo` | Photo story | Clips from one video collection leading to a fitted JPEG reveal. Aligned clips stop at the photo time. Check undated clips manually. |
 | `travel` | Reel | Different events in trip order |
 | `behind_scenes` | Reel | Simultaneous companion angles when available |
 | `vlog` | Vlog | Longer takes with a chapter title at each event boundary |

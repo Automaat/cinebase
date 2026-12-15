@@ -116,6 +116,48 @@ fn photo_lead_in_plays_in_capture_order_before_the_reveal() {
 }
 
 #[test]
+fn photo_lead_in_ends_at_the_reveal_and_excludes_later_events() {
+    let mut db = setup_at(3, |i| {
+        format!(
+            "2025-01-01T{}Z",
+            ["10:00:00", "12:00:00", "10:00:19"][i as usize]
+        )
+    });
+    photo_at(
+        &mut db,
+        "too-early.jpg",
+        &"b".repeat(64),
+        Some("2025-01-01T09:00:00Z".into()),
+    );
+    assert!(
+        !generate(&db, 1)
+            .unwrap()
+            .stories
+            .iter()
+            .any(|s| s.format == Photo)
+    );
+    let hero = photo_at(
+        &mut db,
+        "end.jpg",
+        &"a".repeat(64),
+        Some("2025-01-01T10:00:20Z".into()),
+    );
+    let slate = generate(&db, 1).unwrap();
+    let story = slate.stories.iter().find(|s| s.format == Photo).unwrap();
+    assert_eq!(
+        story.beats.iter().map(|b| b.asset).collect::<Vec<_>>(),
+        [1, 3, hero]
+    );
+    assert_eq!(story.beats[1].frames, FPS);
+    let id = create(&db, 1, accept(&slate, Photo)).unwrap();
+    let doc: Value =
+        serde_json::from_str(&db.timeline_document(id, Some(1)).unwrap().unwrap()).unwrap();
+    assert_eq!(doc["editor"]["hero"], hero);
+    assert_eq!(doc["editor"]["clips"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["plan"]["shots"][1]["frames"], FPS);
+}
+
+#[test]
 fn seven_formats_preserve_the_evidence_order_and_camera_sound() {
     let mut db = setup(8);
     photo(&mut db, "a.jpg", &"a".repeat(64));

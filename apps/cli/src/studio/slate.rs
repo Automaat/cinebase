@@ -165,12 +165,30 @@ fn range(s: &EventSource, cull: Option<&Cull>) -> Option<(i64, i64, bool, bool)>
     (start >= 0 && end.saturating_sub(start) >= 34).then_some((start, end, speech, accepted))
 }
 
+impl Take<'_> {
+    fn at(&self) -> Option<i64> {
+        self.source.utc_ms.map(|ms| ms.saturating_add(self.start))
+    }
+
+    fn duration_before(&self, reveal: Option<i64>) -> i64 {
+        let duration = self.end - self.start;
+        self.at().zip(reveal).map_or(duration, |(start, end)| {
+            duration.min(end.saturating_sub(start))
+        })
+    }
+}
+
 fn choose(format: Format, takes: &mut [Take<'_>], index: &EventIndex) -> Option<Story> {
     let (_, title, prompt, limit, seconds) = format.profile();
     let minimum = if format == Cinematic { 1 } else { 2 };
     let mut picked: Vec<usize> = Vec::new();
     let mut events = BTreeSet::new();
     let mut cameras = BTreeSet::new();
+    // Undated footage remains eligible when the clock cannot establish order.
+    let earliest = takes
+        .iter()
+        .filter(|t| !t.source.jpeg)
+        .min_by_key(|t| t.at());
     for pos in 0..limit {
         let photo = format == Carousel || (format == Photo && pos == 0);
         let first = picked.first().map(|&i| &takes[i]);
@@ -179,9 +197,14 @@ fn choose(format: Format, takes: &mut [Take<'_>], index: &EventIndex) -> Option<
             .enumerate()
             .filter(|(i, t)| !picked.contains(i) && t.source.jpeg == photo)
             .filter(|(_, t)| {
-                format != Photo
-                    || pos < 2
-                    || t.source.collection == takes[picked[1]].source.collection
+                if format != Photo {
+                    true
+                } else if let Some(hero) = first {
+                    t.duration_before(hero.at()) >= 34
+                        && (pos < 2 || t.source.collection == takes[picked[1]].source.collection)
+                } else {
+                    earliest.is_some_and(|clip| clip.duration_before(t.at()) >= 34)
+                }
             })
             .filter(|(_, t)| t.recent.is_none() || pos < minimum)
             .min_by_key(|(_, t)| {
@@ -189,7 +212,7 @@ fn choose(format: Format, takes: &mut [Take<'_>], index: &EventIndex) -> Option<
                     first.is_some_and(|a| a.source.simultaneous.contains(&t.source.asset));
                 let same_event = first.is_some_and(|a| a.event == t.event);
                 let timing = first
-                    .and_then(|a| a.source.utc_ms.zip(t.source.utc_ms))
+                    .and_then(|a| a.at().zip(t.at()))
                     .map(|(a, b)| (b > a, a.abs_diff(b)));
                 (
                     t.recent.map(|n| 8 - n).unwrap_or_default(),
@@ -224,9 +247,11 @@ fn choose(format: Format, takes: &mut [Take<'_>], index: &EventIndex) -> Option<
     if picked.len() < minimum {
         return None;
     }
+    let mut reveal = None;
     if format == Photo {
+        reveal = takes[picked[0]].at();
         // Proximity selects the lead-in, aligned capture order determines playback.
-        picked[1..].sort_unstable();
+        picked[1..].sort_by_key(|&i| (takes[i].at().unwrap_or(i64::MAX), i));
         picked.rotate_left(1);
     }
     if matches!(format, Travel | Vlog | Sequence) {
@@ -241,7 +266,8 @@ fn choose(format: Format, takes: &mut [Take<'_>], index: &EventIndex) -> Option<
         let frames = if format == Carousel {
             0
         } else {
-            ((t.end - t.start).min(i64::from(seconds) * 1000) * i64::from(FPS) / 1000) as u32
+            let duration = t.duration_before(if s.jpeg { None } else { reveal });
+            (duration.min(i64::from(seconds) * 1000) * i64::from(FPS) / 1000) as u32
         };
         let chapter = (format == Vlog && chapters.insert(t.event))
             .then(|| format!("Rozdział {} · Wydarzenie {}", chapters.len(), t.event));
