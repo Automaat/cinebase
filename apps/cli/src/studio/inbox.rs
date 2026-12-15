@@ -21,7 +21,7 @@ use std::{
 
 #[derive(Clone)]
 pub(super) struct Inbox {
-    collection: String,
+    pub(super) collection: String,
     root: PathBuf,
 }
 
