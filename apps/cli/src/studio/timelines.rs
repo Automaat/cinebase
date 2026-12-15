@@ -380,6 +380,20 @@ fn prepare(
         if let Some(plan) = &doc.plan {
             ids.extend(plan.shots.iter().map(|s| s.asset));
             ids.extend(plan.audio.iter().map(|a| a.asset));
+            for shot in &plan.shots {
+                if let Some(finish) = &shot.finish
+                    && let crate::finishing::Target::Jpeg { id, revision } = &finish.settings.target
+                {
+                    if !scope
+                        .sources
+                        .get(id)
+                        .is_some_and(|s| s.kind == "photo" && &s.revision == revision)
+                    {
+                        return Err(invalid);
+                    }
+                    ids.insert(*id);
+                }
+            }
         }
         match &doc.editor {
             Some(Editor::Album { slides, .. }) => ids.extend(slides.iter().map(|s| s.asset)),

@@ -127,8 +127,10 @@ async fn render(State(app): State<App>, Path((id, version)): Path<(i64, i64)>) -
         if doc.source != super::digest(&scope.sources)? {
             return Err(StatusCode::CONFLICT);
         }
-        let plan = doc.plan.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+        let mut plan = doc.plan.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
         let cache = cache(&app)?;
+        crate::finishing::resolve(&db, &mut plan, cache, Some(&cache.join("luts")))
+            .map_err(failed)?;
         let portrait = scope.kind != "vlog";
         let scene = doc
             .opening

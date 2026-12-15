@@ -32,7 +32,7 @@ pub fn load(cache: &Path, items: &[StudioItem]) -> Tracks {
 }
 
 impl Track {
-    fn curve(&self, start: i64, frames: u32) -> Vec<f32> {
+    pub(crate) fn curve(&self, start: i64, frames: u32) -> Vec<f32> {
         // The middle of each 500 ms interval represents its whole sample.
         let first = (start / 500) as usize;
         let last = ((start + (i64::from(frames) * 1000 - 1) / i64::from(FPS)) / 500) as usize;

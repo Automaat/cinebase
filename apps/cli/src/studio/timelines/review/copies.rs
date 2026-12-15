@@ -18,7 +18,7 @@ use std::{
 fn key(value: impl Serialize) -> Result<String> {
     Ok(format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&("review-v1", value))?)
+        Sha256::digest(serde_json::to_vec(&("review-v2", value))?)
     ))
 }
 
@@ -116,6 +116,7 @@ pub(super) fn make(
         music: None,
         luts: None,
         hd: false,
+        finish: false,
     };
     let media = inputs(db, cache, plan)?;
     let layers = sounds(cache, plan)?;
@@ -124,6 +125,14 @@ pub(super) fn make(
     let mut parts = Vec::new();
     let mut luts = BTreeMap::new();
     for shot in &plan.shots {
+        if let Some(finish) = &shot.finish
+            && let Look::Lut { name, sha256 } = &finish.settings.look
+        {
+            ensure!(
+                hash(&cache.join("luts").join(format!("{name}.cube")))? == *sha256,
+                "finishing LUT changed"
+            );
+        }
         if let Look::Lut { name, sha256 } = &shot.look
             && !luts.contains_key(&(shot.asset, name, sha256))
         {

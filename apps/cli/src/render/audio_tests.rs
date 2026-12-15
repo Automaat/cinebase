@@ -81,6 +81,7 @@ fn rendered_flash_and_tone_stay_in_sync() -> Result<()> {
         face: 0,
         music: None,
         luts: None,
+        finish: false,
         hd: false,
     }
     .render(&db)?;
@@ -138,6 +139,7 @@ fn mix(cache: &Path, audio: Value, sound: Value) -> Result<Vec<f32>> {
         face: 0,
         music: None,
         luts: None,
+        finish: false,
         hd: false,
     }
     .mix(&plan, dir.path(), 120)?;

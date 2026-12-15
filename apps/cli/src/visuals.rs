@@ -50,7 +50,7 @@ struct Record {
     observation: Observation,
 }
 
-fn signature(cache: &Path, item: &StudioItem) -> Result<String> {
+pub(crate) fn signature(cache: &Path, item: &StudioItem) -> Result<String> {
     let meta = cache.join(format!("{}.mp4", item.id)).symlink_metadata()?;
     ensure!(meta.is_file(), "missing proxy");
     let stamp = meta
