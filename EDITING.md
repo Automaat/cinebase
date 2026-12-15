@@ -55,6 +55,37 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
 - Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The player in **Projekty** plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
 
+## Finish a video source
+
+Open a playable video in Studio and expand **Kolor i kadr**. Camera declarations are hints. Check the actual proxy and original before choosing an input profile. Unknown footage and Rec.709 (including already corrected footage) allow only native color. Profiles alone never change pixels.
+
+1. For a technical conversion, put a licensed 3D CUBE file in the private `CACHE/luts` directory. Use a regular file, a stem of up to 64 ASCII letters, digits, underscores or hyphens and the exact prefix below. The prefix declares the LUT input. Verify the manufacturer documentation yourself. Cinebase ships no LUTs.
+2. Select the input, gamut and conversion. **Bez LUT** bypasses the collection transform. Matching is optional. Select a rendered JPEG or the adjacent shot. Comparison uses the first occurrence in the active selection and a neighboring video's opening. Final matching takes the preceding video shot or the following one when the previous shot is absent or a still.
+3. Enable **Stabilizuj obraz** for FFmpeg `deshake` with mirrored edges. A missing filter preserves original motion and adds a warning. **Śledź twarz w pionie** uses the [local face tracks](#visual-analysis) only in 9:16. A manual pan takes precedence. Missing or sparse detections retain the plan's framing.
+4. Set the start of the range, then press **Porównaj od początku zakresu**. The comparison shows native and processed frames up to 400 ms into a two-second preview. **Zapisz dla nagrania** saves the override for new Studio edits. **Przywróć ustawienia kolekcji** removes it. Recheck settings after replacing a proxy, JPEG or LUT.
+
+| Input | Gamut | Example local filename |
+| --- | --- | --- |
+| Sony S-Log3 | S-Gamut3.Cine | `sony_cine_display.cube` |
+| Sony S-Log3 | S-Gamut3 | `sony_sgamut3_display.cube` |
+| DJI D-Log | D-Gamut | `dji_dlog_display.cube` |
+| DJI D-Log M | Unspecified | `dji_dlogm_display.cube` |
+
+The override replaces the shot look, including any collection LUT or Log preview. The renderer verifies the selected LUT by SHA-256. It applies the existing exposure trim, then matches brightness and channel balance with bounded RGB gains. A very dark, bright or absent neighbor leaves the match neutral. Use similar compositions. The estimate uses the mean color of one portrait sample and can pick up a strong color cast from the scene. The same gains apply to landscape and portrait.
+
+When both opening shots match each other, they aim for a shared midpoint. Later shots follow the corrected preceding frame. If the proxy signature changes, Studio skips the old override and collection conversion, keeps native color and flags the shot. Reopen the video and save the correct settings again.
+
+Open **Kontrola obrazu · 9:16** in the project player for timed warnings on processed shots. Check highlight or shadow clipping, low edge detail, a subject close to the side or missing tracking. These sample-based hints can flag intentional silhouettes or flat backgrounds. Review motion in the finished MP4.
+
+Keep `CACHE/finishing.json`, the catalog, proxies, LUTs and edit bundles private. The source settings are bound to the indexed clip and proxy signature. Existing plans and deployments require no configuration change. To apply current overrides from the CLI, run the first command. To reproduce the saved decisions, use the resulting plan without `--finish`. It retains the portrait curve, measured gains and warnings. Keep the same input encoding when switching to `--masters`. A proxy with a baked-in conversion needs separate treatment.
+
+```sh
+cinebase render /private/plan.json /private/cache /private/cache/edits/graded --finish
+cinebase render /private/cache/edits/graded/edit.json /private/cache /private/cache/edits/replay --hd
+```
+
+With FFmpeg, ffprobe, libx264, deshake and lut3d installed, run `cargo test --locked -p cinebase synthetic_finishing -- --ignored` for the generated motion grid, JPEG and synthetic cube test.
+
 ## Direct a story
 
 Use the same catalog and proxy cache throughout. Keep all artifacts private. The study contains source paths and the proposal prints verbatim transcript excerpts. Run the study once and reuse it across cuts. Refresh it after reindexing or replacing media.

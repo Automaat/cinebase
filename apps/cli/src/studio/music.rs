@@ -397,6 +397,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             face: cfg.caption_face,
             music,
             luts,
+            finish: false,
             hd: false,
         }
         .render(&db)?;
