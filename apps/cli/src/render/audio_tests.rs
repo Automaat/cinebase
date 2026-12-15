@@ -162,6 +162,36 @@ fn rms(samples: &[f32]) -> f32 {
 }
 
 #[test]
+fn voice_trim_delay_and_gain_match_the_sample_clock() -> Result<()> {
+    use crate::sound::voice;
+    if !available() {
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut wav = voice::fixture(90);
+    // Drop a loud first second, keep a quieter second and trim before the end.
+    for (i, sample) in wav[44..].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let level: i16 = if (48000..96000).contains(&i) {
+            8192
+        } else {
+            16384
+        };
+        sample.copy_from_slice(&level.to_le_bytes());
+    }
+    let take = voice::store(tmp.path(), "demo", 0, &wav)?;
+    let sound = json!({"voice":{"source":"demo","take":take.id,
+        "at_frame":17,"start_frame":30,"frames":30,"gain_db":-6}});
+    let samples = mix(tmp.path(), json!([]), sound)?;
+    let begin = 17 * 1600;
+    let end = begin + 48000;
+    assert!(rms(&samples[..begin]) < 0.0001);
+    assert!((rms(&samples[begin + 240..end - 240]) - 0.1253).abs() < 0.001);
+    assert!(rms(&samples[end..]) < 0.0001);
+    assert_eq!(voice::read(tmp.path(), "demo", &take.id)?, wav);
+    Ok(())
+}
+
+#[test]
 fn sound_library_only_accepts_bounded_local_wav_layers() -> Result<()> {
     let cache = tempfile::tempdir()?;
     let dir = cache.path().join("sounds");

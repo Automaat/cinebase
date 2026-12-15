@@ -213,6 +213,18 @@ impl Render {
             filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
             pads.push_str(&format!("[a{i}]"));
         }
+        if let Some(voice) = &plan.sound.voice {
+            let i = filters.len();
+            cmd.args(["-f", "wav"]);
+            input(&mut cmd, &voice.path(&self.cache), 0);
+            let start = voice.start_frame * SAMPLES;
+            let end = start + voice.frames * SAMPLES;
+            let delay = voice.at_frame * SAMPLES;
+            let gain = voice.gain_db;
+            let fade_out = end - start - 240;
+            filters.push(format!("[{i}:a:0]atrim=start_sample={start}:end_sample={end},asetpts=N/SR/TB,pan=stereo|c0=c0|c1=c0,volume={gain}dB,afade=t=in:ns=240,afade=t=out:ss={fade_out}:ns=240,adelay={delay}S:all=1[a{i}]"));
+            pads.push_str(&format!("[a{i}]"));
+        }
         let n = filters.len();
         if n == 0 {
             filters.push("anullsrc=r=48000:cl=stereo[mix]".into());
