@@ -247,6 +247,7 @@ async function loadSlate() {
 async function loadProjects(request) {
   const trip = state.trip?.id || 0;
   if (projectTrip !== trip) {
+    resetPublications(trip);
     $("slate").hidden = !trip;
     $("slate").open = false;
     $("slateGrid").replaceChildren();
@@ -535,6 +536,7 @@ function drawFiles() {
   );
 }
 function initProjects() {
+  initPublications();
   $("slate").ontoggle = loadSlate;
   $("newProject").onclick = () => maker(null);
   $("manualPanel").ontoggle = () => {

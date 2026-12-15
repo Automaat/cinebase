@@ -130,7 +130,7 @@ struct Take<'a> {
     uses: usize,
 }
 
-fn range(s: &EventSource, cull: Option<&Cull>) -> Option<(i64, i64, bool, bool)> {
+pub(super) fn range(s: &EventSource, cull: Option<&Cull>) -> Option<(i64, i64, bool, bool)> {
     if cull.is_some_and(|c| {
         matches!(
             c.effective(),

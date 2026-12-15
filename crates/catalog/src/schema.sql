@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS trip_sources (
 );
 CREATE INDEX IF NOT EXISTS by_trip ON trip_sources(trip);
 
+CREATE TABLE IF NOT EXISTS publication_journals (
+    trip INTEGER PRIMARY KEY REFERENCES trips(id),
+    revision INTEGER NOT NULL,
+    document TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS event_clocks(
     trip INTEGER NOT NULL REFERENCES trips(id),
     collection TEXT NOT NULL, camera TEXT NOT NULL,

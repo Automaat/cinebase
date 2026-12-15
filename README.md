@@ -35,6 +35,8 @@ Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, m
 
 Open [Projekty → Plan wyjazdu](EDITING.md#trip-story-slate) to compare seven story formats, review camera angles and approve an editable draft. A single clip with no transcript is enough to start.
 
+Use the [private publication journal](EDITING.md#private-publication-journal) to annotate references, plan publication dates and compare manually imported results offline.
+
 Choose [Utwórz → Rolka](EDITING.md#automatic-direction) to discover stories in local transcripts, compare complete cuts and save a preferred version from another device. The [direction API](EDITING.md#direction-api) supports the same workflow for agents.
 
 The optional [local story agent](EDITING.md#local-story-agent) builds a narrative across recordings, checks the rendered draft and prepares a second cut for review. Add [visual analysis](EDITING.md#visual-analysis) to find actions in video, compare retakes, follow faces in portrait edits and inspect sample frames with a local vision model. [Score an edit](EDITING.md#music-in-studio) to align cutaways to beats and duck a local track under speech. [Travel graphics](EDITING.md#travel-graphics) add an animated title or regional route to both formats.
