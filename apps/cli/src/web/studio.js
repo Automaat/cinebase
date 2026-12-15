@@ -694,6 +694,7 @@ function openRevision() {
   );
 }
 function screen(format, keepTime = false) {
+  kitScreen($("revision").value, format);
   const root = "/cut/" + $("revision").value + "/";
   refreshMusic($("revision").value);
   refreshGraphics($("revision").value);

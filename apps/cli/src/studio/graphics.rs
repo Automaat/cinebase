@@ -86,6 +86,7 @@ impl Design {
 }
 
 pub(super) struct Scene {
+    pub(super) labels: Vec<String>,
     background: RgbaImage,
     heading: RgbaImage,
     points: Vec<map::Point>,
@@ -98,6 +99,7 @@ impl Scene {
     #[cfg(test)]
     pub(super) fn sample() -> Self {
         Self {
+            labels: vec![],
             background: RgbaImage::from_pixel(160, 150, Rgba([7, 20, 30, 255])),
             heading: RgbaImage::new(160, 150),
             points: vec![[15., 80.], [145., 80.]],
@@ -148,7 +150,9 @@ impl Scene {
             244,
         );
         let mut points = vec![];
+        let mut labels = vec![d.title.clone(), d.kicker.clone()];
         if let Some(route) = route {
+            labels.extend([route.origin.clone(), route.destination.clone()]);
             points = map::paint(&mut background, route, &cache.join("atlas/land.geojson"))?;
             let first = points[0];
             let last = *points.last().unwrap();
@@ -184,6 +188,7 @@ impl Scene {
             );
         }
         Ok(Self {
+            labels,
             background,
             heading,
             points,
