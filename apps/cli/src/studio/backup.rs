@@ -2,7 +2,7 @@ mod metadata;
 #[cfg(test)]
 mod tests;
 
-use super::App;
+use super::{App, FileLock};
 use anyhow::{Context, Result, ensure};
 use cinebase_catalog::Catalog;
 use serde::{Deserialize, Serialize};
@@ -169,23 +169,6 @@ impl Manifest {
     }
 }
 
-struct BackupLock(File);
-
-impl BackupLock {
-    fn acquire(root: &Path) -> Result<Self> {
-        let file = File::open(root)?;
-        file.try_lock().context("backup directory busy")?;
-        Ok(Self(file))
-    }
-}
-
-impl Drop for BackupLock {
-    fn drop(&mut self) {
-        // A concurrent FFmpeg launch can retain the open file description until exec.
-        let _ = self.0.unlock();
-    }
-}
-
 impl Create {
     pub fn run(&self, db: &Path) -> Result<PathBuf> {
         Ok(self.update(db, None)?.0)
@@ -217,7 +200,7 @@ impl Create {
                     .is_none_or(|c| !root.starts_with(c) && !c.starts_with(&root)),
             "separate backups from the catalog and cache"
         );
-        let lock = BackupLock::acquire(&root)?;
+        let lock = FileLock::acquire(File::open(&root)?).context("backup directory busy")?;
 
         let previous = Self::history(&root, &library)?;
         let created_ns = u64::try_from(now()?.as_nanos())?;

@@ -28,7 +28,7 @@ pub struct Captions {
     pub cues: Option<PathBuf>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Card {
     pub start: u32,
@@ -144,7 +144,7 @@ fn strip(font: &FontArc, text: &str) -> RgbaImage {
     overlay
 }
 
-fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+pub(crate) fn subtitles(cards: &[Card]) -> String {
     let mut srt = String::new();
     for (i, c) in cards.iter().enumerate() {
         srt.push_str(&format!(
@@ -155,7 +155,11 @@ fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32
             lines(&c.text).join("\n")
         ));
     }
-    fs::write(dir.join("speech.srt"), srt)?;
+    srt
+}
+
+fn burn(dir: &Path, vertical: &Path, font: &FontArc, cards: &[Card], frames: u32) -> Result<()> {
+    fs::write(dir.join("speech.srt"), subtitles(cards))?;
     fs::write(dir.join("cues.json"), serde_json::to_vec_pretty(cards)?)?;
     composite(dir, vertical, cards, frames, Layout::Strip, |_, text| {
         Ok(text.map_or_else(|| RgbaImage::new(864, 192), |t| strip(font, t)))

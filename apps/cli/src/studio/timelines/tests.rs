@@ -75,6 +75,75 @@ fn write(db: &Catalog, id: i64, change: Value) -> Web<Value> {
     apply(db, id, patch_for(&inspect(db, id, None)?, change), None)
 }
 
+#[test]
+fn route_is_locked_versioned_and_restored_from_backup() {
+    use crate::studio::backup;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Backup {
+        #[command(flatten)]
+        create: backup::Create,
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("live.sqlite");
+    let mut db = Catalog::open(&path).unwrap();
+    let id = setup(&mut db, "reel");
+    let plan = json!({"version":1,"name":"Clip","shots":[{"asset":1,"start_ms":0,"frames":60,"speed":[{"source":60,"output":45}]}],"audio":[]});
+    let prior = write(&db, id, json!({"plan":plan})).unwrap();
+    let route = json!({"correction_s":10,"segments":[[
+        {"utc_ms":10000,"x":0,"y":0,"elevation":5},
+        {"utc_ms":30000,"x":2,"y":3,"elevation":15}
+    ]],"animation":{"at_frame":0,"frames":60}});
+    let mut bad = route.clone();
+    bad["segments"][0][1]["utc_ms"] = json!(0);
+    assert_eq!(
+        write(&db, id, json!({"route":bad})),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    let saved = write(&db, id, json!({"route":route})).unwrap();
+    let (_, layer, frames) = selected_plan(
+        &db,
+        id,
+        &Preview {
+            version: saved["version"].as_i64().unwrap(),
+            source: saved["source"].as_str().unwrap().into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(frames, 45);
+    assert_eq!(json!(layer), route);
+    assert_eq!(saved["plan"], prior["plan"]);
+    assert_eq!(saved["undo"], prior["version"]);
+    assert!(animation(&db, Some(id)).unwrap().is_some());
+    write(&db, id, json!({"locks":["shots"]})).unwrap();
+    assert_eq!(
+        write(&db, id, json!({"route":null})),
+        Err(StatusCode::CONFLICT)
+    );
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let removed = write(&db, id, json!({"route":null})).unwrap();
+    assert!(animation(&db, Some(id)).unwrap().is_none());
+    write(&db, id, json!({"restore":removed["undo"]})).unwrap();
+    let dest = temp.path().join("restore");
+    let backup = Backup::try_parse_from([
+        std::path::PathBuf::from("backup"),
+        temp.path().join("backups"),
+    ])
+    .unwrap();
+    let snapshot = backup.create.run(&path).unwrap();
+    backup::restore(&snapshot, &dest).unwrap();
+    let copy = Catalog::read_only(&dest.join("cinebase.sqlite")).unwrap();
+    assert_eq!(inspect(&copy, id, None).unwrap()["draft"]["route"], route);
+    assert!(inspect(&copy, id, Some(2)).unwrap()["draft"]["route"].is_null());
+    photo(&mut db, "a.jpg", "new-export");
+    let stale = inspect(&db, id, None).unwrap();
+    assert_eq!(stale["stale"], true);
+    assert_eq!(stale["draft"]["route"], route);
+    assert_eq!(stale["draft"]["plan"], prior["plan"]);
+    assert!(animation(&db, Some(id)).unwrap().is_none());
+}
+
 fn album(a: i64, b: i64) -> Value {
     json!({"edit":{"editor":{"kind":"album","caption":"Jezioro","slides":[
         {"asset":a,"focus":35,"fill":true},{"asset":b,"focus":50,"fill":false}
@@ -221,7 +290,7 @@ fn speed_curves_follow_source_bounds_locks_and_history() {
         version: saved["version"].as_i64().unwrap(),
         source: saved["source"].as_str().unwrap().into(),
     };
-    let selected = selected_plan(&db, id, &data).unwrap();
+    let (selected, _, _) = selected_plan(&db, id, &data).unwrap();
     assert_eq!(selected.validate(&db).unwrap(), 77);
     let time = crate::timing::Timing::new(&selected);
     assert_eq!(
@@ -239,7 +308,7 @@ fn speed_curves_follow_source_bounds_locks_and_history() {
     let restored = write(&db, id, json!({"restore":saved["undo"]})).unwrap();
     assert_eq!(restored["plan"], original["plan"]);
     assert_eq!(
-        selected_plan(&db, id, &data).unwrap_err(),
+        selected_plan(&db, id, &data).err().unwrap(),
         StatusCode::CONFLICT
     );
     plan["shots"][1]["speed"] = json!([{"source":1,"output":2}]);

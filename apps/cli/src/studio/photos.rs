@@ -348,7 +348,14 @@ pub(super) fn stage_stills(
     Ok(())
 }
 
-fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<Value>> {
+fn render(
+    app: &App,
+    db: &Catalog,
+    s: &Story,
+    items: &[StudioItem],
+    project: Option<i64>,
+) -> Web<Json<Value>> {
+    let route = super::timelines::animation(db, project)?;
     let cache = app
         .options
         .cache
@@ -402,6 +409,11 @@ fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<
     }
     .render_with_stills(db, stage.path())
     .map_err(failed)?;
+    if let Some(route) = route {
+        route
+            .composite(&output, plan.validate(db).map_err(failed)?)
+            .map_err(failed)?;
+    }
     if !plan.audio.is_empty()
         && let Some(config) = cfg
     {
@@ -442,7 +454,7 @@ pub(super) async fn story(
             .map_err(|_| StatusCode::CONFLICT)?;
         let items = db.project_items(project.project).map_err(failed)?;
         data.photo.verify(&items)?;
-        let result = render(&app, &db, &data, &items)?;
+        let result = render(&app, &db, &data, &items, project.project)?;
         super::projects::record(
             &app,
             project.project,
