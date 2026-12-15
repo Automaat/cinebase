@@ -870,8 +870,8 @@ mod tests {
             }],
         )
         .unwrap();
-        db.resume_inbox("card", "/private/card").unwrap();
-        db.resume_inbox("inactive", "/private/other").unwrap();
+        db.resume_inboxes(&[("card", "/private/card"), ("inactive", "/private/other")])
+            .unwrap();
         for collection in ["card", "inactive"] {
             db.queue_arrival(collection, "hidden-path/take.mp4", &"a".repeat(64))
                 .unwrap();

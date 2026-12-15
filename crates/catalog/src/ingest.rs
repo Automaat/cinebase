@@ -51,22 +51,60 @@ fn read_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
 
 impl Catalog {
     /// Called only after taking the exclusive worker lock for this catalog.
-    pub fn resume_inbox(&mut self, collection: &str, root: &str) -> Result<()> {
+    pub fn resume_inboxes(&mut self, sources: &[(&str, &str)]) -> Result<()> {
         let tx = self.0.transaction()?;
-        tx.execute(
-            "INSERT OR IGNORE INTO ingest_sources(collection,root)
-            SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM assets WHERE collection=?1)",
-            params![collection, root],
-        )?;
-        ensure!(
+        // A typo before the first arrival must not reserve a source forever.
+        for (collection, root) in sources {
             tx.execute(
-                "UPDATE ingest_sources SET online=0,checked=NULL WHERE collection=? AND root=?",
-                params![collection, root]
-            )? == 1,
-            "use a dedicated collection and the original inbox root"
-        );
-        tx.execute("UPDATE ingest_jobs SET state='queued',stage='verify' WHERE collection=? AND state='running'", [collection])?;
+                "DELETE FROM ingest_sources WHERE (collection=? OR root=?)
+                AND NOT EXISTS(SELECT 1 FROM ingest_jobs WHERE collection=ingest_sources.collection)
+                AND NOT EXISTS(SELECT 1 FROM assets WHERE collection=ingest_sources.collection)",
+                params![collection, root],
+            )?;
+        }
+        for &(collection, root) in sources {
+            tx.execute(
+                "INSERT OR IGNORE INTO ingest_sources(collection,root)
+            SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM assets WHERE collection=?1)",
+                params![collection, root],
+            )?;
+            ensure!(
+                tx.execute(
+                    "UPDATE ingest_sources SET online=0,checked=NULL WHERE collection=? AND root=?",
+                    params![collection, root]
+                )? == 1,
+                "use a dedicated collection and the original inbox root"
+            );
+            tx.execute("UPDATE ingest_jobs SET state='queued',stage='verify' WHERE collection=? AND state='running'", [collection])?;
+        }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn staging_directory(&self, cache: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT name FROM ingest_staging WHERE cache=?",
+                [cache],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn track_staging(&self, cache: &str, name: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO ingest_staging(cache,name) VALUES(?,?)",
+            [cache, name],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_staging(&self, cache: &str, name: &str) -> Result<()> {
+        self.0.execute(
+            "DELETE FROM ingest_staging WHERE cache=? AND name=?",
+            [cache, name],
+        )?;
         Ok(())
     }
 
@@ -124,7 +162,8 @@ impl Catalog {
 
     pub fn control_arrival(&self, collection: &str, id: i64, retry: bool) -> Result<bool> {
         let changed = if retry {
-            self.0.execute("UPDATE ingest_jobs SET state='queued',stage='verify',updated=unixepoch()
+            self.0.execute("UPDATE ingest_jobs SET state='queued',stage='verify',updated=unixepoch(),
+             digest=CASE WHEN state='failed' AND stage='verify' THEN '' ELSE digest END
              WHERE collection=?1 AND id=?2 AND state IN ('failed','cancelled') AND
              (SELECT count(*) FROM ingest_jobs WHERE collection=?1 AND state IN ('queued','running')) < ?3",params![collection,id,CAPACITY])?
         } else {
@@ -144,6 +183,20 @@ impl Catalog {
                 "SELECT EXISTS(SELECT 1 FROM ingest_jobs WHERE collection=? AND path=?)",
             )?
             .query_row(params![collection, path], |r| r.get(0))?)
+    }
+
+    pub fn retry_checksum(&self, job: &mut Job, digest: String) -> Result<()> {
+        ensure!(
+            digest.len() == 64
+                && digest.bytes().all(|c| c.is_ascii_hexdigit())
+                && self.0.execute(
+                    "UPDATE ingest_jobs SET digest=? WHERE id=? AND state='running' AND digest=''",
+                    params![digest, job.id]
+                )? == 1,
+            "invalid checksum retry"
+        );
+        job.digest = digest;
+        Ok(())
     }
 
     pub fn arrival_stage(&self, id: i64, stage: &str) -> Result<()> {

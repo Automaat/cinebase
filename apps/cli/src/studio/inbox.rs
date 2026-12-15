@@ -80,6 +80,7 @@ pub(super) fn start(path: &Path, options: &Options) -> Result<()> {
     ensure!(cache.is_dir(), "expected an existing private cache");
     let mut db = Catalog::open(&path)?;
     let mut sources = Vec::new();
+    let mut bindings = Vec::new();
     for inbox in &options.inbox {
         let root = &inbox.root;
         ensure!(
@@ -110,12 +111,14 @@ pub(super) fn start(path: &Path, options: &Options) -> Result<()> {
                 "use a canonical inbox directory"
             );
         }
-        db.resume_inbox(
-            &inbox.collection,
+        bindings.push((
+            inbox.collection.as_str(),
             root.to_str().context("expected UTF-8 inbox path")?,
-        )?;
+        ));
         sources.push(Watcher::new(inbox.clone()));
     }
+    db.resume_inboxes(&bindings)?;
+    reclaim_staging(&db, &cache)?;
     let engine = options.inbox_speech.clone();
     let model = options.model.clone();
     std::thread::Builder::new()
@@ -223,12 +226,12 @@ impl Watcher {
         if !self.online {
             return Ok(false);
         }
-        let Some(job) = db.claim_arrival(&self.source.collection)? else {
+        let Some(mut job) = db.claim_arrival(&self.source.collection)? else {
             return Ok(false);
         };
         if let Err(err) = self
             .check_mount()
-            .and_then(|_| process(db, &self.source.root, &job, cache, model, engine))
+            .and_then(|_| process(db, &self.source.root, &mut job, cache, model, engine))
         {
             eprintln!("Inbox job {}: {err}", job.id);
             if self.check_mount().is_err() {
@@ -314,16 +317,63 @@ fn snapshot(root: &Path, job: &Job, target: &Path) -> Result<u64> {
     Ok(size)
 }
 
+const STAGING_PREFIX: &str = ".tmp-inbox-";
+
+// Only the registered directory in the configured cache belongs to this worker.
+fn reclaim_staging(db: &Catalog, cache: &Path) -> Result<()> {
+    let key = cache.to_str().context("expected UTF-8 cache")?;
+    if let Some(name) = db.staging_directory(key)? {
+        ensure!(
+            name.starts_with(STAGING_PREFIX) && Path::new(&name).file_name() == Some(name.as_ref()),
+            "invalid staging registration"
+        );
+        match fs::remove_dir_all(cache.join(&name)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+            other => other?,
+        }
+        db.forget_staging(key, &name)?;
+    }
+    Ok(())
+}
+
 fn process(
+    db: &mut Catalog,
+    root: &Path,
+    job: &mut Job,
+    cache: &Path,
+    model: Option<&Path>,
+    engine: Option<&Path>,
+) -> Result<()> {
+    if job.digest.is_empty() {
+        db.retry_checksum(job, checksum(root, &job.path)?)?;
+    }
+    reclaim_staging(db, cache)?;
+    let staging = tempfile::Builder::new()
+        .prefix(STAGING_PREFIX)
+        .tempdir_in(cache)?;
+    let dir = staging.path();
+    let key = cache.to_str().context("expected UTF-8 cache")?;
+    let name = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("invalid staging name")?
+        .to_owned();
+    db.track_staging(key, &name)?;
+    let result = prepare(db, root, job, cache, model, engine, dir);
+    staging.close()?;
+    db.forget_staging(key, &name)?;
+    result
+}
+
+fn prepare(
     db: &mut Catalog,
     root: &Path,
     job: &Job,
     cache: &Path,
     model: Option<&Path>,
     engine: Option<&Path>,
+    dir: &Path,
 ) -> Result<()> {
-    let staging = tempfile::tempdir_in(cache)?;
-    let dir = staging.path();
     let photo = is_jpeg(&job.path);
     let kind = if photo { "photo" } else { "video" };
     let input = dir.join(if photo { "input.jpg" } else { "input.mov" });
@@ -351,6 +401,7 @@ fn process(
         "jpg",
         Some(if photo { "mjpeg" } else { "mov" }),
     )?;
+    fs::remove_file(input)?;
     db.arrival_stage(job.id, "index")?;
     let path = if photo { "0.jpg" } else { "0.mp4" };
     let asset = Asset {

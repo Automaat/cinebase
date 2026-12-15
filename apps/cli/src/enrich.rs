@@ -136,9 +136,9 @@ pub fn recognize(engine: &Path, input: &Path, duration: i64) -> Result<Vec<Cue>>
     if cinebase_catalog::probe(input, "video")?.audio.is_empty() {
         return Ok(vec![]);
     }
-    let tmp = tempfile::tempdir()?;
-    whisper(engine, "pl", tmp.path(), &[(0, duration, input.to_owned())])?;
-    read(&tmp.path().join("0.wav.json"), duration)
+    let dir = input.parent().context("missing staging directory")?;
+    whisper(engine, "pl", dir, &[(0, duration, input.to_owned())])?;
+    read(&dir.join("0.wav.json"), duration)
 }
 
 // Relative edge energy and exposure on the same size preview, not a focus verdict.

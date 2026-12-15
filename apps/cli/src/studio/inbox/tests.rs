@@ -19,7 +19,7 @@ fn card() -> Result<(tempfile::TempDir, Catalog, Watcher)> {
     fs::create_dir(&root)?;
     fs::write(root.join(".cinebase-inbox"), "trip\n")?;
     let mut db = Catalog::open(&dir.path().join("test.sqlite"))?;
-    db.resume_inbox("trip", root.to_str().unwrap())?;
+    db.resume_inboxes(&[("trip", root.to_str().unwrap())])?;
     Ok((
         dir,
         db,
@@ -72,8 +72,9 @@ fn stable_only_no_raw_or_symlinks_and_reject_partial_copy() -> Result<()> {
     assert!(!response.contains(&job.digest) && !response.contains(root.to_str().unwrap()));
     fs::write(root.join("take.mp4"), b"complete")?;
     assert!(db.control_arrival("trip", job.id, true)?);
-    let restored = db.claim_arrival("trip")?.unwrap();
+    let mut restored = db.claim_arrival("trip")?.unwrap();
     assert_eq!(restored.id, job.id);
+    db.retry_checksum(&mut restored, checksum(&root, "take.mp4")?)?;
     assert_eq!(snapshot(&root, &restored, &dir.path().join("copy"))?, 8);
     Ok(())
 }
@@ -97,8 +98,8 @@ fn outages_restart_backpressure_and_cancellation() -> Result<()> {
     db.arrival_stage(job.id, "proxy")?;
     drop(db);
     let mut db = Catalog::open(&dir.path().join("test.sqlite"))?;
-    assert!(db.resume_inbox("trip", "/wrong").is_err());
-    db.resume_inbox("trip", root.to_str().unwrap())?;
+    assert!(db.resume_inboxes(&[("trip", "/wrong")]).is_err());
+    db.resume_inboxes(&[("trip", root.to_str().unwrap())])?;
     let gone = dir.path().join("offline");
     fs::rename(&root, &gone)?;
     fs::create_dir(&root)?;
@@ -194,9 +195,29 @@ fn synthetic_pocket_and_rendered_jpeg() -> Result<()> {
     )?;
     upload(&root, "edit.jpg", &jpeg)?;
     upload(&root, "edit.ARW", &jpeg)?;
+    fs::write(root.join("edit.jpg.sha256"), "0".repeat(64))?;
     watcher.discover(&db)?;
     watcher.discover(&db)?;
     assert!(watcher.tick(&mut db, dir.path(), None, None)?);
+    let failed = db
+        .inbox("trip")?
+        .jobs
+        .into_iter()
+        .find(|job| job.name == "edit.jpg")
+        .unwrap();
+    assert_eq!(failed.state, "failed");
+    fs::write(
+        root.join("edit.jpg.sha256"),
+        format!("{:x}", Sha256::digest(&jpeg)),
+    )?;
+    assert!(db.control_arrival("trip", failed.id, true)?);
+    assert!(watcher.tick(&mut db, dir.path(), None, None)?);
+    assert!(
+        db.inbox("trip")?
+            .jobs
+            .iter()
+            .any(|job| job.id == failed.id && job.state == "ready")
+    );
     assert_eq!(db.studio_items()?.len(), 2);
     assert_eq!(db.inbox("trip")?.jobs.len(), 3);
     assert!(db.inbox("trip")?.jobs.iter().all(|j| j.state == "ready"));
@@ -216,5 +237,42 @@ fn synthetic_pocket_and_rendered_jpeg() -> Result<()> {
     assert!(watcher.tick(&mut db, dir.path(), None, None)?);
     assert_eq!(db.variants(original.id)?[0].status, "verified");
     assert!(!db.needs_speech(original.id)?);
+    Ok(())
+}
+
+#[test]
+fn rejected_roots_roll_back_and_unused_bindings_can_be_corrected() -> Result<()> {
+    let (_dir, mut db, watcher) = card()?;
+    let root = watcher.source.root.to_str().unwrap();
+    db.queue_arrival("trip", "one.jpg", &"a".repeat(64))?;
+    assert!(
+        db.resume_inboxes(&[("other", "/new"), ("trip", "/wrong")])
+            .is_err()
+    );
+    assert!(db.inbox("other").is_err());
+    db.resume_inboxes(&[("other", "/typo")])?;
+    db.resume_inboxes(&[("other", "/correct"), ("trip", root)])?;
+    assert!(db.resume_inboxes(&[("trip", "/wrong")]).is_err());
+    Ok(())
+}
+
+#[test]
+fn restart_reclaims_only_registered_private_staging() -> Result<()> {
+    let (dir, db, _watcher) = card()?;
+    let cache = dir.path();
+    let abandoned = cache.join(".tmp-inbox-owned");
+    let unrelated = cache.join(".tmp-inbox-unrelated");
+    fs::create_dir(&abandoned)?;
+    fs::create_dir(&unrelated)?;
+    for file in ["input.mov", "0.jpg", "0.mp4", "0.wav"] {
+        fs::write(abandoned.join(file), b"private")?;
+    }
+    db.track_staging(cache.to_str().unwrap(), ".tmp-inbox-owned")?;
+    drop(db);
+    let db = Catalog::open(&cache.join("test.sqlite"))?;
+    reclaim_staging(&db, cache)?;
+    reclaim_staging(&db, cache)?;
+    assert!(!abandoned.exists());
+    assert!(unrelated.is_dir());
     Ok(())
 }

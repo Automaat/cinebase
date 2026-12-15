@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS ingest_jobs(
     UNIQUE(collection,path)
 );
 CREATE INDEX IF NOT EXISTS ingest_pending ON ingest_jobs(collection,state,priority,id);
+CREATE TABLE IF NOT EXISTS ingest_staging(
+    cache TEXT PRIMARY KEY, name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS moments(
     id INTEGER PRIMARY KEY AUTOINCREMENT, asset INTEGER NOT NULL, start_ms INTEGER NOT NULL,
     end_ms INTEGER NOT NULL, transcript TEXT NOT NULL, labels TEXT NOT NULL,
