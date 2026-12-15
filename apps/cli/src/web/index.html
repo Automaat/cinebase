@@ -19,6 +19,7 @@
   <script src="/events.js" defer></script>
   <script src="/grading.js" defer></script>
   <script src="/studio.js" defer></script>
+  <script src="/digest.js" defer></script>
   <script src="/voice.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
@@ -49,6 +50,11 @@
     </div>
   </header>
   <main>
+    <details id="tripDigest">
+      <summary>Skrzynka wyjazdów</summary>
+      <p id="digestStatus" role="status"></p>
+      <div id="digestGroups"></div>
+    </details>
     <details id="imports" hidden>
       <summary>Import z NAS <span id="importStatus"></span></summary>
       <div id="importSources"></div>
@@ -983,7 +989,7 @@
       </div>
     </div>
   </dialog>
-  <dialog id="imports">
+  <dialog id="lightroomStatus">
     <div class="viewerTop">
       <strong>Import z Lightrooma</strong
       ><button id="dismiss" data-icon="close" aria-label="Zamknij"></button>
