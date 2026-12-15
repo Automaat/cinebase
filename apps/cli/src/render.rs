@@ -36,10 +36,14 @@ pub struct Render {
     pub luts: Option<PathBuf>,
     #[arg(long)]
     pub hd: bool,
+    /// Apply current Studio source overrides to this plan
+    #[arg(long)]
+    pub finish: bool,
 }
 
-fn verified_lut(root: &Path, name: &str, hash: &str) -> Result<Vec<u8>> {
+pub(crate) fn verified_lut(root: &Path, name: &str, hash: &str) -> Result<Vec<u8>> {
     let path = root.join(format!("{name}.cube"));
+    ensure!(crate::edit::valid_name(name), "invalid LUT name");
     let data = fs::read(&path).with_context(|| format!("read LUT {name}"))?;
     ensure!(
         format!("{:x}", Sha256::digest(&data)) == hash,
@@ -54,7 +58,7 @@ pub(crate) fn ffmpeg() -> Command {
     cmd
 }
 
-fn input(cmd: &mut Command, path: &Path, start: i64) {
+pub(crate) fn input(cmd: &mut Command, path: &Path, start: i64) {
     cmd.args([
         "-protocol_whitelist",
         "file",
@@ -314,15 +318,8 @@ impl Render {
                 &std::path::absolute(self.source(s.asset))?,
                 s.start_ms,
             );
-            if let Look::Lut { name, sha256 } = &s.look {
-                let lut = verified_lut(
-                    self.luts.as_deref().context("--luts required by plan")?,
-                    name,
-                    sha256,
-                )?;
-                fs::write(scratch.path().join("transform.cube"), lut)?;
-                cmd.current_dir(scratch.path());
-            }
+            crate::finishing::transform(s, &self.cache, self.luts.as_deref(), scratch.path())?;
+            cmd.current_dir(scratch.path());
         }
         let mut chain = video_filter(s, w, h, photo);
         let duration = s.frames as f64 / FPS as f64;
@@ -467,13 +464,23 @@ impl Render {
     }
 
     pub fn render_with_stills(self, db: &Catalog, stills: &Path) -> Result<serde_json::Value> {
-        let plan: Plan = serde_json::from_slice(&fs::read(&self.plan)?)?;
+        let mut plan: Plan = serde_json::from_slice(&fs::read(&self.plan)?)?;
         let total = plan.validate(db)?;
+        if self.finish {
+            crate::finishing::attach(
+                db,
+                &self.cache,
+                &mut plan,
+                &crate::finishing::load(&self.cache)?,
+            )?;
+            plan.validate(db)?;
+        }
         ensure!(
             !self.output.try_exists()?,
             "output exists, choose another revision"
         );
         self.validate_sources(db, &plan)?;
+        crate::finishing::resolve(db, &mut plan, &self.cache, self.luts.as_deref())?;
         let font = self
             .font
             .as_ref()
@@ -518,20 +525,26 @@ pub(crate) fn check_frames(path: &Path, frames: u32) -> Result<()> {
     Ok(())
 }
 
-fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
+pub(crate) fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
     if photo && s.fit {
         return format!(
             "scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x141518,setsar=1,zoompan=z=1:d={}:s={w}x{h}:fps=30,scale=out_range=tv,format=yuv420p",
             s.frames
         );
     }
-    let mut x = s.focus_x.to_string();
-    let mut left = s.focus_x;
-    for (i, right) in s.pan.iter().enumerate() {
+    let curve = s
+        .finish
+        .as_ref()
+        .filter(|_| w < h)
+        .and_then(|f| f.curve.split_first());
+    let (&focus, pan) = curve.unwrap_or((&s.focus_x, &s.pan));
+    let mut left = focus;
+    let mut x = left.to_string();
+    for (i, right) in pan.iter().enumerate() {
         x.push_str(&format!(
             "+({})*clip(n*{}/{}-{i},0,1)",
             right - left,
-            s.pan.len(),
+            pan.len(),
             (s.frames - 1).max(1)
         ));
         left = *right;
@@ -545,19 +558,33 @@ fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
     if photo {
         chain.push_str(&format!(",zoompan=z='1+{}*on/{}':x='(iw-iw/zoom)*{x}':y='(ih-ih/zoom)*{y}':d={}:s={w}x{h}:fps=30,scale=out_range=tv,format=yuv420p",s.zoom_to-1.,(s.frames-1).max(1),s.frames));
     } else {
+        if s.finish.as_ref().is_some_and(|f| f.settings.stabilize) {
+            chain.insert_str(0, "deshake=edge=mirror,");
+        }
         chain.insert_str(
             0,
             "setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=0.10,",
         );
     }
-    if s.look == Look::LogPreview {
+    let look = s.finish.as_ref().map_or(&s.look, |f| &f.settings.look);
+    if *look == Look::LogPreview {
         chain.push_str(",eq=contrast=1.48:brightness=0.024:saturation=1.45:gamma=1.09");
     }
-    if matches!(s.look, Look::Lut { .. }) {
+    if matches!(look, Look::Lut { .. }) {
         chain.push_str(",format=gbrp16le,lut3d=file=transform.cube:interp=tetrahedral");
     }
     if s.exposure != 0. {
         chain.push_str(&format!(",exposure=exposure={}", s.exposure));
+    }
+    if let Some([r, g, b]) = s
+        .finish
+        .as_ref()
+        .and_then(|f| f.gains)
+        .filter(|v| *v != [1.; 3])
+    {
+        chain.push_str(&format!(
+            ",format=gbrp16le,colorchannelmixer=rr={r}:gg={g}:bb={b}"
+        ));
     }
     chain
 }

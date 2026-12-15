@@ -378,6 +378,7 @@ fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<
         face: cfg.as_ref().map_or(0, |c| c.caption_face),
         music: None,
         luts: lut.and_then(|p| p.parent().map(|p| p.to_owned())),
+        finish: true,
         hd: true,
     }
     .render_with_stills(db, stage.path())
