@@ -62,3 +62,16 @@ CREATE TRIGGER IF NOT EXISTS invalidate_analysis AFTER UPDATE OF embedding ON mo
     DELETE FROM speech WHERE asset=old.asset;
     DELETE FROM scenes WHERE moment=old.id;
 END;
+
+CREATE TABLE IF NOT EXISTS trips (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    offset_minutes INTEGER NOT NULL,
+    cover INTEGER,
+    version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS trip_sources (
+    collection TEXT PRIMARY KEY,
+    trip INTEGER NOT NULL REFERENCES trips(id)
+);
+CREATE INDEX IF NOT EXISTS by_trip ON trip_sources(trip);

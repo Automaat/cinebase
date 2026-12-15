@@ -164,13 +164,18 @@
             (i) =>
               i.collection === c &&
               i.revision &&
-              c.split("-")[0] === source.value.split("-")[0],
+              (state.trip || c.split("-")[0] === source.value.split("-")[0]),
           ),
       ) || (choices.includes(source.value) ? source.value : "");
   }
   async function open() {
     if (!desk.open) desk.showModal();
-    if (!ready) {
+    if (!ready || ready !== state.scopeKey) {
+      ++sequence;
+      selected = null;
+      make.disabled = true;
+      chapters.replaceChildren();
+      $("vlogTime").textContent = "";
       const videos = unique(
         state.items
           .filter((i) => i.kind === "video" && state.playable.includes(i.id))
@@ -200,7 +205,7 @@
       $("vlogName").value =
         state.name === "Biblioteka" ? "Dziennik podróży" : state.name;
       reset();
-      ready = true;
+      ready = state.scopeKey;
     }
     const before = track.value;
     const tracks = await api("music").catch(() => []);

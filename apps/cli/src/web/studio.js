@@ -43,7 +43,8 @@ let visible = [],
   stopAt = null;
 const player = $("player");
 const unique = (items) => [...new Set(items)];
-const boardPicks = () => state.boards.filter((p) => p.board === state.board);
+const boardPicks = () =>
+  state.boards.filter((p) => p.board === state.board && inTrip(p.asset));
 const same = (a, b) =>
   a.asset === b.asset &&
   a.start_ms === b.start_ms &&
@@ -58,7 +59,14 @@ const clock = (ms) =>
     .join(":");
 const span = (p) => clock(p.start_ms) + " – " + clock(p.end_ms);
 const date = (i) =>
-  i.captured?.slice(0, 10).split("-").reverse().join(".") || "";
+  state.trip && state.days[i.id] != null
+    ? new Date(state.days[i.id] * 86400000).toLocaleDateString("pl-PL", {
+        timeZone: "UTC",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      })
+    : i.captured?.slice(0, 10).split("-").reverse().join(".") || "";
 const options = (id, names, value) =>
   $(id).replaceChildren(
     ...names.map((n) => new Option(n, n, false, n === value)),
@@ -90,7 +98,7 @@ function updateBoards() {
   const names = unique([
     "Moja selekcja",
     state.board,
-    ...state.boards.map((p) => p.board),
+    ...state.boards.filter((p) => inTrip(p.asset)).map((p) => p.board),
   ]);
   for (const id of ["boards", "destination"]) options(id, names, state.board);
   $("badge").textContent = boardPicks().length;
@@ -99,17 +107,11 @@ function updateBoards() {
 async function load() {
   const data = await api("library");
   if ($("viewer").open) return;
-  const source = $("source").value;
   Object.assign(state, data);
+  state.archive = data.items;
+  $("libraryError").hidden = true;
+  tripView();
   window.dispatchEvent(new Event("cinebase-loaded"));
-  const names = unique(state.items.map((i) => i.collection)).sort();
-  options("source", ["Wszystkie źródła", ...names], source);
-  $("source").options[0].value = "";
-  const prefix = unique(names.map((n) => n.split("-")[0]));
-  state.name =
-    prefix.length === 1
-      ? prefix[0][0].toUpperCase() + prefix[0].slice(1)
-      : "Biblioteka";
   $("sync").className =
     "status " +
     (data.sync?.error || data.sync?.failed
@@ -146,19 +148,27 @@ async function render() {
   const items = state.items.filter(
     (i) =>
       (!source || source === i.collection) &&
+      (state.saved || !state.day || tripDay(i) === state.day) &&
       (state.filter === "all" ||
         state.filter === i.kind ||
         (state.filter === "export" && i.revision)),
   );
   const byId = new Map(items.map((i) => [i.id, i]));
   $("all").setAttribute("aria-pressed", !state.saved);
+  $("tripMaterials").hidden = !state.saved;
+  $("tripDays").hidden = !state.trip || state.saved || !state.items.length;
   $("saved").setAttribute("aria-pressed", state.saved);
+  if (state.home && !state.saved) {
+    visible = [];
+    draw();
+    return;
+  }
   $("boardbar").hidden = !state.saved;
   $("kicker").textContent = state.saved
-    ? "Selekcje"
-    : state.name === "Biblioteka"
-      ? "Cinebase Studio"
-      : "Biblioteka";
+    ? state.trip?.name || "Selekcje"
+    : state.trip
+      ? "Wyjazd"
+      : "Cinebase Studio";
   $("title").textContent = state.saved ? state.board : state.name;
   $("sort").disabled = !!q || state.saved;
   $("sort").innerHTML =
@@ -178,6 +188,8 @@ async function render() {
     let hits;
     const params = new URLSearchParams({ q });
     if (source) params.set("collection", source);
+    if (state.trip) params.set("trip", state.trip.id);
+    if (!state.saved && state.day) params.set("day", state.day);
     if (state.filter !== "all") params.set("kind", state.filter);
     try {
       hits = await api("search?" + params);
@@ -219,18 +231,23 @@ async function render() {
   }
   visible = list;
   const movies = list.filter((e) => e.item.kind === "video").length;
-  $("info").textContent = !list.length
-    ? state.saved
-      ? "Brak pasujących pozycji. Dodaj kadry z biblioteki przyciskiem +."
-      : state.filter === "export"
-        ? "Brak eksportów. Zapisz pierwsze zdjęcie JPEG w folderze Lightrooma."
-        : "Brak materiałów dla tych filtrów."
-    : q
-      ? "Wyniki: " +
-        list.length +
-        " · " +
-        (state.semantic ? "Obraz i tekst" : "Tekst")
-      : "Wideo: " + movies + "   ·   Zdjęcia: " + (list.length - movies);
+  $("info").textContent =
+    state.trip && !state.items.length
+      ? state.trip.collections.length
+        ? "Czekam na pierwsze materiały z przypisanych źródeł."
+        : "Ten wyjazd jest pusty. Dodaj źródła w ustawieniach wyjazdu."
+      : !list.length
+        ? state.saved
+          ? "Brak pasujących pozycji. Dodaj kadry z biblioteki przyciskiem +."
+          : state.filter === "export"
+            ? "Brak eksportów. Zapisz pierwsze zdjęcie JPEG w folderze Lightrooma."
+            : "Brak materiałów dla tych filtrów."
+        : q
+          ? "Wyniki: " +
+            list.length +
+            " · " +
+            (state.semantic ? "Obraz i tekst" : "Tekst")
+          : "Wideo: " + movies + "   ·   Zdjęcia: " + (list.length - movies);
   draw();
 }
 function draw() {
@@ -344,6 +361,8 @@ function openItem(index) {
   $("trim").hidden = !video;
   for (const key of ["play", "setIn", "setOut"]) $(key).hidden = !ready;
   $("filename").textContent = file(i);
+  $("tripCover").hidden = !state.trip;
+  $("tripCover").onclick = () => saveCover(i);
   $("meta").textContent = [
     i.collection,
     i.camera,
@@ -445,8 +464,16 @@ function changeView(saved) {
   $("query").value = "";
   $("filters").firstElementChild.click();
 }
-$("all").onclick = () => changeView(false);
-$("saved").onclick = () => changeView(true);
+$("all").onclick = () => goTrips("#trips");
+$("tripMaterials").onclick = () => {
+  tripView();
+  changeView(false);
+};
+$("saved").onclick = () => {
+  state.saved = true;
+  tripView();
+  changeView(true);
+};
 $("filters").onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -494,24 +521,27 @@ document.onkeydown = (e) => {
     $("typeLab").open ||
     $("photography").open ||
     $("newBoard").open ||
-    $("imports").open
+    $("imports").open ||
+    $("tripDialog").open ||
+    $("vlogDesk").open
   )
     return;
   if ($("viewer").open) {
     if (e.target === player) return;
     if (e.key === "ArrowLeft") openItem(current - 1);
     if (e.key === "ArrowRight") openItem(current + 1);
-  } else if (e.key === "/") {
+  } else if (e.key === "/" && !$("tripLibrary").hidden) {
     e.preventDefault();
     $("query").focus();
   }
 };
 const reload = () =>
-  load().catch(
-    () =>
-      ($("info").textContent =
-        "Brak połączenia. Odśwież stronę, aby spróbować ponownie."),
-  );
+  load().catch(() => {
+    $("libraryError").hidden = false;
+    $("libraryError").textContent =
+      "Brak połączenia. Odśwież stronę, aby spróbować ponownie.";
+  });
+initTrips();
 reload();
 setInterval(() => {
   if (
@@ -645,6 +675,8 @@ $("cuts").onclick = () => showCuts();
 async function showCuts(ideaId, selectedSlug, story) {
   try {
     let cuts = await api("cuts");
+    if (state.trip && !selectedSlug && !ideaId && !story)
+      cuts = cuts.filter((c) => c.assets?.some(inTrip));
     prepareMusic(cuts);
     if (ideaId)
       cuts = cuts
@@ -661,7 +693,14 @@ async function showCuts(ideaId, selectedSlug, story) {
       ...cuts.map(
         (c) =>
           new Option(
-            c.name + " · " + c.slug + " · " + clock((c.frames * 1000) / 30),
+            c.name +
+              " · " +
+              clock((c.frames * 1000) / 30) +
+              " · " +
+              new Date(c.modified * 1000).toLocaleString("pl-PL", {
+                dateStyle: "short",
+                timeStyle: "short",
+              }),
             c.slug,
           ),
       ),
@@ -868,6 +907,14 @@ async function loadIdeas() {
   clearTimeout(ideaTimer);
   try {
     const data = await api("ideas");
+    if (state.trip) {
+      data.cards = data.cards.filter((c) =>
+        state.trip.collections.includes(c.idea.brief.collection),
+      );
+      data.suggestions = data.suggestions.filter((c) =>
+        state.trip.collections.includes(c.collection),
+      );
+    }
     if (req !== ideaRequest || !$("director").open) return;
     const poll = () => {
       ideaTimer = setTimeout(loadIdeas, 3500);
@@ -910,6 +957,8 @@ async function loadIdeas() {
   }
 }
 $("ideas").onclick = () => {
+  $("stories").replaceChildren();
+  $("prompts").replaceChildren();
   const sources = unique(
     state.items.filter((i) => i.kind === "video").map((i) => i.collection),
   );
@@ -955,6 +1004,7 @@ $("ideaForm").onsubmit = async (e) => {
 };
 
 const discoverOffset = (collection) => {
+  if (state.trip?.collections.includes(collection)) return state.trip.offset;
   for (const i of state.items) {
     if (i.collection !== collection || !i.captured?.endsWith("Z")) continue;
     const parts = file(i).match(/^DJI_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/);

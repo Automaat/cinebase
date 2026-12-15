@@ -200,6 +200,10 @@
     try {
       const data = await api("direction/runs");
       if (id !== checkId || !panel.open) return;
+      if (state.trip)
+        data.runs = data.runs.filter((r) =>
+          state.trip.collections.includes(r.brief.scope.collection),
+        );
       history = data;
       library();
       controls();
@@ -490,6 +494,9 @@
   function open(id) {
     if (!panel.open) {
       panel.showModal();
+      linked = undefined;
+      history = { runs: [], busy: history.busy };
+      library();
       const videos = unique(
         state.items
           .filter((i) => state.playable.includes(i.id))

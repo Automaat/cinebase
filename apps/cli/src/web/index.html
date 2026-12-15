@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#111214" />
   <title>Cinebase Studio</title>
   <link rel="stylesheet" href="/studio.css" />
+  <script src="/trips.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/graphics.js" defer></script>
@@ -30,7 +31,7 @@
         >Cinebase</strong
       >
       <nav>
-        <button id="all" aria-pressed="true" data-icon="grid">Biblioteka</button
+        <button id="all" aria-pressed="true" data-icon="grid">Wyjazdy</button
         ><button id="saved" data-icon="bookmark">
           Selekcje <span id="badge">0</span>
         </button>
@@ -43,64 +44,123 @@
     </div>
   </header>
   <main>
-    <div class="intro">
-      <div>
-        <p id="kicker">BIBLIOTEKA</p>
-        <h1 id="title">Materiały</h1>
+    <section id="tripHome" hidden>
+      <div class="tripHeading">
+        <div>
+          <small>CINEBASE STUDIO</small>
+          <h1>Wyjazdy</h1>
+        </div>
+        <div>
+          <a href="#library" id="tripAll">Wszystkie materiały</a>
+          <button id="tripNew" class="accent" data-icon="plus">
+            Nowy wyjazd
+          </button>
+        </div>
       </div>
-      <form id="form" role="search">
-        <span data-icon="search"></span>
-        <input
-          id="query"
-          type="search"
-          aria-label="Szukaj w materiałach"
-          placeholder="Szukaj scen, miejsc, plików…"
-          maxlength="150"
-          autocomplete="off"
-        />
-        <kbd>/</kbd>
-      </form>
+      <div id="tripList"></div>
+      <section id="tripInbox" hidden>
+        <h2>Nieprzypisane źródła</h2>
+        <div id="tripLoose"></div>
+      </section>
+    </section>
+    <div id="tripLibrary" hidden>
+      <div class="tripPath">
+        <a href="#trips">← Wyjazdy</a>
+        <button id="tripMaterials">Materiały</button>
+        <button id="tripEdit">Ustawienia wyjazdu</button>
+      </div>
+      <div class="intro">
+        <div>
+          <p id="kicker">BIBLIOTEKA</p>
+          <h1 id="title">Materiały</h1>
+        </div>
+        <form id="form" role="search">
+          <span data-icon="search"></span>
+          <input
+            id="query"
+            type="search"
+            aria-label="Szukaj w materiałach"
+            placeholder="Szukaj scen, miejsc, plików…"
+            maxlength="150"
+            autocomplete="off"
+          />
+          <kbd>/</kbd>
+        </form>
+      </div>
+      <div id="tripDays" aria-label="Dni wyjazdu" hidden></div>
+      <div class="toolbar">
+        <div class="filters" id="filters">
+          <button data-filter="all" aria-pressed="true">Wszystko</button>
+          <button data-filter="video" data-icon="video">Wideo</button>
+          <button data-filter="photo" data-icon="photo">Zdjęcia</button>
+          <button data-filter="export">Lightroom</button>
+        </div>
+        <div class="tools">
+          <label id="sourceLabel"
+            ><select id="source" aria-label="Źródło"></select
+          ></label>
+          <button id="sort" title="Zmień kolejność" data-icon="sort">
+            Najnowsze
+          </button>
+          <button
+            id="density"
+            data-icon="dense"
+            title="Zmień wielkość miniatur"
+            aria-label="Zmień wielkość miniatur"
+          ></button>
+        </div>
+      </div>
+      <div id="boardbar" hidden>
+        <select id="boards" aria-label="Aktywna selekcja"></select
+        ><button id="create" data-icon="plus">Nowa</button
+        ><button id="download" data-icon="download">Eksport JSON</button>
+      </div>
+      <div class="galleryStatus">
+        <div id="info" role="status"></div>
+        <div class="storyActions">
+          <button id="photoOpen" data-icon="photo">Fotografie</button>
+          <button id="vlogOpen">Vlog</button>
+          <button id="storyOpen" class="accent" data-icon="play">
+            Reżyseria
+          </button>
+        </div>
+      </div>
+      <div id="gallery"></div>
+      <button id="more" hidden>Wczytaj więcej</button>
     </div>
-    <div class="toolbar">
-      <div class="filters" id="filters">
-        <button data-filter="all" aria-pressed="true">Wszystko</button>
-        <button data-filter="video" data-icon="video">Wideo</button>
-        <button data-filter="photo" data-icon="photo">Zdjęcia</button>
-        <button data-filter="export">Lightroom</button>
-      </div>
-      <div class="tools">
-        <label id="sourceLabel"
-          ><select id="source" aria-label="Źródło"></select
-        ></label>
-        <button id="sort" title="Zmień kolejność" data-icon="sort">
-          Najnowsze
-        </button>
-        <button
-          id="density"
-          data-icon="dense"
-          title="Zmień wielkość miniatur"
-          aria-label="Zmień wielkość miniatur"
+    <p id="libraryError" role="status">Wczytuję bibliotekę…</p>
+  </main>
+  <dialog id="tripDialog" aria-label="Organizacja wyjazdu">
+    <form id="tripForm">
+      <div class="viewerTop">
+        <strong id="tripDialogTitle"></strong
+        ><button
+          type="button"
+          id="tripCancel"
+          data-icon="close"
+          aria-label="Zamknij"
         ></button>
       </div>
-    </div>
-    <div id="boardbar" hidden>
-      <select id="boards" aria-label="Aktywna selekcja"></select
-      ><button id="create" data-icon="plus">Nowa</button
-      ><button id="download" data-icon="download">Eksport JSON</button>
-    </div>
-    <div class="galleryStatus">
-      <div id="info" role="status"></div>
-      <div class="storyActions">
-        <button id="photoOpen" data-icon="photo">Fotografie</button>
-        <button id="vlogOpen">Vlog</button>
-        <button id="storyOpen" class="accent" data-icon="play">
-          Reżyseria
-        </button>
-      </div>
-    </div>
-    <div id="gallery"></div>
-    <button id="more" hidden>Wczytaj więcej</button>
-  </main>
+      <label
+        >Nazwa<input
+          id="tripName"
+          required
+          maxlength="80"
+          placeholder="Nazwa wyjazdu"
+      /></label>
+      <label>Czas lokalny<select id="tripZone"></select></label>
+      <fieldset>
+        <legend>Źródła</legend>
+        <div id="tripSources"></div>
+      </fieldset>
+      <p>
+        Nowe pliki z tych źródeł trafią do wyjazdu automatycznie. Odznaczenie
+        źródła pozostawi pliki w bibliotece.
+      </p>
+      <p id="tripProblem" role="status"></p>
+      <button id="tripSave" class="accent">Zapisz wyjazd</button>
+    </form>
+  </dialog>
   <dialog id="viewer">
     <div class="viewerTop">
       <strong id="filename"></strong
@@ -153,6 +213,7 @@
         ></button
         ><button class="accent" id="save"></button>
       </div>
+      <button id="tripCover" hidden>Ustaw jako okładkę wyjazdu</button>
       <small id="problem" role="status"></small>
       <details id="insights" hidden>
         <summary id="scene"></summary>

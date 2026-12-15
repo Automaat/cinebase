@@ -124,3 +124,103 @@ fn ideas_require_local_video_and_exported_stills() {
     assert_eq!(list[0].brief.photo, Some(photo));
     assert_eq!(list[0].feedback, "B");
 }
+
+#[test]
+fn trips_keep_exclusive_sources_and_reject_stale_edits_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let mut db = Catalog::open(&path).unwrap();
+    let photo = db.publish_export("camera", export("first", 10)).unwrap();
+    let mut trip = cinebase_catalog::Trip {
+        id: 0,
+        version: 0,
+        name: "North".into(),
+        offset: 120,
+        cover: Some(photo),
+        collections: ["camera".into(), "watch".into()].into(),
+    };
+    assert!(db.save_trip(&trip, None).is_err());
+    let id = db.save_trip(&trip, Some("watch")).unwrap();
+    trip.name = "South".into();
+    assert!(db.save_trip(&trip, Some("watch")).is_err());
+    drop(db);
+    let mut db = Catalog::open(&path).unwrap();
+    let saved = db.trips().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "North");
+    assert_eq!(saved[0].id, id);
+    let later = db.publish_export("watch", export("next", 11)).unwrap();
+    assert!(
+        db.studio_items()
+            .unwrap()
+            .iter()
+            .all(|i| saved[0].includes(i))
+    );
+    trip.id = id;
+    trip.version = saved[0].version;
+    trip.collections.remove("camera");
+    assert!(db.save_trip(&trip, None).is_err());
+    assert_eq!(db.trips().unwrap()[0].collections, saved[0].collections);
+    trip.cover = Some(later);
+    db.save_trip(&trip, None).unwrap();
+    assert!(db.save_trip(&saved[0], None).is_err());
+    assert_eq!(db.trips().unwrap()[0].name, "South");
+    trip.id = 0;
+    trip.version = 0;
+    trip.collections.clear();
+    trip.cover = None;
+    trip.name = "Next".into();
+    trip.id = db.save_trip(&trip, None).unwrap();
+    trip.version = 1;
+    trip.collections.insert("camera".into());
+    db.save_trip(&trip, None).unwrap();
+    assert_eq!(db.studio_items().unwrap().len(), 2);
+    assert_eq!(db.get(photo).unwrap().bytes, 10);
+}
+
+#[test]
+fn trip_days_use_local_time_and_scope_results_before_pagination() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let mut utc = export("first", 10);
+    utc.metadata.captured = Some("2026-06-01T22:30:00Z".into());
+    let mut wall = export("second", 11);
+    wall.metadata.captured = Some("2026-06-02 00:30:00".into());
+    db.publish_export("one", utc).unwrap();
+    db.publish_export("two", wall).unwrap();
+    let unknown = db.publish_export("three", export("third", 12)).unwrap();
+    let trip = cinebase_catalog::Trip {
+        id: 0,
+        version: 0,
+        name: "Coast".into(),
+        offset: 120,
+        cover: None,
+        collections: ["one".into(), "two".into(), "three".into()].into(),
+    };
+    for item in db.studio_items().unwrap() {
+        assert_eq!(trip.day(&item), (item.id != unknown).then_some(20606));
+    }
+    let q = Query {
+        text: "słońce",
+        collection: None,
+        embedding: None,
+        ranking: Ranking::Exact,
+        limit: 1,
+        offset: 0,
+    };
+    let first = db.studio_search(&q, None).unwrap()[0].asset_id;
+    let other = db
+        .studio_items()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.id != first)
+        .unwrap()
+        .id;
+    let hits = db.studio_search_within(&q, None, &[other].into()).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].asset_id, other);
+    assert!(
+        db.studio_search_within(&q, None, &Default::default())
+            .unwrap()
+            .is_empty()
+    );
+}

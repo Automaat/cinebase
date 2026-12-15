@@ -10,6 +10,7 @@ mod metadata;
 mod moments;
 mod queue;
 mod studio;
+mod trips;
 pub use captures::Variant;
 pub use inventory::probe_entries;
 pub use inventory::{Entry, inventory, scan};
@@ -18,6 +19,7 @@ pub use metadata::{probe, timestamp};
 pub use moments::{Hit, Moment, Query, Ranking};
 pub use queue::{Job, ManifestFile};
 pub use studio::{Export, Pick, StudioItem, is_jpeg, xmp};
+pub use trips::Trip;
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, params};

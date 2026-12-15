@@ -53,7 +53,14 @@ mise run cinebase lightroom trip-lightroom /path/to/exports
 mise run cinebase studio --cache /private/cache --exports /path/to/exports --collection trip-lightroom
 ```
 
-Open [the local library](http://127.0.0.1:8787). Press `/` to search. Choose a clip to seek, set in and out times in seconds, and save the range to a named selection. The plus on a result saves that moment or the full item when browsing. Selections persist in SQLite across devices. The Selekcje tab exports ordered JSON with stable capture IDs and millisecond ranges. A photo uses the existing 1 ms marker. Set its display duration when composing an edit.
+Open [Wyjazdy](http://127.0.0.1:8787) and choose **Nowy wyjazd**. Give each trip its own import collections. For example, combine `trip` and `trip-lightroom` from the commands above. You can also create a trip before importing anything.
+
+- **Ustawienia wyjazdu** assigns whole collections to one trip each. You can include the watched Lightroom collection before its first export. New files in a linked collection join that trip automatically. Unchecking a collection returns it to the unassigned list. These changes only update SQLite metadata.
+- Choose a cover in the media viewer. A trip opens on the first day with dated material. Choose another day or **Cały wyjazd** to browse the full trip. Set the local UTC offset for the trip to group timestamps correctly across cameras. Files without a usable timestamp appear under **Bez daty**.
+- Day filters apply to browsing and search. Selections, creative tools and edits use the whole trip. An edit with sources from multiple trips appears in each of them. Use [Wszystkie materiały](http://127.0.0.1:8787/#library) to see the full archive and combined selections.
+- Clients can read `trips`, `watch` and the asset-to-day map `days` from `GET /api/library`. Pass `trip` and optionally `day` (local days since 1970-01-01 or `unknown`) to `GET /api/search`. To create a trip, send `name`, `collections`, `offset` in minutes and an optional `cover` asset ID to `POST /api/trips` with `X-Cinebase: 1`. Include the current `id` and `version` for updates. Reload after a conflict.
+
+Inside a trip or the full archive, press `/` to search. Choose a clip to seek, set in and out times in seconds, and save the range to a named selection. The plus on a result saves that moment or the full item when browsing. Selections persist in SQLite across devices. The Selekcje tab exports ordered JSON with stable capture IDs and millisecond ranges. A photo uses the existing 1 ms marker. Set its display duration when composing an edit.
 
 - Use the [vision build](VISION.md) and add the same `--model /private/model` to `analyze`, `lightroom` and `studio` for text-to-image retrieval. Without it, search uses filenames, tags, keywords, labels and transcripts.
 - `web-cache` prepares JPEG posters and seekable H.264 MP4 files for indexed captures. It prefers compatible LRF files. Rerun after indexing more clips. Use a private cache per database and keep it outside the source tree. Only browser derivatives belong there. No grade is applied.

@@ -131,6 +131,24 @@ impl Studio {
     }
 }
 
+fn watch_source(app: &Studio) -> Option<&str> {
+    app.options
+        .exports
+        .as_ref()
+        .map(|_| app.options.collection.as_str())
+}
+
+async fn save_trip(
+    State(app): State<App>,
+    Json(data): Json<cinebase_catalog::Trip>,
+) -> Web<Json<Value>> {
+    let mut db = app.db.lock().map_err(failed)?;
+    let id = db
+        .save_trip(&data, watch_source(&app))
+        .map_err(|_| StatusCode::CONFLICT)?;
+    Ok(Json(json!({"id":id})))
+}
+
 async fn library(State(app): State<App>) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         let db = app.db.lock().map_err(failed)?;
@@ -142,8 +160,17 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
             .collect();
         let report = app.report.lock().map_err(failed)?.clone();
         let boards = db.picks().map_err(failed)?;
+        let trips = db.trips().map_err(failed)?;
+        let sources = trips
+            .iter()
+            .flat_map(|trip| trip.collections.iter().map(move |c| (c, trip)))
+            .collect::<std::collections::HashMap<_, _>>();
+        let days = items
+            .iter()
+            .filter_map(|i| Some((i.id, sources.get(&i.collection)?.day(i)?)))
+            .collect::<std::collections::BTreeMap<_, _>>();
         Ok(Json(json!({
-            "items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
+            "trips":trips,"days":days,"watch":watch_source(&app),"items":items, "playable":playable, "boards":boards,"visuals":app.visuals,
             "sync":report, "semantic":app.options.model.is_some(),"typography":!app.fonts.is_empty()
         })))
     })
@@ -153,6 +180,8 @@ async fn library(State(app): State<App>) -> Web<Json<Value>> {
 
 #[derive(Deserialize)]
 struct Search {
+    trip: Option<i64>,
+    day: Option<String>,
     q: String,
     kind: Option<String>,
     collection: Option<String>,
@@ -170,19 +199,38 @@ async fn search(State(app): State<App>, Query(params): Query<Search>) -> Web<Jso
             .text(&params.q)
             .map_err(|_| StatusCode::BAD_REQUEST)?;
         let db = app.db.lock().map_err(failed)?;
-        let hits = db
-            .studio_search(
-                &cinebase_catalog::Query {
-                    text: &params.q,
-                    collection: params.collection.as_deref(),
-                    embedding: v.as_deref().map(|x| (MODEL, x)),
-                    ranking: Ranking::Exact,
-                    limit: 50,
-                    offset: 0,
-                },
-                params.kind.as_deref(),
-            )
-            .map_err(failed)?;
+        let query = cinebase_catalog::Query {
+            text: &params.q,
+            collection: params.collection.as_deref(),
+            embedding: v.as_deref().map(|x| (MODEL, x)),
+            ranking: Ranking::Exact,
+            limit: 50,
+            offset: 0,
+        };
+        let kind = params.kind.as_deref();
+        let hits = if let Some(id) = params.trip {
+            let trips = db.trips().map_err(failed)?;
+            let trip = trips
+                .iter()
+                .find(|t| t.id == id)
+                .ok_or(StatusCode::NOT_FOUND)?;
+            let day = match params.day.as_deref() {
+                None => None,
+                Some("unknown") => Some(None),
+                Some(s) => Some(Some(s.parse::<i64>().map_err(|_| StatusCode::BAD_REQUEST)?)),
+            };
+            let ids = db
+                .studio_items()
+                .map_err(failed)?
+                .iter()
+                .filter(|i| trip.includes(i) && day.is_none_or(|d| trip.day(i) == d))
+                .map(|i| i.id)
+                .collect();
+            db.studio_search_within(&query, kind, &ids)
+        } else {
+            db.studio_search(&query, kind)
+        }
+        .map_err(failed)?;
         Ok(Json(json!(hits)))
     })
     .await
@@ -330,7 +378,13 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
         }
         let captions = cut_file(cache, &slug, "captioned.mp4").is_some()
             && cut_file(cache, &slug, "speech.srt").is_some();
-        list.push(json!({"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
+        let assets = plan
+            .shots
+            .iter()
+            .map(|s| s.asset)
+            .chain(plan.audio.iter().map(|a| a.asset))
+            .collect::<std::collections::BTreeSet<_>>();
+        list.push(json!({"assets":assets,"music":music::info(&entry.path()),"captions":captions,"slug":slug,"name":plan.name,"shots":plan.shots.len(),"frames":frames,"modified":modified,"chapters":chapters}));
     }
     list.sort_by(|a, b| {
         b["modified"]
@@ -477,6 +531,19 @@ fn router(app: App) -> Router {
         )
         .route("/api/cuts", get(cuts))
         .route("/cut/{slug}/{file}", get(cut))
+        .route(
+            "/api/trips",
+            post(save_trip).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/trips.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/trips.js"),
+                )
+            }),
+        )
         .route("/api/library", get(library))
         .route("/api/search", get(search))
         .route("/api/pick", post(pick))
