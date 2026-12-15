@@ -650,7 +650,7 @@
       <select id="revision" aria-label="Wersja montażu"></select>
       <div id="chapters" role="group" aria-label="Rozdziały filmu" hidden></div>
       <details class="advanced" id="finishTools">
-        <summary>Muzyka i animacja</summary>
+        <summary>Dźwięk, muzyka i animacja</summary>
         <div id="artTools" hidden>
           <button id="artOpen">Animacja</button>
           <button id="artOriginal" hidden>Bez grafiki</button>
@@ -663,6 +663,51 @@
             <button id="scoreMake">Dodaj muzykę</button>
           </div>
           <small id="scoreInfo" role="status"></small>
+          <details id="soundDesk">
+            <summary>Obróbka dźwięku</summary>
+            <small id="soundStatus" role="status"></small>
+            <form id="soundForm" hidden>
+              <div id="soundCleanup">
+                <label><input id="wind" type="checkbox" /> Ogranicz wiatr</label>
+                <label><input id="denoise" type="checkbox" /> Redukuj szum</label>
+                <label><input id="isolate" type="checkbox" /> Wyodrębnij głos</label>
+              </div>
+              <div id="soundHints"></div>
+              <div id="soundHandles">
+                <label>Ujęcie dźwiękowe<select id="soundEvent"></select></label>
+                <div class="soundPair">
+                  <label>J · wcześniej (kl.)<input type="number" min="0" value="0" id="soundLead" required /></label>
+                  <label>L · dłużej (kl.)<input type="number" min="0" value="0" id="soundTail" required /></label>
+                </div>
+              </div>
+              <div id="soundFiles">
+                <label>Tło w pętli<select id="soundBed"></select></label>
+                <label>Efekt<select id="soundEffect"></select></label>
+                <button type="button" id="soundHere">Wstaw efekt w bieżącym miejscu</button>
+                <small id="soundTime"></small>
+              </div>
+              <label>Głośność miksu
+                <select id="soundLevel">
+                  <option value="">Bez normalizacji</option>
+                  <option value="-12">−12 LUFS</option>
+                  <option value="-13">−13 LUFS</option>
+                  <option value="-14">−14 LUFS</option>
+                  <option value="-15">−15 LUFS</option>
+                  <option value="-16">−16 LUFS</option>
+                  <option value="-17">−17 LUFS</option>
+                  <option value="-18">−18 LUFS</option>
+                  <option value="-19">−19 LUFS</option>
+                  <option value="-20">−20 LUFS</option>
+                  <option value="-21">−21 LUFS</option>
+                  <option value="-22">−22 LUFS</option>
+                  <option value="-23">−23 LUFS</option>
+                  <option value="-24">−24 LUFS</option>
+                </select>
+              </label>
+              <small>Zachowaj cięcia obrazu i dodaj wybrany wyżej utwór, jeśli go wskazano.</small>
+              <button id="soundMake">Utwórz wersję do odsłuchu</button>
+            </form>
+          </details>
         </div>
       </details>
       <div id="formats">

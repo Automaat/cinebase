@@ -9,9 +9,11 @@ function prepareMusic(cuts) {
   currentMix = null;
   const request = ++musicRequest;
   $("scoreTrack").replaceChildren();
+  soundSlug = null;
   api("music")
     .then((names) => {
       if (request !== musicRequest) return;
+      $("scoreTrack").add(new Option("Bez nowej muzyki", ""));
       for (const name of names) $("scoreTrack").add(new Option(name, name));
       refreshMusic($("revision").value);
     })
@@ -26,26 +28,29 @@ function refreshMusic(slug) {
   const info = currentMix?.music;
   const toggle = $("scoreSwitch");
   const select = $("scoreTrack");
-  $("scorePanel").hidden =
-    slug.startsWith("graphics-") || (!info && !select.options.length);
+  $("scorePanel").hidden = slug.startsWith("graphics-");
+  $("soundDesk").hidden = !!cut?.music;
+  $("soundMake").disabled = !!musicJob;
+  if ($("soundDesk").open && !cut?.music && !$("scorePanel").hidden)
+    loadSound(slug);
   select.hidden = $("scoreMake").hidden =
-    !!cut?.music || !select.options.length;
+    !!cut?.music || select.options.length <= 1;
   toggle.hidden = !info;
   toggle.textContent = cut?.music ? "Posłuchaj oryginału" : "Posłuchaj miksu";
-  $("scoreMake").disabled = !!musicJob;
+  $("scoreMake").disabled = !!musicJob || !select.value;
   $("scoreInfo").textContent = musicJob
     ? "Trwa miksowanie. Gotowa wersja trafi do Projektów."
     : info
       ? [
           cut?.music ? "Miks" : "Oryginał",
           info.track,
-          info.bpm ? info.bpm + " BPM" : "Bez stałego rytmu",
-          "Cięcia do rytmu · " + info.aligned,
+          info.bpm ? info.bpm + " BPM" : "",
+          info.aligned ? "Cięcia do rytmu · " + info.aligned : "",
           info.ducked ? "Muzyka ściszona pod głosem" : "",
         ]
           .filter(Boolean)
           .join("  /  ")
-      : "Dopasuj przebitki do rytmu i ścisz muzykę pod głosem.";
+      : select.hidden ? "" : "Dodaj muzykę, aby dopasować przebitki do rytmu i ściszyć utwór pod głosem.";
 }
 function switchCut(cut) {
   if (!cut) return;
@@ -76,7 +81,9 @@ async function waitForEdit(job) {
   if (!cuts.some((c) => c.slug === job.id)) throw Error();
   return cuts;
 }
-$("scoreMake").onclick = async () => {
+$("scoreTrack").onchange = () => refreshMusic($("revision").value);
+$("scoreMake").onclick = () => makeMix({});
+async function makeMix(options) {
   if (musicJob) return;
   const source = $("revision").value,
     track = $("scoreTrack").value;
@@ -84,7 +91,7 @@ $("scoreMake").onclick = async () => {
   refreshMusic(source);
   let error;
   try {
-    const job = await api("music", { source, track });
+    const job = await api("music", { source, track, ...options });
     musicCuts = await waitForEdit(job);
     if ($("screening").open && $("revision").value === source)
       switchCut(musicCuts.find((c) => c.slug === job.id));
@@ -98,6 +105,96 @@ $("scoreMake").onclick = async () => {
     refreshMusic($("revision").value);
     if (error) $("scoreInfo").textContent = error;
   }
+}
+let soundSlug, soundFrame, soundOptions;
+$("soundDesk").ontoggle = () => {
+  if ($("soundDesk").open) loadSound($("revision").value);
+};
+async function loadSound(slug) {
+  if (!slug || slug === soundSlug) return;
+  soundSlug = slug;
+  $("soundStatus").textContent = "Wczytywanie dźwięku…";
+  $("soundForm").hidden = true;
+  try {
+    const data = await api("sound/" + encodeURIComponent(slug));
+    if (slug !== soundSlug) return;
+    soundOptions = data;
+    $("soundStatus").textContent = "";
+    $("soundCleanup").hidden = $("soundHandles").hidden = !data.events.length;
+    $("isolate").disabled = !data.events.some((event) => event.speech);
+    for (const id of ["wind", "denoise", "isolate"])
+      $(id).checked = data.sound[id];
+    $("soundLevel").value = String(data.sound.target_lufs ?? "");
+    $("soundEvent").replaceChildren();
+    data.events.forEach((event, i) => {
+      const type = event.speech ? "Głos" : "Dźwięk";
+      $("soundEvent").add(new Option(type + " · " + (event.at / 30).toFixed(2) + " s", i));
+    });
+    updateHandles();
+    $("soundHints").replaceChildren();
+    for (const hint of data.hints) {
+      const type = hint.kind === "pause" ? "Pauza" : "Powtórka";
+      const button = element("button", type + " · " + (hint.start / 30).toFixed(1) + "–" + (hint.end / 30).toFixed(1) + " s");
+      button.type = "button";
+      button.onclick = () => {
+        preview.currentTime = Math.max(0, hint.start / 30 - 0.4);
+        preview.play().catch(() => {});
+      };
+      $("soundHints").append(button);
+    }
+    $("soundHints").hidden = !data.hints.length;
+    $("soundFiles").hidden = !data.files.length;
+    for (const id of ["soundBed", "soundEffect"]) {
+      $(id).replaceChildren(new Option("Brak", ""));
+      for (const file of data.files) $(id).add(new Option(file, file));
+    }
+    setEffectTime();
+    $("soundForm").hidden = false;
+  } catch {
+    if (slug !== soundSlug) return;
+    soundSlug = null;
+    $("soundStatus").textContent = "Nie udało się odczytać danych dźwięku.";
+  }
+}
+function updateHandles() {
+  const event = soundOptions.events[$("soundEvent").selectedIndex];
+  if (!event) return;
+  for (const [id, max] of [["soundLead", event.lead], ["soundTail", event.tail]]) {
+    $(id).value = 0;
+    $(id).max = max;
+    $(id).disabled = !max;
+  }
+}
+$("soundEvent").onchange = updateHandles;
+function setEffectTime() {
+  const cut = musicCuts.find((c) => c.slug === soundSlug);
+  soundFrame = Math.min(cut.frames - 1, Math.round(preview.currentTime * 30));
+  $("soundTime").textContent = "Początek efektu · " + (soundFrame / 30).toFixed(2) + " s";
+}
+$("soundHere").onclick = setEffectTime;
+$("soundForm").onsubmit = (e) => {
+  e.preventDefault();
+  if (soundSlug !== $("revision").value) return;
+  const frames = musicCuts.find((c) => c.slug === soundSlug).frames;
+  const layers = [...soundOptions.sound.layers];
+  if ($("soundBed").value)
+    layers.push({ file: $("soundBed").value, ambient: true, at_frame: 0, frames, gain_db: -22 });
+  if ($("soundEffect").value)
+    layers.push({ file: $("soundEffect").value, at_frame: soundFrame, frames: frames - soundFrame, gain_db: -10 });
+  const lead = Number($("soundLead").value);
+  const tail = Number($("soundTail").value);
+  makeMix({
+    sound: {
+      wind: $("wind").checked,
+      denoise: $("denoise").checked,
+      isolate: $("isolate").checked,
+      target_lufs: Number($("soundLevel").value) || null,
+      layers,
+    },
+    handles: soundOptions.events.length && (lead || tail)
+      ? { event: $("soundEvent").selectedIndex, lead, tail }
+      : null,
+  });
 };
 function routeCut() {
   const match = location.hash.match(/^#cut-([A-Za-z0-9_-]+)$/);
