@@ -1,4 +1,4 @@
-use super::{App, Web, cut_file, direction, failed, ideas::Config};
+use super::{App, Web, cut_file, direction, failed, ideas::Config, routes::Route};
 use crate::{
     captions::Captions,
     edit::{FPS, Plan},
@@ -240,11 +240,26 @@ pub(super) struct Request {
     handles: Option<super::sound::Handles>,
 }
 
+fn route_layer(plan: &Path) -> Result<Option<Route>> {
+    let path = plan.with_file_name("route.json");
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && meta.len() <= 128 * 1024,
+                "invalid route file"
+            );
+            Route::from_bundle(&fs::read(path)?).map(Some)
+        }
+    }
+}
+
 pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> Web<Json<Value>> {
     let db_path = app.path.clone();
     let render_db = db_path.clone();
     let cache = direction::cache(&app)?.to_owned();
-    let (id, plan, track, cfg, cues, stamps, align_picture) =
+    let (id, plan, track, cfg, cues, stamps, align_picture, route) =
         tokio::task::spawn_blocking(move || -> Web<_> {
             let file = cut_file(&cache, &data.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
             let align_picture = data.sound.is_none() && data.handles.is_none();
@@ -274,6 +289,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
                 let stamp = path.symlink_metadata().map_err(failed)?;
                 Some((path, stamp.len(), stamp.modified().map_err(failed)?))
             };
+            let route = route_layer(&file).map_err(|_| StatusCode::CONFLICT)?;
             let mut plan: Plan =
                 serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
             let db = Catalog::read_view(&db_path).map_err(failed)?;
@@ -310,7 +326,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             } else {
                 None
             };
-            let hash = if align_picture
+            let mut hash = if align_picture
                 && plan.sound.is_empty()
                 && let Some((_, len, time)) = &track
             {
@@ -337,6 +353,9 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
                     &cues,
                 ))?
             };
+            if let Some(layer) = &route {
+                hash = direction::digest(&("route-v1", hash, layer))?;
+            }
             Ok((
                 format!("music-{hash}"),
                 plan,
@@ -345,6 +364,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
                 cues,
                 stamps,
                 align_picture,
+                route,
             ))
         })
         .await
@@ -414,6 +434,9 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             hd: false,
         }
         .render(&db)?;
+        if let Some(layer) = route {
+            layer.composite(&output, total)?;
+        }
         ensure!(plan.sound.stamps(cache)? == stamps, "sound library changed");
         if let Some(bytes) = cues {
             let file = stage.path().join("cues.json");

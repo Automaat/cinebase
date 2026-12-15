@@ -153,6 +153,15 @@ impl Route {
             check_frames(&dest, frames)?;
             fs::rename(dest, original)?;
         }
+        // Audio remixes rebuild the picture. Keep elapsed time only in the private bundle.
+        let mut layer = self.clone();
+        let start = layer.segments[0][0].utc_ms;
+        layer.correction_s = 0;
+        for point in layer.segments.iter_mut().flatten() {
+            point.utc_ms -= start;
+        }
+        layer.validate()?;
+        fs::write(output.join("route.json"), serde_json::to_vec(&layer)?)?;
         Ok(())
     }
 }

@@ -20,7 +20,7 @@ pub(super) struct Import {
     hide_s: Vec<[u32; 2]>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Route {
     correction_s: i32,
@@ -28,7 +28,7 @@ pub(super) struct Route {
     pub(super) animation: Option<Animation>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Point {
     utc_ms: i64,
@@ -37,7 +37,7 @@ struct Point {
     elevation: Option<i32>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Animation {
     at_frame: u32,
@@ -267,6 +267,18 @@ impl Import {
 }
 
 impl Route {
+    pub(super) fn from_bundle(bytes: &[u8]) -> Result<Self> {
+        let route: Self = serde_json::from_slice(bytes)?;
+        route.validate()?;
+        ensure!(
+            route.animation.is_some()
+                && route.correction_s == 0
+                && route.segments[0][0].utc_ms == 0,
+            "invalid route layer"
+        );
+        Ok(route)
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             self.correction_s.unsigned_abs() <= 86400

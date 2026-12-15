@@ -875,6 +875,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    mod route_remix;
     use super::*;
     use axum::body::Body;
 

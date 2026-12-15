@@ -187,6 +187,8 @@ Studio drops hidden samples before projection. It retains relative positions on 
 
 Review the result carefully. Even a coarse shape or timestamp can identify a trip. A saved route survives project backup and restore. A stale draft retains its route, but new renders skip that overlay until you start a current draft and add a route. Removing it from the current draft keeps older snapshots, backups and rendered films. Reimport the file to change privacy trims.
 
+Studio keeps a private `route.json` beside each animated cut. It contains the coarsened shape and elapsed times starting at zero. Keep this file when moving a bundle. Adding music or editing sound, including voice-over, reapplies the saved animation before captions. An older cut without the file uses its original shot plan alone.
+
 #### Route API
 
 Send Studio write headers to `POST /api/routes` with `xml`, `correction_s` (±86400), `trim_start_s`, `trim_end_s` and optional `hide_s` (up to 32 pairs of inclusive elapsed seconds). Use strictly increasing RFC 3339 sample times with an explicit zone. Keep the XML within 12 MiB, 100,000 samples and 1,500,000 nodes including whitespace and watch extensions. The JSON request limit is 16 MiB. Invalid or fully trimmed tracks return HTTP 422. Previewing makes no database change.

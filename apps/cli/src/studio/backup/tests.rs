@@ -62,6 +62,10 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     assert!(dir.path().join("live.sqlite-wal").metadata()?.len() > 32);
     let config = br#"{"caption_font":"/fonts/test.ttf"}"#;
     let edit = br#"{"version":1,"name":"Port","shots":[]}"#;
+    let route = serde_json::to_vec(&json!({"correction_s":0,"segments":[[
+        {"utc_ms":0,"x":0,"y":0},{"utc_ms":5000,"x":1,"y":2}
+    ]],"animation":{"at_frame":0,"frames":60}}))?;
+    fs::write(cache.join("edits/cut/route.json"), &route)?;
     fs::write(cache.join("director.json"), config)?;
     fs::write(cache.join("edits/cut/edit.json"), edit)?;
     fs::write(cache.join("edits/cut/choice.json"), br#""a""#)?;
@@ -91,6 +95,7 @@ fn live_wal_and_project_metadata_round_trip_privately() -> Result<()> {
     assert_eq!(db.trips()?[0].name, "Later");
     assert_eq!(fs::read(dest.join("cache/director.json"))?, config);
     assert_eq!(fs::read(dest.join("cache/edits/cut/edit.json"))?, edit);
+    assert_eq!(fs::read(dest.join("cache/edits/cut/route.json"))?, route);
     assert_eq!(
         fs::read(dest.join("cache/edits/cut/choice.json"))?,
         br#""a""#
