@@ -40,6 +40,22 @@ use std::{
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
+struct FileLock(std::fs::File);
+
+impl FileLock {
+    fn acquire(file: std::fs::File) -> Result<Self, std::fs::TryLockError> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // A concurrent FFmpeg launch can retain the open file description until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(clap::Args)]
 pub struct Options {
     #[command(flatten)]
@@ -423,7 +439,11 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
         else {
             continue;
         };
-        let frames = plan.shots.iter().map(|s| u64::from(s.frames)).sum::<u64>();
+        let frames = plan
+            .shots
+            .iter()
+            .map(|s| u64::from(s.play_frames()))
+            .sum::<u64>();
         let mut chapters = vec![];
         let mut checks = vec![];
         let mut start = 0_u64;
@@ -436,7 +456,7 @@ fn list_cuts(cache: &std::path::Path) -> Vec<Value> {
             if !shot.title.trim().is_empty() {
                 chapters.push(json!({"frame":start,"title":shot.title}));
             }
-            start += u64::from(shot.frames);
+            start += u64::from(shot.play_frames());
         }
         let captions = cut_file(cache, &slug, "captioned.mp4").is_some()
             && cut_file(cache, &slug, "speech.srt").is_some();
@@ -655,6 +675,10 @@ fn router(app: App) -> Router {
             get(timelines::read)
                 .post(timelines::patch)
                 .layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
+            "/api/projects/{id}/timeline/render",
+            post(timelines::preview),
         )
         .route(
             "/timelines.js",

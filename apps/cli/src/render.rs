@@ -113,7 +113,7 @@ fn chapters(plan: &Plan) -> Option<String> {
         if !s.title.trim().is_empty() {
             markers.push((at, s.title.trim()))
         }
-        at += s.frames;
+        at += s.play_frames();
     }
     if markers.len() < 2 || at < 60 * FPS {
         return None;
@@ -138,6 +138,18 @@ fn chapters(plan: &Plan) -> Option<String> {
 struct Resources<'a> {
     font: Option<&'a FontArc>,
     stills: &'a Path,
+    short_cuts: bool,
+}
+
+// Concat stores whole microseconds. Round absolute cut points to avoid cumulative drift.
+fn concat_entry(file: &str, at: u32, frames: u32) -> String {
+    let micros = |frame| (u64::from(frame) * 1_000_000 + u64::from(FPS / 2)) / u64::from(FPS);
+    let duration = micros(at + frames) - micros(at);
+    format!(
+        "file '{file}'\nduration {}.{:06}\n",
+        duration / 1_000_000,
+        duration % 1_000_000
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -236,6 +248,7 @@ pub(crate) fn mix_bus(
     let mut cmd = ffmpeg();
     let mut filters = Vec::new();
     let mut pads = String::new();
+    let timing = crate::timing::Timing::new(plan);
     for s in &plan.audio {
         if !includes(if s.speech {
             Bus::Dialogue
@@ -246,11 +259,14 @@ pub(crate) fn mix_bus(
         }
         let i = filters.len();
         input(&mut cmd, &source(s.asset), s.start_ms);
-        let d = s.frames as f64 / FPS as f64;
+        let at = timing.frame(s.at_frame);
+        let d = (timing.frame(s.at_frame + s.frames) - at) as f64 / FPS as f64;
         let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
         let cleanup = plan.sound.filters(s.speech);
-        let delay = s.at_frame * SAMPLES;
-        filters.push(format!("[{i}:a:0]atrim=duration={d},asetpts=PTS-STARTPTS,{cleanup}aresample=48000,aformat=channel_layouts=stereo,volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
+        let delay = at * SAMPLES;
+        let source_d = s.frames as f64 / FPS as f64;
+        let speed = audio_speed(i, &timing.parts(s.at_frame, s.frames));
+        filters.push(format!("[{i}:a:0]atrim=duration={source_d},asetpts=PTS-STARTPTS,{cleanup}aresample=48000,aformat=channel_layouts=stereo,{speed}volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
         pads.push_str(&format!("[a{i}]"));
     }
     let seconds = total as f64 / FPS as f64;
@@ -277,8 +293,9 @@ pub(crate) fn mix_bus(
         }
         cmd.args(["-f", "wav"]);
         input(&mut cmd, &path, 0);
-        let samples = layer.frames * SAMPLES;
-        let delay = layer.at_frame * SAMPLES;
+        let at = timing.frame(layer.at_frame);
+        let samples = (timing.frame(layer.at_frame + layer.frames) - at) * SAMPLES;
+        let delay = at * SAMPLES;
         let fade = (samples / 4).min(if layer.ambient { 12000 } else { 240 });
         filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
         pads.push_str(&format!("[a{i}]"));
@@ -308,7 +325,7 @@ pub(crate) fn mix_bus(
             filters.push(format!("anoisesrc=color=white:seed=59:r=48000:d=0.11,highpass=f=1800,volume='0.18*(exp(-95*t)+if(gte(t,0.055),exp(-110*(t-0.055)),0))':eval=frame,adelay={delay}S:all=1[click{i}]"));
             pads.push_str(&format!("[click{i}]"));
         }
-        frame += shot.frames;
+        frame += shot.play_frames();
     }
     let n = filters.len();
     if n == 0 {
@@ -394,7 +411,7 @@ impl Render {
             cmd.current_dir(scratch.path());
         }
         let mut chain = video_filter(s, w, h, photo);
-        let duration = s.frames as f64 / FPS as f64;
+        let duration = s.play_frames() as f64 / FPS as f64;
         if viewfinder {
             let start = (duration - 1.2).max(0.);
             for rect in [
@@ -427,6 +444,11 @@ impl Render {
             let ramp = 0.65_f64.min(duration);
             chain.push_str(&format!(",fade=t=out:st={}:d={ramp}", duration - ramp));
         }
+        // A one- or two-frame segment cannot carry x264's two-frame reorder delay.
+        // Use the same decode clock across the entire stream-copy sequence.
+        if resources.short_cuts {
+            cmd.args(["-bf", "0"]);
+        }
         cmd.args([
             "-filter_complex",
             &format!("[0:V:0]{chain},format=yuv420p[out]"),
@@ -448,7 +470,7 @@ impl Render {
             "-r",
             "30",
             "-frames:v",
-            &s.frames.to_string(),
+            &s.play_frames().to_string(),
             "-video_track_timescale",
             "30000",
             "-color_range",
@@ -464,7 +486,7 @@ impl Render {
         ])
         .arg(std::path::absolute(out)?);
         run(&mut cmd)?;
-        check_frames(out, s.frames)
+        check_frames(out, s.play_frames())
     }
 
     fn sequence(
@@ -481,6 +503,7 @@ impl Render {
         let shots = dir.join(name);
         fs::create_dir(&shots)?;
         let mut list = String::new();
+        let mut at = 0;
         for (i, s) in plan.shots.iter().enumerate() {
             let file = format!("{i:03}.mp4");
             let viewfinder = plan
@@ -490,7 +513,8 @@ impl Render {
                 .is_some_and(|r| r.viewfinder);
             self.segment(db, s, &shots.join(&file), dimensions, resources, viewfinder)
                 .with_context(|| format!("render {name} shot {i}, capture {}", s.asset))?;
-            list.push_str(&format!("file '{file}'\n"));
+            list.push_str(&concat_entry(&file, at, s.play_frames()));
+            at += s.play_frames();
         }
         fs::write(shots.join("clips.txt"), list)?;
         let mut cmd = ffmpeg();
@@ -569,6 +593,7 @@ impl Render {
         let resources = Resources {
             font: font.as_ref(),
             stills,
+            short_cuts: plan.shots.iter().any(|shot| shot.play_frames() < 3),
         };
         for name in ["vertical", "landscape"] {
             self.sequence(db, &plan, tmp.path(), name, total, &resources)?;
@@ -583,6 +608,30 @@ impl Render {
             serde_json::json!({"frames":total,"fps":FPS,"shots":plan.shots.len(),"output":self.output}),
         )
     }
+}
+
+fn audio_speed(i: usize, parts: &[crate::timing::Span]) -> String {
+    if parts.iter().all(|s| s.source == s.output) {
+        return String::new();
+    }
+    let mut start = 0;
+    let mut inputs = String::new();
+    let mut outputs = String::new();
+    let mut filters = String::new();
+    let mut count = 0;
+    for s in parts {
+        let end = start + s.source * SAMPLES;
+        if s.output != 0 {
+            let samples = s.output * SAMPLES;
+            let rate = (48000 * s.source + s.output / 2) / s.output;
+            inputs.push_str(&format!("[p{i}_{count}]"));
+            outputs.push_str(&format!("[q{i}_{count}]"));
+            filters.push_str(&format!(";[p{i}_{count}]atrim=start_sample={start}:end_sample={end},asetpts=N/SR/TB,asetrate={rate},aresample=48000,apad,atrim=end_sample={samples},asetpts=N/SR/TB[q{i}_{count}]"));
+            count += 1;
+        }
+        start = end;
+    }
+    format!("asplit={count}{inputs}{filters};{outputs}concat=n={count}:v=0:a=1,")
 }
 
 pub(crate) fn check_frames(path: &Path, frames: u32) -> Result<()> {
@@ -638,6 +687,7 @@ pub(crate) fn video_filter(s: &Shot, w: u32, h: u32, photo: bool) -> String {
             "setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=0.10,",
         );
     }
+    chain.push_str(&s.retime_filter());
     let look = s.finish.as_ref().map_or(&s.look, |f| &f.settings.look);
     if *look == Look::LogPreview {
         chain.push_str(",eq=contrast=1.48:brightness=0.024:saturation=1.45:gamma=1.09");

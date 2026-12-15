@@ -209,6 +209,7 @@ fn isolated_handoff() -> Result<()> {
         "{}",
         String::from_utf8_lossy(&test.stderr)
     );
+    retimed_handoff(&db, &export, &source)?;
     fs::remove_file(&source)?;
     assert!(
         !Command::new("python3")
@@ -220,5 +221,117 @@ fn isolated_handoff() -> Result<()> {
     export.output = root.join("missing");
     assert!(export.run(&db).is_err());
     assert!(!export.output.exists());
+    Ok(())
+}
+
+fn retimed_handoff(db: &Catalog, export: &Export, source: &Path) -> Result<()> {
+    use crate::sound::voice;
+    let root = &export.cache;
+    let cut = root.join("speed");
+    fs::create_dir(&cut)?;
+    let mut doc: Value = serde_json::from_slice(&fs::read(export.cut.join("edit.json"))?)?;
+    doc["shots"][0]["speed"] = json!([{"source":30,"output":60},{"source":30,"output":15}]);
+    let mut wav = voice::fixture(6);
+    for sample in wav[44..].as_chunks_mut::<2>().0 {
+        sample.copy_from_slice(&4096i16.to_le_bytes());
+    }
+    let take = voice::store(root, "speed", 5, &wav)?;
+    fs::create_dir(root.join("sounds"))?;
+    fs::write(root.join("sounds/hit.wav"), wav)?;
+    doc["sound"] = json!({
+        "voice":{"source":"speed","take":take.id,"at_frame":5,"start_frame":0,"frames":6,"gain_db":0},
+        "layers":[{"file":"hit.wav","at_frame":8,"frames":2,"gain_db":0}]
+    });
+    fs::write(cut.join("edit.json"), serde_json::to_vec(&doc)?)?;
+    let output = root.join("speed-private");
+    let timed = Export {
+        cut,
+        cache: root.to_owned(),
+        output: output.clone(),
+        source: export.source.clone(),
+        trip: export.trip,
+        music: export.music.clone(),
+        luts: None,
+    };
+    assert_eq!(timed.run(db)?["frames"], 105);
+    render::check_frames(&output.join("retimed-0.mov"), 75)?;
+    let plan: Plan = serde_json::from_value(doc)?;
+    render::mix_bus(
+        &plan,
+        root,
+        &root.join("mix.wav"),
+        105,
+        Bus::Mix,
+        export.music.as_deref(),
+        |_| source.to_owned(),
+    )?;
+    let samples = |path: PathBuf| -> Result<Vec<i16>> {
+        let out = ffmpeg()
+            .arg("-i")
+            .arg(path)
+            .args(["-ac", "1", "-f", "s16le", "pipe:1"])
+            .output()?;
+        assert_eq!(out.stdout.len(), 105 * 1600 * 2);
+        Ok(out
+            .stdout
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|bytes| i16::from_le_bytes(*bytes))
+            .collect())
+    };
+    let mix = samples(root.join("mix.wav"))?;
+    let mut sum = vec![0i32; mix.len()];
+    for (name, first) in [("Dialogue", 5), ("Ambience", 60), ("FX", 16), ("Music", 0)] {
+        let stem = samples(output.join(format!("{name}.wav")))?;
+        let onset = |at: usize| {
+            stem[at * 1600..]
+                .iter()
+                .position(|v| v.unsigned_abs() > 100)
+                .unwrap()
+                + at * 1600
+        };
+        assert!(onset(0).abs_diff(first * 1600) < 1600, "{name}");
+        if name == "Dialogue" {
+            assert!(onset(12).abs_diff(30 * 1600) < 1600);
+        }
+        if name == "FX" {
+            // Half speed maps source frame 8 to playback frame 16, never 15.
+            assert_eq!(onset(0) / 1600, 16);
+            assert_eq!(onset(22) / 1600, 75);
+        }
+        for (total, sample) in sum.iter_mut().zip(stem) {
+            *total += i32::from(sample);
+        }
+    }
+    assert!(
+        sum.iter()
+            .zip(mix)
+            .all(|(total, sample)| total.abs_diff(i32::from(sample)) < 100)
+    );
+    for name in ["vertical", "landscape"] {
+        let timeline: Value =
+            serde_json::from_slice(&fs::read(output.join(format!("{name}.otio")))?)?;
+        let clip = &timeline["tracks"]["children"][0]["children"][0];
+        assert_eq!(clip["source_range"]["duration"]["value"], 75.);
+        assert_eq!(clip["source_range"]["start_time"]["value"], 0.);
+        assert_eq!(
+            clip["media_references"]["DEFAULT_MEDIA"]["target_url"],
+            "retimed-0.mov"
+        );
+    }
+    let result = Command::new("python3")
+        .arg("-B")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/resolve_bridge.py"
+        ))
+        .arg(output)
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     Ok(())
 }

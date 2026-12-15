@@ -172,6 +172,22 @@ fn restore_rejects_live_existing_and_damaged_destinations() -> Result<()> {
 }
 
 #[test]
+#[cfg(unix)]
+fn backup_unlocks_while_a_child_still_holds_a_duplicate() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let acquire = || FileLock::acquire(File::open(root.path()).unwrap());
+    let guard = acquire()?;
+    let inherited = guard.0.try_clone()?;
+    assert!(acquire().is_err());
+    drop(guard);
+    let next = acquire()?;
+    drop(inherited);
+    assert!(acquire().is_err());
+    drop(next);
+    Ok(())
+}
+
+#[test]
 fn clock_rollback_preserves_the_interval_and_reports_real_history() -> Result<()> {
     let (_dir, path, mut job) = fixture();
     job.keep = NonZeroUsize::new(7).unwrap();

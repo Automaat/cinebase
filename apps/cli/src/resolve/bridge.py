@@ -19,6 +19,18 @@ def require(ok, message):
     return ok
 
 
+def play_frames(shot):
+    if not shot.get("speed"):
+        return shot["frames"]
+    spans = shot["speed"]
+    require(
+        sum(span["source"] for span in spans) == shot["frames"]
+        and all(span["output"] > 0 and span["source"] > 0 for span in spans),
+        "Bad speed curve",
+    )
+    return sum(span["output"] for span in spans)
+
+
 def check(root):
     data = json.loads((root / "handoff.json").read_text(encoding="utf-8"))
     require(data["version"] == 1 and data["fps"] == 30, "Unsupported handoff")
@@ -33,7 +45,7 @@ def check(root):
         shot = entry["shot"]
         require(entry["media"] in data["media"] and entry["at"] == at, "Bad cut")
         require(shot["frames"] > 0 and shot["start_ms"] >= 0, "Bad range")
-        at += shot["frames"]
+        at += play_frames(shot)
         if entry["lut"]:
             files.add(entry["lut"])
     require(at == data["frames"] and at > 0, "Timeline length mismatch")
@@ -170,14 +182,16 @@ def create(resolve, root, data, orientation):
         shot = entry["shot"]
         item = media[entry["media"]]
         rate = Fraction(data["media"][entry["media"]]["fps"] or "30")
-        first = shot["start_ms"] * rate / 1000
-        clip = append(item, 1, 1, entry["at"], shot["frames"], first, rate)
+        first = 0 if shot.get("speed") else shot["start_ms"] * rate / 1000
+        clip = append(item, 1, 1, entry["at"], play_frames(shot), first, rate)
         size = item.GetClipProperty("Resolution")
         for key, value in framing(shot, size, (width, height)).items():
             change(clip.SetProperty, key, value)
         if data["media"][entry["media"]]["fps"]:
             change(clip.SetCDL, grade(shot))
         notes = [shot["subtitle"]]
+        if shot.get("speed"):
+            notes.append(f"Retimed from capture {shot['asset']}. See handoff.json")
         if entry["lut"]:
             notes.append("Apply " + entry["lut"] + " before CDL")
         if shot["look"] == "log_preview":

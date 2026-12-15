@@ -48,7 +48,7 @@ def exercise(orientation):
     pool = project.GetMediaPool.return_value
     timeline = pool.CreateEmptyTimeline.return_value
     timeline.GetStartFrame.return_value = 108000
-    timeline.GetEndFrame.return_value = 108090
+    timeline.GetEndFrame.return_value = 108000 + data["frames"]
     timeline.GetTrackCount.return_value = 1
     source = Mock()
     source.GetClipProperty.return_value = "160 x 90"
@@ -71,7 +71,11 @@ def exercise(orientation):
     assert clips[0].SetCDL.call_args.args[0]["Slope"] == "2.0 2.0 2.0"
     assert clips[1].SetProperty.call_args == call("Scaling", 2)
     assert source.LinkProxyMedia.call_count == 1
-    assert timeline.AddMarker.call_args_list[1].args[0] == 60
+    duration = data["frames"] - 30
+    assert timeline.AddMarker.call_args_list[1].args[0] == duration
+    request = pool.AppendToTimeline.call_args_list[0].args[0][0]
+    assert request["startFrame"] == (0 if data["shots"][0]["shot"].get("speed") else 15)
+    assert request["endFrame"] - request["startFrame"] == duration
     assert timeline.AddTrack.call_count == 3
     assert timeline.SetTrackName.call_args_list[-1] == call("audio", 4, "Music")
     manager.SaveProject.assert_called_once()

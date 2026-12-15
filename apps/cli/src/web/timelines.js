@@ -45,6 +45,172 @@ function compareTimeline(a, b) {
   return changes.length ? "Zmiany: " + changes.join(", ") : "Bez zmian";
 }
 
+function compareSequencePhotos(a, b) {
+  const file = (item) => item.path.split("/").pop();
+  return file(a).localeCompare(file(b), "pl", { numeric: true }) ||
+    a.path.localeCompare(b.path, "pl", { numeric: true }) || a.id - b.id;
+}
+
+function timingControls(project, doc, save) {
+  const panel = element("details", "");
+  panel.className = "timing";
+  panel.append(element("summary", "Tempo i film poklatkowy"));
+  const plan = doc.plan || { version: 1, name: project.title, shots: [], audio: [] };
+  const items = state.items.filter((i) => project.assets.includes(i.id));
+  const media = new Map(items.map((i) => [i.id, i]));
+  const name = (i) => "#" + i.id + " · " + i.path.split("/").pop();
+  const number = (label, value, max = 18000) => {
+    const field = element("label", label);
+    const input = element("input", "");
+    input.type = "number";
+    input.inputMode = "numeric";
+    input.min = 1;
+    input.max = max;
+    input.required = true;
+    input.value = value;
+    field.append(input);
+    return field;
+  };
+  const menu = (label) => {
+    const select = element("select", "");
+    select.setAttribute("aria-label", label);
+    return select;
+  };
+  const submit = (text, run) => {
+    const button = action(text, () => {
+      const bad = panel.querySelector("input:invalid");
+      if (bad) return bad.reportValidity();
+      run();
+    });
+    button.type = "button";
+    return button;
+  };
+  const append = (shots) => {
+    if (shots.length + plan.shots.length > 200)
+      return toast("Plan może zawierać do 200 ujęć.");
+    save({ ...plan, shots: [...plan.shots, ...shots] });
+  };
+  const video = menu("Wybierz ujęcie lub nagranie");
+  plan.shots.forEach((s, i) => {
+    const item = media.get(s.asset);
+    if (item?.kind === "video")
+      video.add(new Option("Ujęcie " + (i + 1) + " · " + name(item), i));
+  });
+  for (const i of items.filter((i) => i.kind === "video" && i.duration >= 34))
+    video.add(new Option("Dodaj · " + name(i), "new-" + i.id));
+  if (video.length) {
+    const editor = element("section", "");
+    panel.append(video, editor);
+    video.onchange = () => {
+      const adding = video.value.startsWith("new-");
+      const asset = Number(video.value.slice(4));
+      const shot = adding
+        ? { asset, frames: Math.min(18000, Math.floor(media.get(asset).duration * 30 / 1000)), start_ms: 0 }
+        : plan.shots[Number(video.value)];
+      const total = shot.frames;
+      const spans = element("section", "");
+      const message = element("p", "");
+      function row(source, output) {
+        const part = element("div", "");
+        const remove = action("Usuń", () => { part.remove(); update(); });
+        remove.type = "button";
+        part.append(number("Źródło", source), number("Wynik", output), remove);
+        spans.append(part);
+      }
+      const read = () => Array.from(spans.children, (part) => {
+        const [source, output] = part.querySelectorAll("input");
+        return { source: source.valueAsNumber, output: output.valueAsNumber };
+      });
+      function update() {
+        const parts = read();
+        const used = parts.reduce((n, s) => n + s.source, 0);
+        const result = parts.reduce((n, s) => n + s.output, 0);
+        message.textContent = "Klatki źródła " + used + " / " + total +
+          " · wynik " + result + " kl. (" + (result / 30).toFixed(2) + " s)";
+        apply.disabled = !parts.length || parts.length > 16 ||
+          (adding ? used > total : used !== total) || result > 18000 ||
+          parts.some((s) => !(s.source <= s.output * 32 && s.output <= s.source * 8));
+      }
+      const apply = submit(adding ? "Dodaj na końcu bez dźwięku" : "Zapisz tempo", () => {
+        const speed = read();
+        const frames = speed.reduce((n, s) => n + s.source, 0);
+        const next = { ...shot, frames, speed: speed.every((s) => s.source === s.output) ? [] : speed };
+        if (adding) return append([next]);
+        const shots = plan.shots.slice();
+        shots[Number(video.value)] = next;
+        save({ ...plan, shots });
+      });
+      const presets = element("div", "");
+      for (const rate of [0.5, 1, 2, 8, 32]) {
+        const button = action(rate + "×", () => {
+          spans.replaceChildren();
+          row(total, Math.ceil(total / rate));
+          update();
+        });
+        button.type = "button";
+        presets.append(button);
+      }
+      const split = action("Podziel ostatni odcinek", () => {
+        const parts = read();
+        const last = parts.at(-1);
+        if (!last) row(total, total);
+        else if (parts.length < 16 && last.source >= 2) {
+          const a = Math.floor(last.source / 2);
+          const b = Math.max(1, Math.floor(last.output / 2));
+          spans.lastChild.remove();
+          row(a, b);
+          row(last.source - a, Math.max(1, last.output - b));
+        }
+        update();
+      });
+      split.type = "button";
+      editor.replaceChildren(
+        element("p", "Wpisz długości odcinków w klatkach (30 kl./s). Tempo ⅛–32× zmienia też wysokość dźwięku."),
+        presets, spans, split, message, apply,
+      );
+      if (shot.speed?.length) shot.speed.forEach((s) => row(s.source, s.output));
+      else row(total, adding ? Math.ceil(total / 8) : total);
+      spans.oninput = update;
+      update();
+    };
+    video.onchange();
+  }
+  const photos = items.filter((i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path))
+    .sort(compareSequencePhotos);
+  if (photos.length) {
+    const still = menu("Wybierz JPEG");
+    for (const item of photos) still.add(new Option(name(item), item.id));
+    const order = element("ol", "");
+    const duration = number("Klatki na zdjęcie", 1, 300);
+    const add = (asset) => {
+      if (order.children.length + plan.shots.length >= 200) return;
+      const li = element("li", name(media.get(asset)) + " ");
+      li.dataset.asset = asset;
+      const remove = action("Usuń", () => li.remove());
+      remove.type = "button";
+      li.append(remove);
+      order.append(li);
+    };
+    const choose = action("Dodaj zdjęcie", () => add(Number(still.value)));
+    const all = action("Wszystkie wg nazwy", () => {
+      if (photos.length + plan.shots.length > 200) return toast("Wybierz mniej zdjęć. Limit to 200 ujęć.");
+      order.replaceChildren();
+      photos.forEach((i) => add(i.id));
+    });
+    choose.type = all.type = "button";
+    panel.append(element("h4", "Sekwencja JPEG"), still, choose, all, order, duration,
+      submit("Dołącz sekwencję", () => {
+        if (!order.children.length) return toast("Dodaj zdjęcia w kolejności odtwarzania.");
+        const frames = duration.querySelector("input").valueAsNumber;
+        append(Array.from(order.children, (li) => ({
+          asset: Number(li.dataset.asset), frames, start_ms: 0, fit: true,
+        })));
+      }),
+    );
+  }
+  return panel;
+}
+
 function openTimeline(project, desk, data) {
   const path = "projects/" + project.id + "/timeline";
   const bar = element("details", "");
@@ -54,7 +220,8 @@ function openTimeline(project, desk, data) {
   const controls = element("div", "");
   const comparison = element("p", "");
   const contents = element("details", "");
-  bar.append(status, controls, comparison, contents);
+  const timing = element("section", "");
+  bar.append(status, controls, comparison, timing, contents);
   desk.querySelector(".projectContext").after(bar);
   const timeline = { ...data, edit, flush };
   const route =
@@ -78,10 +245,35 @@ function openTimeline(project, desk, data) {
     if (timeline.stale) bar.open = true;
     controls.replaceChildren();
     comparison.textContent = "";
+    timing.replaceChildren();
+    if (!timeline.stale && project.kind !== "album" && !locked)
+      timing.append(timingControls(project, doc, (plan) => write({ plan }, true)));
     contents.hidden = !doc.plan;
     if (doc.plan) {
       const { shots, audio, name } = doc.plan;
       const list = element("ol", "");
+      if (!timeline.stale) {
+        const preview = action("Montuj zapisaną wersję", async () => {
+          if (busy || pending || conflict) return toast("Sprawdź zapis szkicu.");
+          preview.disabled = true;
+          comparison.textContent = "Montuję zapisaną wersję…";
+          try {
+            const job = await api(path + "/render", { source: timeline.source, version: timeline.version });
+            await waitForEdit(job);
+            if (!preview.isConnected || timeline.draft !== doc) return;
+            desk.close();
+            showCuts(null, job.id);
+          } catch (e) {
+            comparison.textContent = e.status === 409
+              ? "Projekt zmieniony lub trwa montaż. Otwórz ponownie."
+              : "Montaż nie powiódł się. Sprawdź pliki i ustawienia napisów.";
+          } finally {
+            preview.disabled = false;
+          }
+        });
+        preview.type = "button";
+        controls.append(preview);
+      }
       for (const s of shots) {
         const range =
           clock(s.start_ms) +
@@ -90,7 +282,7 @@ function openTimeline(project, desk, data) {
         list.append(
           element(
             "li",
-            ["#" + s.asset, range, s.title, s.subtitle]
+            ["#" + s.asset, range, s.speed?.length ? "→ " + s.speed.reduce((n, p) => n + p.output, 0) + " kl." : "", s.title, s.subtitle]
               .filter(Boolean)
               .join(" · "),
           ),

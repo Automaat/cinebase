@@ -165,6 +165,51 @@ fn still(db: &Catalog, cache: &Path, dir: &Path, shot: &Shot) -> Result<(PathBuf
     Ok((name, label))
 }
 
+// A portable OTIO clip cannot describe the plan's piecewise speed curve.
+// Bake timing alone, keeping the camera media in the same bin for reconform.
+fn retimed(dir: &Path, index: usize, shot: &Shot, original: &Media) -> Result<Media> {
+    let path = PathBuf::from(format!("retimed-{index}.mov"));
+    let mut cmd = render::ffmpeg();
+    render::input(&mut cmd, &original.path, shot.start_ms);
+    let filter = format!(
+        "setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=0.10{}",
+        shot.retime_filter()
+    );
+    cmd.args([
+        "-map",
+        "0:V:0",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-an",
+        "-vf",
+        &filter,
+        "-frames:v",
+        &shot.play_frames().to_string(),
+        "-c:v",
+        "prores_ks",
+        "-profile:v",
+        "3",
+        "-pix_fmt",
+        "yuv422p10le",
+        "-write_tmcd",
+        "0",
+    ])
+    .arg(dir.join(&path));
+    render::run(&mut cmd)?;
+    render::check_frames(&dir.join(&path), shot.play_frames())?;
+    Ok(Media {
+        path,
+        proxy: None,
+        fps: Some("30/1".into()),
+        timecode: None,
+        duration_ms: None,
+        day: original.day,
+        event: original.event,
+    })
+}
+
 fn digest(file: &Path) -> Result<String> {
     let mut hash = Sha256::new();
     std::io::copy(&mut fs::File::open(file)?, &mut hash)?;
@@ -319,7 +364,7 @@ impl Export {
         #[cfg(unix)]
         fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         fs::write(dir.join(".gitignore"), "*\n")?;
-        let media = self.media(db, dir, &mut plan)?;
+        let mut media = self.media(db, dir, &mut plan)?;
         let stage = tempfile::tempdir_in(parent)?;
         let bed = self.bed(stage.path(), &plan, total)?;
         let mut tracks = Vec::new();
@@ -369,8 +414,14 @@ impl Export {
             } else {
                 None
             };
-            shots.push(json!({"media":key(shot),"at":at,"shot":shot,"lut":grade}));
-            at += shot.frames;
+            let mut item = key(shot);
+            if !shot.speed.is_empty() {
+                let timed = retimed(dir, index, shot, &media[&item])?;
+                item = format!("retimed-{index}");
+                media.insert(item.clone(), timed);
+            }
+            shots.push(json!({"media":item,"at":at,"shot":shot,"lut":grade}));
+            at += shot.play_frames();
         }
         let formats = [("vertical", [2160, 3840]), ("landscape", [3840, 2160])];
         for (name, size) in formats {
@@ -407,7 +458,7 @@ impl Export {
         Ok(json!({
             "frames":total, "fps":FPS, "shots":shots.len(), "stems":tracks,
             "music":bed.is_some(), "captions":cards.len(),
-            "originals":media.values().filter(|m| m.fps.is_some()).count(),
+            "originals":media.values().filter(|m| m.path.is_absolute()).count(),
             "proxies":media.values().filter(|m| m.proxy.is_some()).count()
         }))
     }
@@ -436,16 +487,18 @@ fn offline(
     children.truncate(1);
     let video = &mut children[0]["children"];
     for (i, s) in plan.shots.iter().enumerate() {
-        let source = &media[&key(s)];
+        let source = &media[shots[i]["media"]
+            .as_str()
+            .context("missing shot reference")?];
         let file = media_url(&source.path)?;
-        let mut clip = timeline::clip(&file, s.frames, json!({"cinebase":shots[i]}));
+        let mut clip = timeline::clip(&file, s.play_frames(), json!({"cinebase":shots[i]}));
         let origin = match (&source.timecode, &source.fps) {
             (Some(tc), Some(rate)) => source_origin(tc, rate)?,
             _ => 0.,
         };
-        clip["source_range"]["start_time"]["value"] =
-            json!(origin + s.start_ms as f64 * FPS as f64 / 1000.);
         if let Some(ms) = source.duration_ms {
+            clip["source_range"]["start_time"]["value"] =
+                json!(origin + s.start_ms as f64 * FPS as f64 / 1000.);
             let range = &mut clip["media_references"]["DEFAULT_MEDIA"]["available_range"];
             range["start_time"]["value"] = json!(origin);
             range["duration"]["value"] = json!(ms as f64 * FPS as f64 / 1000.);

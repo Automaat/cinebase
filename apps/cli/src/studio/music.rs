@@ -138,6 +138,9 @@ pub(super) fn analyze(path: &Path) -> Result<Option<Grid>> {
 }
 
 pub(super) fn align(plan: &mut Plan, g: &Grid) -> usize {
+    if plan.shots.iter().any(|s| !s.speed.is_empty()) {
+        return 0;
+    }
     let period = 60. * f64::from(FPS) / g.bpm;
     let mut aligned = 0;
     let mut at = 0;
@@ -185,15 +188,26 @@ fn ms(frames: u32) -> i64 {
 }
 
 fn envelope(plan: &Plan) -> String {
+    let timing = crate::timing::Timing::new(plan);
     let ramps = plan
         .audio
         .iter()
         .filter(|s| s.speech)
-        .map(|s| (s.at_frame, s.frames))
-        .chain(plan.sound.voice.iter().map(|v| (v.at_frame, v.frames)))
-        .map(|(at, frames)| {
-            let a = f64::from(at) / f64::from(FPS);
-            let b = f64::from(at + frames) / f64::from(FPS);
+        .map(|s| {
+            (
+                timing.frame(s.at_frame),
+                timing.frame(s.at_frame + s.frames),
+            )
+        })
+        .chain(
+            plan.sound
+                .voice
+                .iter()
+                .map(|v| (v.at_frame, v.at_frame + v.frames)),
+        )
+        .map(|(start, end)| {
+            let a = f64::from(start) / f64::from(FPS);
+            let b = f64::from(end) / f64::from(FPS);
             format!("clip(min((t+0.18-{a})/0.18,({b}+0.45-t)/0.45),0,1)")
         })
         .collect::<Vec<_>>();
@@ -293,7 +307,8 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             let mut plan: Plan =
                 serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
             let db = Catalog::read_view(&db_path).map_err(failed)?;
-            let total = plan.validate(&db).map_err(failed)?;
+            plan.validate(&db).map_err(failed)?;
+            let total = plan.shots.iter().map(|s| s.frames).sum();
             if let Some(handles) = data.handles {
                 handles
                     .extend(&mut plan, total)
@@ -507,6 +522,39 @@ mod tests {
         p.audio[0].speech = false;
         assert_eq!(envelope(&p), "1");
     }
+    #[test]
+    fn duck_over_retimed_speech_and_output_aligned_narration() {
+        let mut p = plan();
+        p.shots[0].speed = vec![crate::timing::Span {
+            source: 96,
+            output: 48,
+        }];
+        p.audio[0].at_frame = 30;
+        p.audio[0].frames = 90;
+        p.sound.voice = Some(crate::sound::voice::Voice {
+            source: "demo".into(),
+            take: format!("0-{}", "a".repeat(64)),
+            start_frame: 0,
+            at_frame: 90,
+            frames: 30,
+            gain_db: 0.,
+        });
+        assert_eq!(
+            align(
+                &mut p,
+                &Grid {
+                    bpm: 120.,
+                    phase: 0.
+                }
+            ),
+            0
+        );
+        assert_eq!(
+            envelope(&p),
+            "1-0.72*min(1,clip(min((t+0.18-0.5)/0.18,(2.4+0.45-t)/0.45),0,1)+clip(min((t+0.18-3)/0.18,(4+0.45-t)/0.45),0,1))"
+        );
+    }
+
     #[test]
     fn duck_over_extended_speech_and_keep_legacy_requests() {
         let legacy: Request =

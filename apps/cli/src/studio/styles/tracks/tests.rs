@@ -32,6 +32,24 @@ async fn call(app: &App, body: Option<Value>, expected: u16) -> Value {
 }
 
 #[tokio::test]
+async fn caption_bounds_follow_playback_after_retiming() {
+    let (dir, app) = test_studio();
+    let folder = dir.path().join("edits/v1");
+    fs::create_dir_all(folder.join("captions")).unwrap();
+    fs::write(folder.join("vertical.mp4"), []).unwrap();
+    let plan = json!({"version":1,"name":"Clip","shots":[
+        {"asset":1,"start_ms":0,"frames":60,"speed":[{"source":30,"output":15},{"source":30,"output":60}]}
+    ]});
+    fs::write(folder.join("edit.json"), plan.to_string()).unwrap();
+    fs::write(
+        folder.join("captions/cues.json"),
+        r#"[{"start":45,"end":75,"text":"Koniec"}]"#,
+    )
+    .unwrap();
+    assert_eq!(call(&app, None, 200).await["frames"], 75);
+}
+
+#[tokio::test]
 async fn preserve_originals_and_reject_stale_or_invalid_tracks() {
     let (dir, app) = test_studio();
     let folder = dir.path().join("edits/v1");

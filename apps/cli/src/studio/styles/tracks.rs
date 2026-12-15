@@ -60,7 +60,7 @@ impl Tracks {
     fn save(source: &Source, language: Language, cards: Vec<Card>, revision: &str) -> Web<String> {
         let path = &track_path(source);
         let plan = fs::File::open(path.with_file_name("edit.json")).map_err(failed)?;
-        plan.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+        let _lock = crate::studio::FileLock::acquire(plan).map_err(|_| StatusCode::CONFLICT)?;
         let (mut tracks, current) = Self::load(source, path)?;
         if current != revision {
             return Err(StatusCode::CONFLICT);

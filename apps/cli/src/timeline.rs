@@ -28,7 +28,7 @@ pub fn timeline(plan: &Plan, orientation: &str, total: u32) -> Value {
         .map(|(i, s)| {
             clip(
                 &format!("{orientation}/{i:03}.mp4"),
-                s.frames,
+                s.play_frames(),
                 json!({"cinebase":s}),
             )
         })

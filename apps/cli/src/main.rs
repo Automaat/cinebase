@@ -17,6 +17,7 @@ mod sound;
 mod studio;
 mod study;
 mod timeline;
+mod timing;
 mod titles;
 mod typography;
 mod vision;
