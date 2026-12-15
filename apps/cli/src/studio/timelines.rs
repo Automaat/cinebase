@@ -262,6 +262,7 @@ fn load(db: &Catalog, id: i64, version: Option<i64>) -> Web<Document> {
 fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
     let document = load(db, id, version)?;
     let history = db.timeline_history(id).map_err(failed)?;
+    let annotated = db.annotated_versions(id).map_err(failed)?;
     let Ok(scope) = db.timeline_scope(id) else {
         if version.is_none() {
             return Err(StatusCode::CONFLICT);
@@ -273,7 +274,7 @@ fn inspect(db: &Catalog, id: i64, version: Option<i64>) -> Web<Value> {
     let source = digest(&scope.sources)?;
     Ok(json!({"version":scope.version,"source":source,
         "stale":document.version!=0 && document.source!=source,
-        "draft":document,"history":history}))
+        "draft":document,"history":history,"annotated":annotated}))
 }
 
 fn prepare(

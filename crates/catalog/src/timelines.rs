@@ -105,6 +105,17 @@ impl Catalog {
              ORDER BY version DESC LIMIT 1", params![project,version], |r|r.get(0)).optional()?)
     }
 
+    pub fn annotated_versions(&self, project: i64) -> Result<Vec<(i64, i64)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT version,created FROM project_timelines
+             WHERE project=?1 AND version IN (SELECT version FROM timeline_notes WHERE project=?1)
+             ORDER BY version DESC",
+        )?;
+        Ok(stmt
+            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn timeline_history(&self, project: i64) -> Result<Vec<(i64, i64)>> {
         let mut stmt=self.0.prepare(
             "SELECT version,created FROM project_timelines WHERE project=? ORDER BY version DESC LIMIT 30")?;

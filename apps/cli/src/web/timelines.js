@@ -59,16 +59,32 @@ function openTimeline(project, desk, data) {
   bar.append(status, controls, comparison, review, contents);
   desk.querySelector(".projectContext").after(bar);
   const timeline = { ...data, edit, flush };
+  const annotated = new Map(data.annotated);
   let timer,
     pending,
     busy = 0,
     conflict = false;
   let reopening = false;
-  const player = timelineReview(review, path, timeline, (patch) => {
-    if (timeline.version !== patch.version || timeline.source !== patch.source)
-      return toast("Wersja zmieniona. Ponów podgląd.");
-    write(patch.change, true);
-  });
+  const player = timelineReview(
+    review,
+    path,
+    timeline,
+    (version) => {
+      if (!annotated.has(version))
+        annotated.set(
+          version,
+          timeline.history.find(([v]) => v === version)?.[1],
+        );
+    },
+    (patch) => {
+      if (
+        timeline.version !== patch.version ||
+        timeline.source !== patch.source
+      )
+        return toast("Wersja zmieniona. Ponów podgląd.");
+      write(patch.change, true);
+    },
+  );
   function show() {
     const doc = timeline.draft;
     const locked = doc.locks.length > 0;
@@ -108,10 +124,15 @@ function openTimeline(project, desk, data) {
     }
     const select = element("select", "");
     select.setAttribute("aria-label", "Porównaj z zapisaną wersją");
-    for (const [v, date] of timeline.history.slice(1)) {
+    const versions = new Map([...annotated, ...timeline.history]);
+    versions.delete(doc.version);
+    for (const [v, date] of [...versions].sort(([a], [b]) => b - a)) {
       select.add(
         new Option(
-          "Wersja " + v + " · " + new Date(date * 1000).toLocaleString("pl-PL"),
+          "Wersja " +
+            v +
+            (annotated.has(v) ? " · Uwagi" : "") +
+            (date ? " · " + new Date(date * 1000).toLocaleString("pl-PL") : ""),
           v,
         ),
       );
@@ -126,8 +147,17 @@ function openTimeline(project, desk, data) {
           const v = select.value;
           try {
             const prior = await api(path + "?version=" + v);
-            if (select.isConnected && select.value === v)
+            if (select.isConnected && select.value === v) {
               comparison.textContent = compareTimeline(prior.draft, doc);
+              if (annotated.has(Number(v))) {
+                const notes = await api(path + "/" + v + "/notes");
+                if (select.isConnected && select.value === v)
+                  for (const [frame, text] of notes)
+                    comparison.append(
+                      element("span", " · " + reviewTime(frame) + " " + text),
+                    );
+              }
+            }
           } catch {
             comparison.textContent = "Nie udało się odczytać wersji.";
           }

@@ -6,7 +6,7 @@ function reviewTime(frame) {
     .join(":");
 }
 
-function reviewPlayer(container, versions, path) {
+function reviewPlayer(container, versions, path, onNote) {
   const pair = element("div", "");
   pair.className = "reviewPair";
   const tracks = versions.map((doc, i) => {
@@ -22,6 +22,7 @@ function reviewPlayer(container, versions, path) {
       video,
       name,
       base: path + "/" + doc.version,
+      version: doc.version,
       frames: doc.plan.shots.reduce((n, s) => n + s.frames, 0),
     };
   });
@@ -118,7 +119,7 @@ function reviewPlayer(container, versions, path) {
     }
     message.textContent = "";
     container.append(transport);
-    for (const { base, name, frames } of tracks) {
+    for (const { base, name, frames, version } of tracks) {
       const url = base + "/notes";
       const box = element("details", "");
       box.open = base === tracks.at(-1).base;
@@ -129,6 +130,7 @@ function reviewPlayer(container, versions, path) {
       input.onfocus = pause;
       const list = element("div", "");
       function show(notes) {
+        if (notes.length) onNote(version);
         list.replaceChildren(
           ...notes.map(([frame, text]) =>
             action(reviewTime(frame) + " · " + text, () => {
@@ -181,6 +183,20 @@ function trimShot(plan, index, length) {
     throw Error("Pozostaw przynajmniej jedną klatkę ujęcia.");
   const end = plan.shots.slice(0, index + 1).reduce((n, s) => n + s.frames, 0);
   const start = end - length;
+  const fraction = (shot.frames - length - 1) / (shot.frames - 1);
+  const truncate = (points) => {
+    const count = Math.min(32, Math.max(1, shot.frames - length - 1));
+    return Array.from({ length: count + 1 }, (_, i) => {
+      const x = ((points.length - 1) * fraction * i) / count;
+      const j = Math.floor(x);
+      return points[j] + (points[j + 1] - points[j]) * (x - j);
+    });
+  };
+  if (shot.pan?.length)
+    shot.pan = truncate([shot.focus_x, ...shot.pan]).slice(1);
+  if (shot.finish?.curve?.length)
+    shot.finish.curve = truncate(shot.finish.curve);
+  if (shot.zoom_to > 1) shot.zoom_to = 1 + (shot.zoom_to - 1) * fraction;
   shot.frames -= length;
   plan.audio = plan.audio.flatMap((event) => {
     const from = event.at_frame,
@@ -290,7 +306,7 @@ function reviewDiff(a, b) {
   return lines.join("\n");
 }
 
-function timelineReview(root, path, timeline, apply) {
+function timelineReview(root, path, timeline, onNote, apply) {
   let doc, version, source, select;
   let stop,
     generation = 0,
@@ -316,7 +332,7 @@ function timelineReview(root, path, timeline, apply) {
         return toast("Nie udało się odczytać wersji.");
       }
     }
-    stop = reviewPlayer(panel, versions, path);
+    stop = reviewPlayer(panel, versions, path, onNote);
   }
   const buttons = element("div", "");
   buttons.append(action("Odtwórz i oceń", () => open(false)));
@@ -364,6 +380,10 @@ function timelineReview(root, path, timeline, apply) {
       "Podaj jedno polecenie, np. „Napis 1: Poranek”, „Tytuł 2: Rejs”, „Skróć ujęcie 2 o 15 kl” lub „Dźwięk 1: -3 dB”. Skrócenie przesuwa też dźwięk.",
     ),
     input,
+    element(
+      "p",
+      "Zmiana ustawień w edytorze tworzy nowy plan. Aby zachować poprawki, zablokuj wersję lub przywróć ją z historii.",
+    ),
     action("Pokaż zmiany", () =>
       preview(() => instructionPatch(input.value.trim(), doc, version, source)),
     ),

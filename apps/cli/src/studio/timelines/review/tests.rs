@@ -105,6 +105,26 @@ fn preview_keeps_history_and_rechecks_locks_and_the_original_version() {
 }
 
 #[test]
+fn annotated_versions_survive_the_recent_history_limit() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    write(&db, id, json!({"plan":plan()})).unwrap();
+    for frame in [0, 5] {
+        db.add_timeline_note(id, 2, frame, "private").unwrap();
+    }
+    for _ in 0..31 {
+        write(&db, id, json!({"locks":[]})).unwrap();
+    }
+    let state = inspect(&db, id, None).unwrap();
+    assert_eq!(state["history"].as_array().unwrap().len(), 30);
+    assert_eq!(state["history"][29][0], 4);
+    assert_eq!(state["annotated"].as_array().unwrap().len(), 1);
+    assert_eq!(state["annotated"][0][0], 2);
+    assert!(!state.to_string().contains("private"));
+    assert!(db.annotated_versions(id + 1).unwrap().is_empty());
+}
+
+#[test]
 fn finish_references_must_match_a_project_photo_revision() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let id = setup(&mut db, "reel");

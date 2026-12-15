@@ -18,6 +18,30 @@ const event = (at_frame, frames, start_ms = 0) => ({
   start_ms,
   asset: 1,
 });
+
+test("trim preserves the retained part of camera motion", () => {
+  const cut = (shot, frames) =>
+    instructionPatch(
+      "Skróć ujęcie 1 o " + frames + " kl",
+      { plan: { shots: [shot], audio: [] } },
+      2,
+      "demo",
+    ).change.plan.shots[0];
+  const shot = {
+    frames: 91,
+    focus_x: 0.1,
+    pan: [0.5, 0.8],
+    finish: { curve: [0.2, 0.3, 0.6, 0.9] },
+  };
+  const result = cut(shot, 45);
+  assert.equal(result.frames, 46);
+  assert.equal(result.pan.at(-1), 0.5);
+  assert(Math.abs(result.finish.curve.at(-1) - 0.45) < 1e-6);
+  assert.equal(result.finish.curve[0], 0.2);
+  assert(result.pan.length <= 32 && result.finish.curve.length <= 33);
+  assert.equal(cut(shot, 90).pan.at(-1), 0.1);
+  assert.equal(cut({ frames: 91, zoom_to: 1.4 }, 45).zoom_to, 1.2);
+});
 function trim(audio, command, layers = []) {
   const plan = {
     shots: [{ frames: 30 }, { frames: 30 }],

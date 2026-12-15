@@ -174,12 +174,15 @@ curl -fsS "$url" |
 
 #### Private revision review
 
+The timeline response includes `annotated` with version and timestamp pairs for all snapshots that have notes, including those outside the recent history window. Select **Porównaj** to read earlier notes without producing a movie.
+
 Start Studio with the catalog, a trusted `--cache`, FFmpeg and ffprobe. Use the existing [Tailscale peer settings](README.md#cinebase-studio) for a phone. Every allowed Studio peer can read these notes and review copies. Keep the database and cache private. Review plays the saved video plan, including its audio events and sound layers. Separate export effects, music beds and caption files are outside that plan. Slideshows without a video plan retain the text comparison.
 
 - Open **Historia → Odtwórz i oceń**. For a comparison select an earlier version with the same sources and press **Obok siebie**. Use the shared playhead, single-frame buttons and audio switch. The shorter video holds its last frame. Times show minutes, seconds and frames at 30 fps.
 - Expand the desired version’s **Uwagi**, pause and enter up to 500 characters. Tap a saved note to seek both players. Notes stay in SQLite under that version and never enter a plan, agent prompt or movie.
 - In **Popraw montaż** enter one local instruction or paste a complete timeline patch from an agent. The supported forms are `Tytuł 1: Rejs`, `Napis 2: Świt`, `Skróć ujęcie 3 o 1 s`, `Skróć ujęcie 3 o 12 kl` and `Dźwięk 1: -3 dB`. Positions start at one. A trim removes time at the end of the shot, splits or shortens overlapping camera audio, shortens overlapping sound layers and moves later events earlier. Review both tracks and listen at the join. Gain is absolute. Review the diff with **Pokaż zmiany** before **Zastosuj poprawkę**. Use **Cofnij** to append the previous content. On conflict reopen the project and prepare a fresh patch.
 - Autosave keeps the player and unsent text open. Notes apply to the version shown above the player. A new draft invalidates the previous patch preview. Preview again before applying.
+- Shortening a shot resamples pan and portrait tracking over the retained range and reduces the final still zoom. Review the resulting framing. Changing reel or vlog editor choices rebuilds the plan and can replace manual patches. Lock the revision before leaving it or restore it from history.
 - For shot text configure the caption font in `CACHE/director.json`. For **Czołówka** use the existing [travel graphics](#travel-graphics) fonts and optional atlas. The shots lock covers the opening. Its title, kicker, font key and optional route name persist through edits and restore. Keep the corresponding font and atlas files to reproduce it. Only select a route whose shape and labels are safe to show. The private movie visibly draws the route. Coordinates stay on the server.
 
 Use the timeline URL and the same write headers for the following operations.
