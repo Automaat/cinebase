@@ -87,7 +87,42 @@ fn clock_beats_visual_midpoint_and_equal_candidates_need_review() {
     let fallback = search(missing);
     assert_eq!(fallback["has_time"], false);
     assert_eq!(fallback["clips"][0]["visual"], true);
+    let short = fallback["clips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["asset"] == 1)
+        .unwrap();
+    assert_eq!(short["match_ms"], 500);
+    assert_eq!(short["frames"], 30);
+    assert_eq!(short["start_ms"], 0);
     assert_eq!(fallback["alternatives"], json!([]));
+    db.replace_moments(2, "other-model", &[moment(10_000)])
+        .unwrap();
+    let items = db.studio_items().unwrap();
+    let before = matching::suggest(
+        &db,
+        &app,
+        items.iter().find(|p| p.id == photo).unwrap(),
+        &items,
+        &Search {
+            project: None,
+            trip: Some(1),
+            collection: "trip".into(),
+            offset: 60,
+            correction: -1,
+        },
+    )
+    .unwrap();
+    let window = before["clips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["asset"] == 2)
+        .unwrap();
+    assert_eq!(window["match_ms"], 0);
+    assert_eq!(window["start_ms"], 0);
+    assert_eq!(window["frames"], 90);
 }
 
 fn synthetic_jpeg() -> Vec<u8> {
@@ -188,13 +223,60 @@ fn finish_uses_verified_export_and_keeps_source_out_of_bundle() {
         ])
         .arg(dir.path().join("1.mp4"));
     crate::render::run(&mut video).unwrap();
+    let video_source =
+        crate::visuals::signature(dir.path(), items.iter().find(|i| i.id == 1).unwrap()).unwrap();
+    fs::write(
+        dir.path().join("finishing.json"),
+        json!({"1":{
+            "source":video_source,
+            "settings":crate::finishing::Settings{
+                profile:"rec709".into(),gamut:"rec709".into(),..Default::default()
+            }
+        }})
+        .to_string(),
+    )
+    .unwrap();
     let result = render(&app, &db, &story, &items).unwrap();
+    drop(db);
     let output = dir
         .path()
         .join("edits")
         .join(result.0["slug"].as_str().unwrap());
     for name in ["vertical", "landscape"] {
         crate::render::check_frames(&output.join(format!("{name}.mp4")), 150).unwrap();
+    }
+    let finished: Plan =
+        serde_json::from_slice(&fs::read(output.join("edit.json")).unwrap()).unwrap();
+    assert_eq!(
+        finished.shots[0].finish.as_ref().unwrap().settings.profile,
+        "rec709"
+    );
+    assert_eq!(finished.shots[1].jpeg_digest, photo.revision);
+    if font.is_some() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let request = json!({"source":result.0["slug"], "sound":{"target_lufs":-18}});
+            let Json(job) = crate::studio::music::score(
+                State(app.clone()),
+                Json(serde_json::from_value(request).unwrap()),
+            )
+            .await
+            .unwrap();
+            let remix = dir.path().join("edits").join(job["id"].as_str().unwrap());
+            tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                while app.jobs.lock().unwrap().directing.is_some() {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(app.jobs.lock().unwrap().last_failure.is_none());
+            crate::render::check_frames(&remix.join("vertical.mp4"), 150).unwrap();
+            assert!(!remix.join(format!("{id}.jpg")).exists());
+        });
     }
     assert_eq!(fs::read(path).unwrap(), jpeg);
     assert!(!output.join(format!("{id}.jpg")).exists());

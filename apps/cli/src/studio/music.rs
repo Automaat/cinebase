@@ -338,6 +338,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
         .await
         .map_err(failed)??;
     let slug = id.clone();
+    let worker = app.clone();
     direction::schedule(app, id, move |cache| {
         let db = Catalog::read_view(&render_db)?;
         let (source, name, track) = track;
@@ -360,6 +361,12 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
         };
         let root = cache.join("edits");
         let stage = tempfile::tempdir_in(&root)?;
+        if plan.shots.iter().any(|shot| shot.jpeg_digest.is_some()) {
+            super::photos::stage_stills(&worker, &db.studio_items()?, &plan, stage.path())
+                .map_err(|status| {
+                    anyhow::anyhow!("could not prepare Lightroom export: {status}")
+                })?;
+        }
         let music = if let Some((path, len, modified)) = track {
             let music = stage.path().join("bed.wav");
             bed(&path, &music, &plan, total)?;
@@ -400,7 +407,7 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             finish: false,
             hd: false,
         }
-        .render(&db)?;
+        .render_with_stills(&db, stage.path())?;
         ensure!(plan.sound.stamps(cache)? == stamps, "sound library changed");
         if let Some(bytes) = cues {
             let file = stage.path().join("cues.json");

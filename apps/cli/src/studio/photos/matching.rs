@@ -116,7 +116,13 @@ pub(super) fn suggest(
             .as_ref()
             .zip(preview(db, moment))
             .map_or(50, |(a, b)| focus(a, &b));
-        let end = (center + 34).min(item.duration);
+        // Keep enough context to review a match near the first frame.
+        let end = if exact {
+            (center + 34).max(1000)
+        } else {
+            (center + 1500).max(3000)
+        }
+        .min(item.duration);
         let frames = (end * i64::from(FPS) / 1000).min(90);
         let start = end - (frames * 1000 + 15) / 30;
         let mut lines = phrases(item.id, &db.speech(item.id)?, &[]);

@@ -326,6 +326,28 @@ pub(super) fn draft_plan(
     story_plan(db, &items, &story, look)
 }
 
+pub(super) fn stage_stills(
+    app: &App,
+    items: &[StudioItem],
+    plan: &Plan,
+    stage: &FsPath,
+) -> Web<()> {
+    for shot in plan.shots.iter().filter(|s| s.jpeg_digest.is_some()) {
+        let photo = Photo {
+            id: shot.asset,
+            revision: shot.jpeg_digest.clone(),
+        };
+        let bytes = original(app, photo.verify(items)?).ok_or(StatusCode::CONFLICT)?;
+        if shot.reveal.as_ref().is_some_and(|r| r.exif)
+            && cinebase_catalog::exposure_label(&bytes).is_none()
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        fs::write(stage.join(format!("{}.jpg", shot.asset)), bytes).map_err(failed)?;
+    }
+    Ok(())
+}
+
 fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<Value>> {
     let cache = app
         .options
@@ -346,13 +368,10 @@ fn render(app: &App, db: &Catalog, s: &Story, items: &[StudioItem]) -> Web<Json<
     }
     let stage = tempfile::tempdir_in(&root).map_err(failed)?;
     let exif = s.reveal.as_ref().is_some_and(|r| r.exif);
-    if s.reveal.as_ref().is_some_and(|r| r.full) {
-        let bytes = original(app, s.photo.verify(items)?).ok_or(StatusCode::CONFLICT)?;
-        if exif && (cfg.is_none() || cinebase_catalog::exposure_label(&bytes).is_none()) {
-            return Err(StatusCode::CONFLICT);
-        }
-        fs::write(stage.path().join(format!("{}.jpg", s.photo.id)), bytes).map_err(failed)?;
+    if exif && cfg.is_none() {
+        return Err(StatusCode::CONFLICT);
     }
+    stage_stills(app, items, &plan, stage.path())?;
     let slug = format!(
         "photo-{}-{}",
         s.photo.id,

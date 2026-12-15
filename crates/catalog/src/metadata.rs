@@ -215,11 +215,7 @@ pub fn exposure_label(jpeg: &[u8]) -> Option<String> {
         parts.push(format!("f/{f:.1}"));
     }
     if let Some(t) = number(Tag::ExposureTime) {
-        parts.push(if t < 0.5 {
-            format!("1/{:.0} s", 1. / t)
-        } else {
-            format!("{t:.2} s")
-        });
+        parts.push(shutter_label(t));
     }
     if let Some(iso) = data
         .get_field(Tag::PhotographicSensitivity, In::PRIMARY)
@@ -229,6 +225,23 @@ pub fn exposure_label(jpeg: &[u8]) -> Option<String> {
         parts.push(format!("ISO {iso}"));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn shutter_label(seconds: f64) -> String {
+    let reciprocal = 1. / seconds;
+    if seconds < 1. && (reciprocal - reciprocal.round()).abs() < 1e-8 {
+        format!("1/{reciprocal:.0} s")
+    } else {
+        format!("{seconds} s")
+    }
+}
+
+#[test]
+fn shutter_labels_preserve_fractional_seconds() {
+    assert_eq!(shutter_label(0.4), "0.4 s");
+    assert_eq!(shutter_label(0.3), "0.3 s");
+    assert_eq!(shutter_label(10. / 4000.), "1/400 s");
+    assert_eq!(shutter_label(1.5), "1.5 s");
 }
 
 #[test]
