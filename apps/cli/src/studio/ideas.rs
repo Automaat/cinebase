@@ -262,6 +262,8 @@ pub(super) fn shot(asset: i64, start_ms: i64, frames: u32, look: Look) -> Shot {
         subtitle: String::new(),
         fade_out: false,
         fit: false,
+        reveal: None,
+        jpeg_digest: None,
     }
 }
 

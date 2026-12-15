@@ -50,6 +50,8 @@ enum Editor {
     },
     Photo {
         hero: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reveal: Option<crate::edit::Reveal>,
         name: String,
         collection: String,
         offset: i32,
@@ -104,6 +106,7 @@ impl Editor {
             }
             Self::Photo {
                 hero,
+                reveal,
                 name,
                 collection: videos,
                 offset,
@@ -141,7 +144,7 @@ impl Editor {
                         db,
                         project.project,
                         cache,
-                        *hero,
+                        (*hero, reveal.clone()),
                         if name.trim().is_empty() { "JPEG" } else { name },
                         videos,
                         clips,
