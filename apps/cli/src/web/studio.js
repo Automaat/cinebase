@@ -659,7 +659,7 @@ function openRevision() {
   const cut = revisions.find((c) => c.slug === $("revision").value);
   chapters(cut);
   $("captioned").hidden = $("saveSrt").hidden = !cut.captions;
-  $("typeOpen").hidden = !cut.captions || !state.typography;
+  $("typeOpen").hidden = !state.typography;
   $("saveSrt").href = "/cut/" + cut.slug + "/speech.srt";
   screen(
     cut.frames >= 1800 ? "landscape" : cut.captions ? "captioned" : "vertical",

@@ -67,6 +67,15 @@ struct Style {
     position: u32,
     wrap: bool,
     backdrop: Backdrop,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    colors: Option<Colors>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct Colors {
+    text: [u8; 3],
+    background: [u8; 3],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,6 +88,19 @@ pub struct Design {
 }
 
 impl Design {
+    pub fn cover(&self, fonts: &[Typeface], landscape: bool) -> Result<RgbaImage> {
+        self.validate(fonts)?;
+        let mut frame = if landscape {
+            RgbaImage::new(1920, 1080)
+        } else {
+            RgbaImage::new(1080, 1920)
+        };
+        if !self.heading.trim().is_empty() {
+            self.title.draw(&mut frame, fonts, &self.heading)?;
+        }
+        Ok(frame)
+    }
+
     pub fn validate(&self, fonts: &[Typeface]) -> Result<()> {
         ensure!(
             self.version == 1
@@ -170,7 +192,7 @@ impl Style {
         let text = normalized.as_str();
         let size = self.size as f32;
         let spacing = self.tracking as f32 / 100.;
-        let limit = (1080 - 2 * (1080 * self.margin / 100 + 34)) as f32;
+        let limit = (frame.width() - 2 * (frame.width() * self.margin / 100 + 34)) as f32;
         let width = |s: &str| measure(font, s, size, spacing);
         let rows = if self.wrap {
             wrap(text, limit, width)
@@ -178,7 +200,11 @@ impl Style {
             vec![text]
         };
         let widest = rows.iter().map(|s| width(s)).fold(1., f32::max);
-        let size = size * (limit / widest).min(1.);
+        let mut size = size * (limit / widest).min(1.);
+        if frame.height() < frame.width() {
+            size = size.min(104.);
+        }
+        ensure!(size >= 24., "text too wide for safe area");
         let scaled = font.as_scaled(size);
         let step = size * 0.94;
         let height = (rows.len() as f32 * step).ceil() as u32 + 42;
@@ -210,8 +236,8 @@ impl Style {
                 }
             }
         }
-        let x = (1080 - width) / 2;
-        let y = 1920 * self.position / 100 - height / 2;
+        let x = (frame.width() - width) / 2;
+        let y = frame.height() * self.position / 100 - height / 2;
         let mut background = RgbaImage::new(width, height);
         match self.backdrop {
             Backdrop::Plate | Backdrop::Ink => {
@@ -246,6 +272,12 @@ impl Style {
                 for (p, b) in background.pixels_mut().zip(halo.pixels()) {
                     p[3] = b[3].saturating_mul(4);
                 }
+            }
+        }
+        if let Some(colors) = self.colors {
+            for (p, g) in background.pixels_mut().zip(glyphs.pixels_mut()) {
+                p.0[..3].copy_from_slice(&colors.background);
+                g.0[..3].copy_from_slice(&colors.text);
             }
         }
         imageops::overlay(&mut background, &glyphs, 0, 0);
@@ -292,6 +324,7 @@ mod tests {
             position: 44,
             wrap: true,
             backdrop: Backdrop::Ink,
+            colors: None,
         };
         let dialogue = Style {
             size: 104,
@@ -316,6 +349,26 @@ mod tests {
             assert!(p[3] > 0);
         }
         assert_eq!(seen, [true, true]);
+        design.title.colors = Some(Colors {
+            text: [255, 0, 0],
+            background: [0, 128, 0],
+        });
+        design.heading = "Zażółć gęślą jaźń".into();
+        for (landscape, dims) in [(true, (1920, 1080)), (false, (1080, 1920))] {
+            let cover = design.cover(&fonts, landscape).unwrap();
+            assert_eq!(cover.dimensions(), dims);
+            assert!(cover.pixels().any(|p| p.0 == [255, 0, 0, 255]));
+            assert!(cover.pixels().any(|p| p.0 == [0, 128, 0, 255]));
+            let margin = cover.width() * design.title.margin / 100;
+            assert!(
+                cover.enumerate_pixels().all(|(x, _, p)| {
+                    p[3] == 0 || (margin..cover.width() - margin).contains(&x)
+                })
+            );
+        }
+        design.heading = "W".repeat(64);
+        assert!(design.cover(&fonts, false).is_err());
+        design.heading.clear();
         design.title.font.push('x');
         assert!(design.validate(&fonts).is_err());
     }
@@ -330,6 +383,7 @@ mod tests {
             position: 23,
             wrap: true,
             backdrop: Backdrop::Shadow,
+            colors: None,
         };
         assert!(style.validate(true).is_ok());
         assert!(style.validate(false).is_err());

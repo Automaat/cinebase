@@ -54,6 +54,9 @@ pub struct Options {
     /// Absolute path to a trusted Lightroom MCP stdio launcher
     #[arg(long, requires = "cache")]
     lightroom_mcp: Option<PathBuf>,
+    /// Absolute path to a trusted offline caption translator
+    #[arg(long, requires = "cache")]
+    caption_translator: Option<PathBuf>,
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
@@ -515,6 +518,22 @@ fn router(app: App) -> Router {
         )
         .route("/api/styles/{slug}", get(styles::list).post(styles::export))
         .route("/api/styles/{slug}/preview", post(styles::preview))
+        .route(
+            "/api/styles/{slug}/tracks",
+            get(styles::tracks::read)
+                .post(styles::tracks::edit)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route("/api/styles/{slug}/cover", post(styles::tracks::cover))
+        .route(
+            "/tracks.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/tracks.js"),
+                )
+            }),
+        )
         .route("/styles/{slug}/{id}", get(styles::movie))
         .route(
             "/photography.js",
@@ -841,7 +860,7 @@ mod tests {
         }
     }
 
-    fn test_studio() -> (tempfile::TempDir, App) {
+    pub(super) fn test_studio() -> (tempfile::TempDir, App) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("1.mp4"), b"0123456789").unwrap();
         let mut db = Catalog::open(&dir.path().join("studio.sqlite")).unwrap();
@@ -897,6 +916,7 @@ mod tests {
                 exports: None,
                 collection: "edits".into(),
                 lightroom_mcp: None,
+                caption_translator: None,
                 cache: Some(dir.path().to_owned()),
             },
         });
