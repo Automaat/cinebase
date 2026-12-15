@@ -295,6 +295,7 @@ fn assemble(input: &Input, days: &[Day<'_>], look: &Look) -> (Plan, Vec<Value>) 
 }
 
 struct Job {
+    route: Option<crate::studio::routes::Route>,
     db: Catalog,
     cfg: Config,
     plan: Plan,
@@ -351,12 +352,15 @@ fn prepare(app: &App, input: &Input) -> Web<Job> {
     if frames < 60 * FPS {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let slug = format!(
-        "vlog-{}",
-        digest(&("vlog-v1", &plan, &chapters, &track_stamp, &config))?
-    );
+    let route = crate::studio::timelines::animation(&db, input.scope.project)?;
+    let mut id = digest(&("vlog-v1", &plan, &chapters, &track_stamp, &config))?;
+    if let Some(layer) = &route {
+        id = digest(&("route-v1", id, layer))?;
+    }
+    let slug = format!("vlog-{id}");
     let preview = json!({"id":slug,"scope":input.scope,"title":input.title,"seconds":input.seconds,"frames":frames,"tracked":tracked,"track":input.track,"chapters":chapters,"shots":plan.shots.len()});
     Ok(Job {
+        route,
         db,
         cfg,
         plan,
@@ -411,6 +415,9 @@ impl Job {
             hd: false,
         }
         .render(&self.db)?;
+        if let Some(route) = self.route {
+            route.composite(&output, frames)?;
+        }
         Captions {
             folder: output.clone(),
             font: Some(self.cfg.caption_font),

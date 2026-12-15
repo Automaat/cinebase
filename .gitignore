@@ -27,6 +27,9 @@ private/
 *.[hH][eE][iI][cC]
 *.[hH][iI][fF]
 *.otio
+*.[gG][pP][xX]
+*.[tT][cC][xX]
+*.[fF][iI][tT]
 *.wav
 *.wav.json
 *.bin

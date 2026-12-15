@@ -78,6 +78,7 @@ pub(super) struct Request {
 }
 
 struct Batch {
+    route: Option<super::routes::Route>,
     db: Catalog,
     cfg: Config,
     brief: Brief,
@@ -117,13 +118,17 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         }
         v.plan.validate(&db).map_err(failed)?;
     }
-    let id = digest(&(
+    let route = super::timelines::animation(&db, brief.scope.project)?;
+    let mut id = digest(&(
         &request.revision,
         &brief,
         &versions,
         &cfg.caption_font,
         cfg.caption_face,
     ))?;
+    if let Some(layer) = &route {
+        id = digest(&("route-v1", id, layer))?;
+    }
     let title = pitch
         .lines
         .iter()
@@ -153,6 +158,7 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         review["endings"] = agent::endings(&db, &pitches, pitch, &brief)?;
     }
     Ok(Batch {
+        route,
         db,
         cfg,
         brief,
@@ -240,8 +246,8 @@ impl Batch {
                 &self.brief.scope.collection,
                 &v.plan,
                 cache,
-                stage.path(),
                 &output,
+                self.route.as_ref(),
             )?;
             if v.key == 'a' {
                 fs::write(

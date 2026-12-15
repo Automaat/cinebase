@@ -597,6 +597,32 @@ main,
   min-height: 44px;
   max-width: 100%;
 }
+.routeEditor canvas {
+  display: block;
+  width: min(100%, 480px);
+  background: #091d24;
+  border-radius: 12px;
+}
+.routeEditor div {
+  margin: 12px 0;
+  gap: 12px;
+  align-items: end;
+}
+.routeEditor label {
+  display: grid;
+  flex: 1 1 180px;
+  min-width: 0;
+  gap: 6px;
+}
+.routeEditor input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+.routeEditor input[type="checkbox"] {
+  width: 24px;
+}
 .projectContext:not(:empty) {
   margin: 14px auto 0;
   max-width: 1400px;

@@ -378,6 +378,7 @@ impl Material {
 }
 
 struct Job {
+    route: Option<crate::studio::routes::Route>,
     app: App,
     db: Catalog,
     cfg: Config,
@@ -487,8 +488,8 @@ impl Job {
                 &self.input.brief.scope.collection,
                 &plan,
                 cache,
-                stage.path(),
                 &output,
+                self.route.as_ref(),
             )?;
             let mut checks = assess(&output, &plan)?;
             checks["tracked"] = json!(tracked);
@@ -652,7 +653,12 @@ fn prepare(app: App, input: Input) -> Web<Job> {
     if let Some(end) = end_id {
         id = digest(&(id, end))?;
     }
+    let route = crate::studio::timelines::animation(&db, input.brief.scope.project)?;
+    if let Some(layer) = &route {
+        id = digest(&("route-v1", id, layer))?;
+    }
     Ok(Job {
+        route,
         end_id,
         app,
         db,
