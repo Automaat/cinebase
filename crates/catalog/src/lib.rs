@@ -8,6 +8,8 @@ pub use ideas::{Idea, Inspiration};
 mod insights;
 pub use insights::{Cue, Scene};
 mod inventory;
+mod lightroom;
+pub use lightroom::LightroomLink;
 mod metadata;
 mod moments;
 mod projects;

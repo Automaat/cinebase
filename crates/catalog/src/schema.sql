@@ -105,3 +105,22 @@ CREATE TABLE IF NOT EXISTS project_outputs(
     family TEXT NOT NULL,
     PRIMARY KEY(project,family)
 );
+
+CREATE TABLE IF NOT EXISTS lightroom_links (
+    trip INTEGER PRIMARY KEY REFERENCES trips(id),
+    version INTEGER NOT NULL,
+    catalog TEXT NOT NULL,
+    album TEXT NOT NULL,
+    minutes INTEGER NOT NULL,
+    stars INTEGER NOT NULL,
+    quality INTEGER NOT NULL,
+    attempt INTEGER,
+    success INTEGER,
+    report TEXT
+);
+CREATE TABLE IF NOT EXISTS lightroom_revisions (
+    trip INTEGER NOT NULL REFERENCES trips(id),
+    photo TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    PRIMARY KEY (trip, photo)
+);

@@ -283,3 +283,64 @@ fn projects_keep_an_explicit_selection_and_version_history() {
     assert!(db.project_items(Some(id)).is_err());
     assert_eq!(db.projects(trip.id).unwrap()[0].title, "Lake trip");
 }
+
+#[test]
+fn lightroom_trip_binding_and_revisions() {
+    use cinebase_catalog::{LightroomLink, Trip};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("studio.sqlite");
+    let mut db = Catalog::open(&path).unwrap();
+    let id = db
+        .save_trip(
+            &Trip {
+                id: 0,
+                version: 0,
+                name: "North".into(),
+                offset: 0,
+                cover: None,
+                collections: Default::default(),
+            },
+            None,
+        )
+        .unwrap();
+    let mut link = LightroomLink {
+        trip: id,
+        version: 0,
+        album: "North / Day".into(),
+        catalog: "a".repeat(64),
+        minutes: 1,
+        stars: 3,
+        quality: 95,
+        attempt: None,
+        success: None,
+        report: None,
+    };
+    assert!(db.save_lightroom_link(&link).is_err());
+    link.minutes = 5;
+    db.save_lightroom_link(&link).unwrap();
+    assert!(db.save_lightroom_link(&link).is_err());
+    let mut trip = db.trips().unwrap().pop().unwrap();
+    assert!(trip.collections.contains(&link.source()));
+    db.save_trip(&trip, None).unwrap();
+    trip.version += 1;
+    trip.collections.clear();
+    assert!(db.save_trip(&trip, None).is_err());
+    db.mark_lightroom_photo(id, "a", "1").unwrap();
+    assert!(!db.lightroom_current(id + 1, "a", "1").unwrap());
+    link.version = 1;
+    db.finish_lightroom(&link, true, "ok").unwrap();
+    db.finish_lightroom(&link, false, "failed").unwrap();
+    drop(db);
+    let mut db = Catalog::open(&path).unwrap();
+    assert!(db.lightroom_current(id, "a", "1").unwrap());
+    db.mark_lightroom_photo(id, "a", "2").unwrap();
+    assert!(!db.lightroom_current(id, "a", "1").unwrap());
+    let saved = db.lightroom_links().unwrap().pop().unwrap();
+    assert!(saved.success.is_some());
+    assert_eq!(saved.report.as_deref(), Some("failed"));
+    link.minutes = 0;
+    db.save_lightroom_link(&link).unwrap();
+    assert!(db.save_lightroom_link(&link).is_err());
+    db.finish_lightroom(&link, true, "late").unwrap();
+    assert!(db.lightroom_links().unwrap()[0].report.is_none());
+}
