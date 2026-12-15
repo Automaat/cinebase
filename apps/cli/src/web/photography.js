@@ -9,11 +9,18 @@
     slides = [],
     response,
     sequence = 0,
+    queue = [],
     busy = false,
     album = false;
   const message = (text) => ($("photoNotice").textContent = text);
   const item = (id) => state.items.find((i) => i.id === id);
   const ref = (i) => ({ id: i.id, revision: i.revision });
+  const reveal = () => ({
+    viewfinder: $("finder").checked,
+    shutter: $("shutter").checked,
+    full: $("fullJpeg").checked,
+    exif: $("showExif").checked,
+  });
   const photoURL = (i) => "/image/" + i.id + "?v=" + (i.revision || "");
   const thumb = (src, alt = "") => {
     const img = new Image();
@@ -38,6 +45,11 @@
       : "Zdjęcie finałowe";
     $("photoAlbum").setAttribute("aria-pressed", album);
     $("photoReel").setAttribute("aria-pressed", !album);
+    $("photoAlternates").hidden =
+      album ||
+      !response ||
+      !hero.revision ||
+      photos.filter((p) => p.revision).length < 2;
     player.pause();
   }
   function save() {
@@ -61,10 +73,14 @@
             collection: $("photoVideos").value,
             offset: Number($("photoOffset").value),
             correction: Number($("photoAdjust").value),
+            reveal: reveal(),
           },
     );
   }
   function start(chosen) {
+    queue = [];
+    $("batchStatus").textContent = "";
+    drawQueue();
     photos = projectItems().filter(
       (i) => i.kind === "photo" && /\.jpe?g$/i.test(i.path),
     );
@@ -83,7 +99,8 @@
       videos,
       videos.find((v) => v.includes("pocket")) || videos[0],
     );
-    $("photoOffset").value = discoverOffset($("photoVideos").value);
+    $("photoOffset").value =
+      state.trip?.offset ?? discoverOffset($("photoVideos").value);
     $("photoAdjust").value = 0;
     $("photoEmpty").hidden = !!photos.length;
     $("photoChoice").hidden = !photos.length;
@@ -99,10 +116,19 @@
     );
   }
   function choose(photo, saved, restoringPlan = false) {
+    sequence++;
     hero = photo;
     clips = [];
     slides = [];
     response = null;
+    $("queueStory").disabled = $("photoRender").disabled = true;
+    $("matchNotice").textContent = $("exposure").textContent = "";
+    $("finder").checked = saved?.reveal?.viewfinder ?? false;
+    $("shutter").checked = saved?.reveal?.shutter ?? false;
+    $("fullJpeg").checked = saved?.reveal?.full ?? false;
+    $("showExif").checked = saved?.reveal?.exif ?? false;
+    $("fullJpeg").disabled = $("showExif").disabled = true;
+    $("otherClips").open = false;
     $("storyResult").hidden = true;
     $("photoHero").hidden = !hero;
     $("photoStrip").replaceChildren();
@@ -160,11 +186,25 @@
     const seq = ++sequence;
     const query = new URLSearchParams({
       ...projectScope(),
+      ...(state.trip ? { trip: state.trip.id } : {}),
       collection: $("photoVideos").value,
       offset: $("photoOffset").value,
       correction: $("photoAdjust").value || "0",
     });
     message("Szukam ujęć…");
+    response = null;
+    $("queueStory").disabled = $("photoRender").disabled = true;
+    const manual = projectItems().filter(
+      (i) =>
+        i.kind === "video" &&
+        i.collection === $("photoVideos").value &&
+        i.duration >= 1000 &&
+        state.playable.includes(i.id),
+    );
+    $("manualVideo").replaceChildren(
+      ...manual.map((i) => new Option(file(i), i.id)),
+    );
+    $("manualClip").disabled = !manual.length;
     $("photoClips").replaceChildren();
     try {
       const data = await api("photos/" + hero.id + "?" + query);
@@ -172,23 +212,59 @@
       if (data.revision !== hero.revision)
         return message("Zmieniono zdjęcie. Odśwież bibliotekę.");
       response = data;
+      $("fullJpeg").disabled = !data.full && !$("fullJpeg").checked;
+      $("showExif").disabled =
+        !(data.exif && data.font) && !$("showExif").checked;
+      $("exposure").textContent = [
+        !data.full
+          ? "Brak oryginalnego eksportu JPEG."
+          : data.exif || "Brak parametrów ekspozycji.",
+        data.exif && !data.font
+          ? "Skonfiguruj czcionkę w ustawieniach reżysera."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const alternates = photos.filter((p) => p.revision && p.id !== hero.id);
+      $("photoAlternates").hidden =
+        album || !hero.revision || !alternates.length;
+      $("photoAlternate").replaceChildren(
+        new Option(file(hero), hero.id),
+        ...data.alternatives.map(
+          (id) => new Option("Ten sam czas · " + file(item(id)), id),
+        ),
+        ...alternates
+          .filter((p) => !data.alternatives.includes(p.id))
+          .map((p) => new Option(file(p), p.id)),
+      );
+      $("matchNotice").textContent = data.ambiguous
+        ? "Kilka podobnych ujęć. Sprawdź nagrania i wybierz fragment."
+        : !data.has_time
+          ? "Brak daty EXIF. Sprawdź dopasowanie obrazu."
+          : "";
+      if (!clips.length && (data.ambiguous || !data.clips.length || !initial))
+        $("otherClips").open = true;
       $("photoTiming").textContent = data.has_time
         ? "Strefa dotyczy zdjęć bez zapisanego przesunięcia UTC. Korekta dodaje minuty do zegara aparatu."
         : "Brak daty zdjęcia. Szukam po podobieństwie obrazu.";
+      if (data.clock_seconds)
+        $("photoTiming").textContent +=
+          " Korekta aparatu z podróży: " + data.clock_seconds + " s.";
       $("photoClips").replaceChildren(...data.clips.map(candidate));
       if (!data.clips.length)
         $("photoClips").textContent =
           "Brak dopasowań. Sprawdź kolekcję i strefę czasową.";
       if (initial) {
-        if (!clips.length && data.clips.length) {
+        if (!clips.length && data.clips.length && !data.ambiguous) {
           const c = data.clips[0];
-          clips = [part(c, c.lines[0])];
+          clips = [part(c)];
           drawSequence();
         }
         if (slides.length === 1) autoAlbum();
         save();
       }
       versions();
+      drawSequence();
       message("");
     } catch {
       if (seq === sequence) message("Nie udało się odczytać dopasowań.");
@@ -215,7 +291,7 @@
     frames: (l || c).frames,
     speech: !!l,
     text: l?.text || "Przebitka bez dźwięku",
-    focus: 50,
+    focus: c.focus ?? 50,
   });
   function candidate(c) {
     const card = element("article", "");
@@ -229,14 +305,19 @@
     box.append(
       element(
         "small",
-        [label(item(c.asset)), gap, c.visual ? "Podobny obraz" : ""]
+        [
+          label(item(c.asset)),
+          gap,
+          c.visual ? "Podobny obraz" : "",
+          "Punkt dopasowania " + (c.match_ms / 1000).toFixed(3) + " s",
+        ]
           .filter(Boolean)
           .join(" · "),
       ),
     );
     const select = document.createElement("select");
     select.setAttribute("aria-label", "Fragment " + c.asset);
-    const choices = [...c.lines.map((l) => part(c, l)), part(c)];
+    const choices = [part(c), ...c.lines.map((l) => part(c, l))];
     choices.forEach((v, i) =>
       select.add(new Option(clock(v.start_ms) + " · " + v.text, i)),
     );
@@ -347,7 +428,7 @@
             );
         };
         clip.onloadedmetadata = () => {
-          clip.currentTime = c.start_ms / 1000 + c.frames / 60;
+          clip.currentTime = c.start_ms / 1000 + (c.frames - 1) / 30;
         };
         clip.onseeked = update;
         clip.src = "/video/" + c.asset;
@@ -361,12 +442,13 @@
             index +
               1 +
               " · " +
-              clock(c.start_ms) +
+              (c.speech ? clock(c.start_ms) : "Bez dźwięku") +
               " · " +
               (c.frames / 30).toFixed(1) +
               " s",
           ),
           element("p", c.text),
+          ...(c.speech ? [] : [timing(c, clip)]),
           range(c, update),
           actions(clips, index, drawSequence, 0),
         );
@@ -386,8 +468,34 @@
           " + zdjęcie · " +
           (total / 30 + 4).toFixed(1) +
           " s";
-    $("photoRender").disabled =
-      busy || !clips.length || total > 1650 || !$("photoTitle").value.trim();
+    $("queueStory").disabled = $("photoRender").disabled =
+      busy ||
+      !response ||
+      !clips.length ||
+      total > 1650 ||
+      !$("photoTitle").value.trim();
+  }
+  function timing(c, video) {
+    const field = element("label", "Początek w sekundach");
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = 0;
+    input.max =
+      Math.max(0, item(c.asset).duration - Math.round((c.frames * 1000) / 30)) /
+      1000;
+    input.step = "0.001";
+    input.value = c.start_ms / 1000;
+    input.onchange = () => {
+      if (!input.value || !input.reportValidity()) {
+        input.value = c.start_ms / 1000;
+        return;
+      }
+      c.start_ms = Math.round(Number(input.value) * 1000);
+      video.currentTime = c.start_ms / 1000 + (c.frames - 1) / 30;
+      save();
+    };
+    field.append(input);
+    return field;
   }
   function slide(id) {
     return { photo: ref(item(id)), fill: false, focus: 50 };
@@ -497,6 +605,80 @@
       }),
     );
   }
+  function story() {
+    return {
+      photo: ref(hero),
+      collection: $("photoVideos").value,
+      name: $("photoTitle").value.trim(),
+      reveal: reveal(),
+      clips: clips.map(({ asset, start_ms, frames, focus, speech }) => ({
+        asset,
+        start_ms,
+        frames,
+        focus,
+        speech,
+      })),
+    };
+  }
+  function drawQueue() {
+    $("storyQueue").replaceChildren(
+      ...queue.map((entry, index) => {
+        const row = element("div", "");
+        const photo = item(entry.photo.id);
+        const remove = action("Usuń", () => {
+          queue.splice(index, 1);
+          drawQueue();
+        });
+        remove.disabled = busy;
+        row.append(
+          thumb(photoURL(photo)),
+          element("span", file(photo) + " · " + entry.name),
+          remove,
+        );
+        return row;
+      }),
+    );
+    $("renderBatch").disabled = busy || !queue.length;
+    $("renderBatch").textContent = "Montuj serię (" + queue.length + ")";
+  }
+  $("queueStory").onclick = () => {
+    if (busy || !response) return;
+    const index = queue.findIndex((entry) => entry.photo.id === hero.id);
+    if (index >= 0) queue[index] = story();
+    else queue.push(story());
+    $("batchStatus").textContent =
+      index >= 0 ? "Zaktualizowano rolkę." : "Dodano rolkę.";
+    drawQueue();
+  };
+  $("renderBatch").onclick = async () => {
+    if (busy || !queue.length) return;
+    busy = true;
+    const batch = queue,
+      query = projectQuery(),
+      total = batch.length;
+    const status = $("batchStatus");
+    drawSequence();
+    drawQueue();
+    try {
+      while (batch.length && batch === queue && panel.open) {
+        status.textContent =
+          "Montuję " + (total - batch.length + 1) + " z " + total + "…";
+        await api("photo-story" + query, batch[0]);
+        batch.shift();
+        drawQueue();
+      }
+      if (batch === queue && !batch.length)
+        status.textContent = "Gotowe. Rolki znajdziesz w projektach.";
+    } catch {
+      if (batch === queue)
+        status.textContent =
+          "Zatrzymano serię. Sprawdź pierwszą pozostałą rolkę i jej źródła.";
+    } finally {
+      busy = false;
+      drawQueue();
+      drawSequence();
+    }
+  };
   async function publish(isAlbum) {
     if (busy || !response) return;
     const seq = sequence;
@@ -506,18 +688,7 @@
     try {
       const body = isAlbum
         ? { cover: hero.id, caption: $("albumCaption").value, slides }
-        : {
-            photo: ref(hero),
-            collection: $("photoVideos").value,
-            name: $("photoTitle").value.trim(),
-            clips: clips.map(({ asset, start_ms, frames, focus, speech }) => ({
-              asset,
-              start_ms,
-              frames,
-              focus,
-              speech,
-            })),
-          };
+        : story();
       const result = await api(
         (isAlbum ? "carousels" : "photo-story") + projectQuery(),
         body,
@@ -566,6 +737,42 @@
   projectEditors.album = projectEditors.photo = () => start();
   $("fromPhoto").onclick = () => start(visible[current].item);
   $("photoChoice").onchange = (e) => choose(item(Number(e.target.value)));
+  $("photoAlternate").onchange = (e) => {
+    choose(item(Number(e.target.value)), {
+      kind: "photo",
+      clips,
+      reveal: reveal(),
+      name: $("photoTitle").value,
+      collection: $("photoVideos").value,
+      offset: $("photoOffset").value,
+      correction: $("photoAdjust").value,
+    });
+    save();
+  };
+  $("manualClip").onclick = () => {
+    const video = item(Number($("manualVideo").value));
+    if (!video || clips.length >= 6)
+      return message("Wybierz do sześciu fragmentów.");
+    clips.push(
+      part({
+        asset: video.id,
+        start_ms: 0,
+        frames: Math.min(90, Math.floor(video.duration * 0.03)),
+      }),
+    );
+    drawSequence();
+    save();
+    $("photoSequence").scrollIntoView({ block: "center" });
+  };
+  $("finder").onchange = $("shutter").onchange = save;
+  $("showExif").onchange = () => {
+    if ($("showExif").checked) $("fullJpeg").checked = true;
+    save();
+  };
+  $("fullJpeg").onchange = () => {
+    if (!$("fullJpeg").checked) $("showExif").checked = false;
+    save();
+  };
   $("photoVideos").onchange = () => {
     clips = [];
     drawSequence();
@@ -579,8 +786,9 @@
   $("albumCaption").oninput = save;
   $("photoTitle").oninput = () => {
     save();
-    $("photoRender").disabled =
+    $("queueStory").disabled = $("photoRender").disabled =
       busy ||
+      !response ||
       !clips.length ||
       !$("photoTitle").value.trim() ||
       clips.reduce((n, c) => n + c.frames, 0) > 1650;
@@ -590,6 +798,7 @@
   $("photoClose").onclick = () => panel.close();
   panel.onclose = () => {
     sequence++;
+    queue = [];
     player.pause();
     player.removeAttribute("src");
     player.load();

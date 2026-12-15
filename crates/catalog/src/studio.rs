@@ -40,6 +40,15 @@ pub struct Pick {
 }
 
 impl Catalog {
+    pub fn export_digest(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row("SELECT digest FROM exports WHERE asset=?", [id], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
     pub fn export_current(
         &self,
         collection: &str,

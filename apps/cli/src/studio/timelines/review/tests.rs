@@ -143,6 +143,37 @@ fn finish_references_must_match_a_project_photo_revision() {
 }
 
 #[test]
+fn photo_reveal_invalidates_previous_picture_and_shutter_mix() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    if ffmpeg().arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    setup(&mut db, "photo");
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let jpg = root.join("3.jpg");
+    image::RgbImage::new(240, 320).save(&jpg)?;
+    let digest = format!("{:x}", Sha256::digest(fs::read(&jpg)?));
+    assert_eq!(super::super::tests::photo(&mut db, "a.jpg", &digest), 3);
+    let shot = json!({"asset":3,"frames":15,"start_ms":0,"fit":true,"jpeg_digest":digest,"reveal":{"full":true}});
+    let mut plan: Plan =
+        serde_json::from_value(json!({"name":"Reveal","version":1,"shots":[shot,shot]}))?;
+    let make = |plan: &Plan| copies::make(&db, root, plan, None, true, root);
+    let count = || fs::read_dir(root.join("review/segments")).unwrap().count();
+    let a = make(&plan)?;
+    assert_eq!(count(), 2);
+    plan.shots[1].reveal.as_mut().unwrap().viewfinder = true;
+    let b = make(&plan)?;
+    assert_ne!(a, b);
+    assert_eq!(count(), 4);
+    plan.shots[1].reveal.as_mut().unwrap().shutter = true;
+    assert_ne!(b, make(&plan)?);
+    assert_eq!(count(), 6);
+    Ok(())
+}
+
+#[test]
 fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<()> {
     if ffmpeg().arg("-version").output().is_err() {
         return Ok(());
@@ -151,7 +182,7 @@ fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<(
     setup(&mut db, "reel");
     let dir = tempfile::tempdir()?;
     let cache = dir.path();
-    let make = |plan: &Plan| copies::make(&db, cache, plan, None, true);
+    let make = |plan: &Plan| copies::make(&db, cache, plan, None, true, cache);
     let source = |color: &str| {
         run(ffmpeg()
             .args([
@@ -189,15 +220,15 @@ fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<(
     assert_ne!(make(&plan)?, c);
     assert_eq!(count(), 8);
     let scene = graphics::Scene::sample();
-    let with_opening = copies::make(&db, cache, &plan, Some(&scene), true)?;
+    let with_opening = copies::make(&db, cache, &plan, Some(&scene), true, cache)?;
     assert_eq!(count(), 10);
     assert_eq!(
-        copies::make(&db, cache, &plan, Some(&scene), true)?,
+        copies::make(&db, cache, &plan, Some(&scene), true, cache)?,
         with_opening
     );
     plan.shots[1].start_ms = 2000;
     assert_ne!(
-        copies::make(&db, cache, &plan, Some(&scene), true)?,
+        copies::make(&db, cache, &plan, Some(&scene), true, cache)?,
         with_opening
     );
     assert_eq!(count(), 11);

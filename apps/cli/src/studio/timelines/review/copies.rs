@@ -42,7 +42,7 @@ fn inputs(db: &Catalog, cache: &Path, plan: &Plan) -> Result<BTreeMap<i64, Strin
         }
         let photo = db.get(id)?.kind == "photo";
         let path = cache.join(format!("{id}.{}", if photo { "jpg" } else { "mp4" }));
-        let fingerprint = if photo && !path.try_exists()? {
+        let fingerprint = if photo && (db.export_digest(id)?.is_some() || !path.try_exists()?) {
             format!(
                 "{:x}",
                 Sha256::digest(db.studio_image(id)?.context("missing photo")?)
@@ -87,6 +87,7 @@ pub(super) fn make(
     plan: &Plan,
     scene: Option<&Scene>,
     portrait: bool,
+    stills: &Path,
 ) -> Result<String> {
     let total = plan.validate(db)?;
     let dir = directory(cache.join("review"))?;
@@ -99,7 +100,11 @@ pub(super) fn make(
         .try_exists()?
         .then(|| -> Result<Config> { Ok(serde_json::from_slice(&fs::read(config)?)?) })
         .transpose()?;
-    let text = |shot: &crate::edit::Shot| !shot.title.is_empty() || !shot.subtitle.is_empty();
+    let text = |shot: &crate::edit::Shot| {
+        !shot.title.is_empty()
+            || !shot.subtitle.is_empty()
+            || shot.reveal.as_ref().is_some_and(|r| r.exif)
+    };
     let font = if plan.shots.iter().any(text) {
         let c = cfg.as_ref().context("missing director settings")?;
         Some((
@@ -128,7 +133,11 @@ pub(super) fn make(
     let mut offset = 0;
     let mut parts = Vec::new();
     let mut luts = BTreeMap::new();
-    for shot in &plan.shots {
+    let mut shutters = vec![];
+    for (i, shot) in plan.shots.iter().enumerate() {
+        if shot.reveal.as_ref().is_some_and(|r| r.shutter) {
+            shutters.push(offset);
+        }
         if let Some(finish) = &shot.finish
             && let Look::Lut { name, sha256 } = &finish.settings.look
         {
@@ -158,7 +167,14 @@ pub(super) fn make(
             .filter(|_| offset < LENGTH)
             .map(|id| (id, offset, total.min(LENGTH)));
         let face = font.as_ref().filter(|_| text(shot)).map(|(h, i, _)| (h, i));
-        let id = key((dimensions, shot, &media[&shot.asset], face, opening))?;
+        let id = key((
+            dimensions,
+            shot,
+            &media[&shot.asset],
+            face,
+            opening,
+            Render::viewfinder(plan, i),
+        ))?;
         parts.push((id, offset));
         offset += shot.frames;
     }
@@ -167,7 +183,14 @@ pub(super) fn make(
         .iter()
         .map(|a| &media[&a.asset])
         .collect::<Vec<_>>();
-    let audio = key((&plan.audio, &plan.sound, audio_inputs, &layers, total))?;
+    let audio = key((
+        &plan.audio,
+        &plan.sound,
+        audio_inputs,
+        &layers,
+        total,
+        shutters,
+    ))?;
     let movie = key((&parts, &audio))?;
     let output = dir.join(format!("{movie}.mp4"));
     if cached(&output)? {
@@ -198,7 +221,11 @@ pub(super) fn make(
             shot,
             if opening.is_some() { &raw } else { &path },
             dimensions,
-            font.as_ref().map(|(_, _, f)| f),
+            &crate::render::Resources {
+                font: font.as_ref().map(|(_, _, f)| f),
+                stills,
+            },
+            Render::viewfinder(plan, i),
         )?;
         if let Some(scene) = opening {
             scene.overlay_span(&raw, &path, shot.frames, *start, total)?;

@@ -12,7 +12,7 @@ fn moment(end_ms: i64) -> Moment {
     }
 }
 
-fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
+pub(super) fn photo(db: &mut Catalog, path: &str, digest: &str) -> i64 {
     db.publish_export(
         "local",
         Export {

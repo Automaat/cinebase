@@ -137,7 +137,17 @@ async fn render(State(app): State<App>, Path((id, version)): Path<(i64, i64)>) -
             .map(|design| design.timeline_scene(cache, &app.fonts, portrait))
             .transpose()
             .map_err(failed)?;
-        let key = copies::make(&db, cache, &plan, scene.as_ref(), portrait).map_err(failed)?;
+        let stills = tempfile::tempdir().map_err(failed)?;
+        if plan.shots.iter().any(|shot| shot.jpeg_digest.is_some()) {
+            crate::studio::photos::stage_stills(
+                &app,
+                &db.studio_items().map_err(failed)?,
+                &plan,
+                stills.path(),
+            )?;
+        }
+        let key = copies::make(&db, cache, &plan, scene.as_ref(), portrait, stills.path())
+            .map_err(failed)?;
         Ok(Json(json!({"url":format!("/review/{key}")})))
     })
     .await
