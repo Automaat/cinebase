@@ -261,6 +261,32 @@ cinebase --db catalog.sqlite track /private/cache --limit 10
 - Set `brief.auto_frame` to true for face tracking in either direction workflow. Studio enables it when tracks are available. Moving the slider disables tracking. The renderer follows the largest confident face at two samples per second with smoothing. Sparse detections preserve the chosen crop. The source player shows the manual position. Check the rendered result for switches between people.
 - When the visual runtime is installed, the agent checks six frames from each captioned render for framing, caption visibility and variety. The first review informs revision. These estimates appear under **Źródła i kontrola obrazu**. If inference fails, measured checks and both edits remain available.
 
+## Video culling
+
+Open **Selekcja AI** in a trip, or follow `#trip-1/selects` for trip 1. The day selector filters the current shortlist. Studio shows one candidate range per indexed video. Photos stay in the photography workflow.
+
+- **Wyróżnione** covers strong clips across days and subjects. Export the visible day's highlights or the whole trip as selection JSON. Open a frame to adjust the timing and add the range to a named selection.
+- **Duble** compares similar footage and repeated speech. Use **Odtwórz fragment** to preview a range. **Wyróżnij** on an alternative takes precedence over an unconfirmed AI winner.
+- **Do sprawdzenia** contains unresolved problems, possible duplicates and audio suggestions. An audio suggestion means a transcript exists over a poor image. Listen before using the sound.
+- **Moje decyzje** contains explicit choices. **Cofnij** restores the recommendation. Review changes apply to the clip within this trip. They never delete files or edit existing boards or renders. **Wszystko** filters by effective flag.
+
+### Building the shortlist
+
+Start with indexed media, named trips and the private proxy cache. Generate the technical report with `study`, then add classification, timed speech and [visual analysis](#visual-analysis) for better results. Studio refreshes suggestions at startup and when saving a trip, using the available local data. Missing or mismatched technical samples send clips to review. After adding or replacing recordings, regenerate the affected inputs and restart Studio.
+
+```sh
+cinebase --db catalog.sqlite cull /private/cache --trip 1
+cinebase --db catalog.sqlite cull /private/cache --trip 1 --judge
+```
+
+The CLI reads `study.json`. Omit `--trip` for all trips. The optional second command runs the installed local vision model on the two highest-ranked thumbnails per group. A close result can change when the model also prefers the challenger after swapping the images. Studio reuses cached votes from the private `culling` directory. Run the command again for new groups.
+
+- The scorer checks overlapping four-second windows every 250 ms, or compares speech phrases that fit the recording. It measures detail, brightness, clipping and movement. When available, the model's clip-level rating contributes 20%. The score describes image quality. A sharp accidental clip shorter than 900 ms can still be flagged.
+- Silent takes use three perceptual hashes and the nearest indexed SigLIP frame. Similar scenes within 30 minutes can form a group. Very close visual matches can span days. Speech takes require three shared four-word sequences within 20 minutes. Each candidate is compared with group leaders. Check intentional repetitions and similar views manually.
+- Highlights use up to 10% of groups rounded up, capped at 60. The ranking rewards coverage of different local days and scene categories and penalizes repeated compositions. Labels and timing are estimates.
+- Direction and vlog planning skip rejected, duplicate and audio-only clips as picture sources. They favor selected speech ranges and avoid alternative cutaways. Explicit selection boards remain independent. Agents can use the read-only MCP tool `cull_selects` with a project and query to assemble a shortlist.
+- `GET /api/culls/{trip}` returns ranges, AI flags, group IDs and decisions. Send `trip`, `asset`, `version` and `decision` to `POST /api/culls` with `X-Cinebase: 1`. A null decision restores AI scoring. Reload on HTTP 409. Replacing source footage can invalidate previous recommendations.
+
 ## Music in Studio
 
 Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use the same private proxies, LUTs, indexed photos and `director.json` as the original render. Open **Montaże**, select an edit, choose the track and press **Dodaj muzykę**. The player switches between the original and the scored version at the same time position. A new mix is a separate preview bundle. No track download endpoint is exposed.

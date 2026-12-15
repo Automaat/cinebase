@@ -122,7 +122,9 @@ function overview() {
 }
 
 function tripView() {
-  const match = location.hash.match(/^#trip-(\d+)(?:\/(all|unknown|-?\d+))?$/);
+  const match = location.hash.match(
+    /^#trip-(\d+)(?:\/(all|selects|unknown|-?\d+))?$/,
+  );
   const trip = state.trips.find((t) => t.id === Number(match?.[1]));
   const changed = trip?.id !== state.trip?.id;
   state.trip = trip;
@@ -138,7 +140,11 @@ function tripView() {
   ]);
   const home = state.home && !state.saved;
   $("tripHome").hidden = !home;
-  $("tripLibrary").hidden = home;
+  state.culling = !!trip && match[2] === "selects" && !state.saved;
+  $("tripLibrary").hidden = home || state.culling;
+  $("cullPanel").hidden = !state.culling;
+  $("cullOpen").hidden = !trip || state.saved;
+  if (trip) $("cullOpen").href = "#trip-" + trip.id + "/selects";
   $("tripEdit").hidden = !trip;
   if (home) overview();
   const names = unique(state.items.map((i) => i.collection)).sort();
@@ -182,6 +188,7 @@ function tripView() {
 function navigateTrips() {
   if (!state.archive) return;
   if ($("viewer").open) $("viewer").close();
+  if ($("cullCompare").open) $("cullCompare").close();
   const before = state.trip?.id;
   const browsing = !state.saved;
   state.saved = false;

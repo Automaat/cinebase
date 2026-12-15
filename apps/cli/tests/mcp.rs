@@ -70,7 +70,7 @@ fn stdio_search_is_bounded_and_offline() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
     request(0, "notifications/initialized", json!({}));
     let list = request(2, "tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
     let mut call = |name: &str, arguments: Value| {
         let result = request(3, "tools/call", json!({"name":name,"arguments":arguments}));
         if result.get("error").is_some() || result["result"]["isError"] == true {
@@ -81,6 +81,8 @@ fn stdio_search_is_bounded_and_offline() {
         }
         serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
     };
+    assert_eq!(call("cull_selects", json!({})), json!([]));
+    assert!(call("cull_selects", json!({"trip":999})).is_null());
     assert_eq!(
         call("search", json!({"query":"","offset":1,"limit":1}))[0]["id"],
         2

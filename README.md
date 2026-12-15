@@ -56,6 +56,7 @@ mise run cinebase studio --cache /private/cache --exports /path/to/exports --col
 Open [Wyjazdy](http://127.0.0.1:8787) and choose **Nowy wyjazd**. Give each trip its own import collections. For example, combine `trip` and `trip-lightroom` from the commands above. You can also create a trip before importing anything.
 
 - **Ustawienia wyjazdu** assigns whole collections to one trip each. You can include the watched Lightroom collection before its first export. New files in a linked collection join that trip automatically. Unchecking a collection returns it to the unassigned list. These changes only update SQLite metadata.
+- Open **Selekcja AI** in a trip to review suggested video ranges, compare takes, export highlights or override a recommendation. See [video culling](EDITING.md#video-culling) for prerequisites and scoring.
 - Choose a cover in the media viewer. A trip opens on the first day with dated material. Choose another day or **Cały wyjazd** to browse the full trip. Set the local UTC offset for the trip to group timestamps correctly across cameras. Files without a usable timestamp appear under **Bez daty**.
 - Day filters apply to browsing and search. Selections, creative tools and edits use the whole trip. An edit with sources from multiple trips appears in each of them. Use [Wszystkie materiały](http://127.0.0.1:8787/#library) to see the full archive and combined selections.
 - Clients can read `trips`, `watch` and the asset-to-day map `days` from `GET /api/library`. Pass `trip` and optionally `day` (local days since 1970-01-01 or `unknown`) to `GET /api/search`. To create a trip, send `name`, `collections`, `offset` in minutes and an optional `cover` asset ID to `POST /api/trips` with `X-Cinebase: 1`. Include the current `id` and `version` for updates. Reload after a conflict.
@@ -133,6 +134,7 @@ Point a trusted local MCP client at the built binary with arguments `--db /local
 | --- | --- |
 | `search` | `query` (empty for browse), optional `collection`, `kind` |
 | `search_moments` | `query`, optional `collection`, `approximate` |
+| `cull_selects` | Omit `trip` to list trip IDs. Supply a trip ID to rank ranges for `project` (`reel`, `vlog`, `broll`, `audio`, `all`). Optional `query` scores scene labels, quotes and visual similarity with the model. An explicit `flag` selects that category across the trip. |
 | `insights` | `asset_id` for timed speech and scene suggestions, paginated independently with the same bounds |
 | `context` | `moment_id` for the JPEG and adjacent spans |
 | `similar` | `moment_id` for visual neighbors |

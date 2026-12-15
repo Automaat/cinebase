@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#111214" />
   <title>Cinebase Studio</title>
   <link rel="stylesheet" href="/studio.css" />
+  <script src="/culling.js" defer></script>
   <script src="/trips.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/music.js" defer></script>
@@ -63,10 +64,30 @@
         <div id="tripLoose"></div>
       </section>
     </section>
+    <section id="cullPanel" hidden>
+      <div class="tripPath">
+        <a id="cullBack" href="#trips"></a><span id="cullCount"></span>
+      </div>
+      <div class="tripHeading">
+        <h1>Selekcja AI</h1>
+        <select id="cullDay" aria-label="Dzień wyjazdu"></select>
+      </div>
+      <div id="cullTabs"></div>
+      <div id="cullTools">
+        <select id="cullFilter" aria-label="Ocena ujęcia" hidden></select>
+        <div id="cullStatus" role="status"></div>
+        <button id="cullExport" data-icon="download" hidden>
+          Eksport JSON
+        </button>
+      </div>
+      <div id="cullGrid"></div>
+      <button id="cullMore" hidden>Pokaż więcej</button>
+    </section>
     <div id="tripLibrary" hidden>
       <div class="tripPath">
         <a href="#trips">← Wyjazdy</a>
         <button id="tripMaterials">Materiały</button>
+        <a id="cullOpen" hidden>Selekcja AI</a>
         <button id="tripEdit">Ustawienia wyjazdu</button>
       </div>
       <div class="intro">
@@ -130,6 +151,14 @@
     </div>
     <p id="libraryError" role="status">Wczytuję bibliotekę…</p>
   </main>
+  <dialog id="cullCompare" aria-label="Porównanie ujęć">
+    <div class="viewerTop">
+      <strong>Porównaj ujęcia</strong
+      ><button id="cullClose" data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <div id="cullPairs"></div>
+    <p id="cullNote" role="status"></p>
+  </dialog>
   <dialog id="tripDialog" aria-label="Organizacja wyjazdu">
     <form id="tripForm">
       <div class="viewerTop">

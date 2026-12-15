@@ -75,3 +75,19 @@ CREATE TABLE IF NOT EXISTS trip_sources (
     trip INTEGER NOT NULL REFERENCES trips(id)
 );
 CREATE INDEX IF NOT EXISTS by_trip ON trip_sources(trip);
+
+CREATE TABLE IF NOT EXISTS cull_rows(
+    trip INTEGER NOT NULL, asset INTEGER NOT NULL, info TEXT NOT NULL,
+    decision TEXT, valid INTEGER NOT NULL DEFAULT 1,
+    version INTEGER NOT NULL DEFAULT (abs(random() % 1000000000000) + 1),
+    PRIMARY KEY(trip,asset)
+);
+CREATE TRIGGER IF NOT EXISTS forget_cull AFTER DELETE ON moments BEGIN
+    DELETE FROM cull_rows WHERE asset=old.asset;
+END;
+CREATE TRIGGER IF NOT EXISTS replace_cull AFTER UPDATE OF embedding ON moments BEGIN
+    UPDATE cull_rows SET valid=0, version=version+1 WHERE asset=old.asset AND valid=1;
+END;
+CREATE VIEW IF NOT EXISTS trip_culls AS
+    SELECT r.* FROM cull_rows r JOIN assets a ON r.asset=a.id
+    JOIN trip_sources s ON s.collection=a.collection AND s.trip=r.trip WHERE r.valid=1;
