@@ -520,10 +520,10 @@ $("more").onclick = () => {
   state.limit += 40;
   draw();
 };
-$("sync").onclick = () => $("imports").showModal();
-$("dismiss").onclick = () => $("imports").close();
+$("sync").onclick = () => $("lightroomStatus").showModal();
+$("dismiss").onclick = () => $("lightroomStatus").close();
 $("refresh").onclick = () => {
-  $("imports").close();
+  $("lightroomStatus").close();
   reload();
 };
 $("form").onsubmit = (e) => {
@@ -548,7 +548,7 @@ document.onkeydown = (e) => {
     $("typeLab").open ||
     $("photography").open ||
     $("newBoard").open ||
-    $("imports").open ||
+    $("lightroomStatus").open ||
     $("tripDialog").open ||
     $("cullCompare").open ||
     $("projectMaker").open ||
