@@ -1036,3 +1036,78 @@ const discoverOffset = (collection) => {
   }
   return 0;
 };
+
+const importStages = {
+  verify: "Sprawdzanie sumy SHA-256",
+  proxy: "Przygotowanie podglądu",
+  index: "Analiza i indeksowanie",
+  speech: "Transkrypcja",
+  publish: "Zapis w bibliotece",
+};
+function importRow(job) {
+  const row = element("article", "");
+  const info = element("div", "#" + job.id + " · " + job.name);
+  const stage = importStages[job.stage];
+  const label = {
+    queued: "W kolejce",
+    running: stage,
+    ready: "Gotowe · materiał #" + job.asset,
+    cancelled: "Anulowano",
+    failed: "Błąd · " + stage,
+  }[job.state];
+  info.append(element("p", label));
+  row.append(info);
+  if (job.state === "running") {
+    const bar = element("progress", "");
+    bar.max = Object.keys(importStages).length;
+    bar.value = Object.keys(importStages).indexOf(job.stage) + 1;
+    bar.setAttribute("aria-label", label);
+    info.append(bar);
+  }
+  if (job.state !== "ready") {
+    const retry = ["failed", "cancelled"].includes(job.state);
+    const button = action(retry ? "Ponów" : "Anuluj", async () => {
+      button.disabled = true;
+      try {
+        await api("imports/" + job.id + (retry ? "/retry" : "/cancel"), {});
+      } catch {
+        toast("Sprawdź stan zadania i wolne miejsce w kolejce.");
+      }
+      await refreshImports();
+    });
+    row.append(button);
+  }
+  return row;
+}
+let importSnapshot;
+async function refreshImports() {
+  try {
+    const sources = await api("imports");
+    $("imports").hidden = !sources.length;
+    if (!sources.length) return;
+    const jobs = sources.flatMap((s) => s.jobs);
+    const pending = jobs.filter((j) => ["running", "queued"].includes(j.state));
+    const failed = jobs.filter((j) => j.state === "failed");
+    const offline = sources.filter((s) => !s.online && s.checked);
+    $("importStatus").textContent =
+      " · W toku " + pending.length + " · Błędy " + failed.length +
+      (offline.length ? " · Brak połączenia" : "");
+    const snapshot = JSON.stringify(sources.map(({ collection, online, jobs }) =>
+      [collection, online, jobs]));
+    if (snapshot === importSnapshot) return;
+    importSnapshot = snapshot;
+    $("importSources").replaceChildren(...sources.flatMap((source) => [
+      element("h3", source.collection),
+      element("p", source.online
+        ? "Oczekiwanie na kompletne pliki z sumą SHA-256"
+        : "Źródło niedostępne · ponawiam połączenie"),
+      ...source.jobs.map(importRow),
+    ]));
+  } catch {
+    $("importStatus").textContent = " · Brak połączenia ze Studio";
+  }
+}
+refreshImports();
+setInterval(() => {
+  if (!document.hidden && !$("imports").hidden) refreshImports();
+}, 5000);

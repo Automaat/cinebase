@@ -19,6 +19,18 @@ CREATE TABLE IF NOT EXISTS jobs(
     id INTEGER PRIMARY KEY, collection TEXT NOT NULL, root TEXT NOT NULL,
     manifest TEXT NOT NULL, state TEXT NOT NULL, error TEXT
 );
+CREATE TABLE IF NOT EXISTS ingest_sources(
+    collection TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE,
+    online INTEGER NOT NULL DEFAULT 0, checked INTEGER
+);
+CREATE TABLE IF NOT EXISTS ingest_jobs(
+    id INTEGER PRIMARY KEY, collection TEXT NOT NULL REFERENCES ingest_sources(collection),
+    path TEXT NOT NULL, digest TEXT NOT NULL, priority INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued', stage TEXT NOT NULL DEFAULT 'verify',
+    asset INTEGER, updated INTEGER NOT NULL DEFAULT (unixepoch()),
+    UNIQUE(collection,path)
+);
+CREATE INDEX IF NOT EXISTS ingest_pending ON ingest_jobs(collection,state,priority,id);
 CREATE TABLE IF NOT EXISTS moments(
     id INTEGER PRIMARY KEY AUTOINCREMENT, asset INTEGER NOT NULL, start_ms INTEGER NOT NULL,
     end_ms INTEGER NOT NULL, transcript TEXT NOT NULL, labels TEXT NOT NULL,

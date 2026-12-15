@@ -124,6 +124,23 @@ mise run cinebase job 1
 
 The worker checks size, SHA-256, metadata and changes during verification before publishing the entire batch in one transaction. Retry the same job after a restart or incomplete copy. It rechecks all files. Ready jobs are idempotent. Staged files stay in place. The queue handles publication, while the transfer client handles network retries. Avoid scanning a staging directory directly.
 
+### Automatic imports from iPhone, iPad and NAS
+
+Studio on macOS and Linux can watch dedicated, trusted folders. This is opt-in and separate from manual manifest jobs. Install FFmpeg with ffprobe, libx264 and AAC on the Studio host. Create a private local cache and use one local database per cache. Keep both outside the share. Back up the database before upgrading.
+
+```sh
+mise run cinebase --db /private/catalog.sqlite studio --cache /private/cache \
+  --inbox pocket=/Volumes/Travel/Pocket --inbox photos=/Volumes/Travel/Exports
+```
+
+- Use absolute, canonical directories without symlinks. Each needs its own new collection. Keep that pairing across restarts. Do not mix inboxes with manual scans or watched Lightroom exports. Removing an option stops processing that source and hides its jobs. Run one inbox worker per database.
+- On the iPhone or iPad, connect the card reader and mount the NAS share in Files using **Connect to Server** and its SMB address. Use a new folder per card. Copy Pocket LRF files first, followed by their original MP4 files with the same folder and stem. MOV is also supported. For photos, export rendered sRGB JPEGs up to 128 MiB. RAW and other formats are ignored.
+- For each file, compute SHA-256 on the **source** before transfer. For example, use a local Shortcut that takes a file, generates its SHA-256 hash and saves the hexadecimal text as the full filename plus `.sha256`. Copy the checksum last, next to the file, e.g. `DJI_01.LRF.sha256`. On a Mac, run `shasum -a 256 DJI_01.LRF | tee DJI_01.LRF.sha256` in a writable source folder. The first field must be the 64 hex digits. Only trusted senders should have write access. A checksum detects transfer damage, it does not authenticate a sender.
+- Studio looks for identical sizes and modification times across scans at least ten seconds apart. Missing or malformed checksums wait outside the queue. The worker admits up to 32 queued or running files per collection and processes one file at a time, prioritizing LRF. A private local copy is verified before decoding. Reserve space for the largest file and its derivatives. Use immutable relative paths and checksums. Repeated arrivals at the same path do not overwrite existing jobs.
+- The worker creates posters, H.264 playback proxies, searchable frames and local color labels. Add the existing `--model` option for visual embeddings with the vision build. Add `--inbox-speech /private/whisper` for local Polish speech recognition using `whisper-cli`, `speech.bin` and `vad.bin`. Without it, use the separate transcribe command later. A compatible original retains its proxy's capture and analysis. Conflicting metadata follows the normal capture rules.
+- Open **Import z NAS** in Studio. **Anuluj** prevents publication even if the current tool is still finishing. **Ponów** queues the same job after cancellation or failure. For verification failures, finish copying the original bytes and check the digest first. For tool failures, check local binaries, models and free space. Reconnect a missing mount at the same path. Studio resumes queued jobs and rechecks interrupted jobs from the start after a restart. It never deletes originals.
+- Authorized clients can read `GET /api/imports` for each active collection's connectivity, last scan time, unfinished jobs and 20 latest successes. Jobs include the basename, job ID, state, stage, update time and published capture ID. Timestamps are Unix seconds. Use `POST /api/imports/{id}/cancel` or `/retry` with `X-Cinebase: 1`. A stale action or full queue returns HTTP 409. No client can register a root. Keep the database, cache, source names, checksums and logs private.
+
 ## Offline agent search
 
 ```sh

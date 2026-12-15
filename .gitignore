@@ -17,6 +17,8 @@ private/
 *.safetensors
 *.[lL][rR][fF]
 *.manifest.json
+*.sha256
+*.inbox.lock
 *.[aA][rR][wW]
 *.[dD][nN][gG]
 *.[jJ][pP][gG]

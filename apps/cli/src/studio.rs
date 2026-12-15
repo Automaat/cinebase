@@ -1,6 +1,7 @@
 mod direction;
 mod graphics;
 mod ideas;
+mod inbox;
 mod lightroom_sync;
 mod music;
 mod photos;
@@ -54,6 +55,12 @@ pub struct Options {
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
+    /// Dedicated source COLLECTION=/absolute/path. Repeat for more inboxes
+    #[arg(long, requires = "cache")]
+    inbox: Vec<inbox::Inbox>,
+    /// Local whisper-cli, speech.bin and vad.bin directory for inbox videos
+    #[arg(long, requires = "inbox")]
+    inbox_speech: Option<PathBuf>,
 }
 
 struct Studio {
@@ -619,6 +626,8 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/library", get(library))
+        .route("/api/imports", get(inbox::list))
+        .route("/api/imports/{id}/{action}", post(inbox::control))
         .route("/api/search", get(search))
         .route("/api/pick", post(pick))
         .route("/image/{id}", get(image))
@@ -741,6 +750,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
         .block_on(async {
             let routes = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
             let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+            inbox::start(&path, options)?;
             if options.lightroom_mcp.is_some() {
                 tokio::spawn(lightroom_sync::schedule(app.clone()));
             }
@@ -830,6 +840,12 @@ mod tests {
             }],
         )
         .unwrap();
+        db.resume_inbox("card", "/private/card").unwrap();
+        db.resume_inbox("inactive", "/private/other").unwrap();
+        for collection in ["card", "inactive"] {
+            db.queue_arrival(collection, "hidden-path/take.mp4", &"a".repeat(64))
+                .unwrap();
+        }
         let app = router(Arc::new(Studio {
             lightroom_busy: Mutex::default(),
             fonts: vec![],
@@ -850,6 +866,8 @@ mod tests {
                 model: None,
                 exports: None,
                 collection: "edits".into(),
+                inbox: vec!["card=/private/card".parse().unwrap()],
+                inbox_speech: None,
                 lightroom_mcp: None,
                 cache: Some(dir.path().to_owned()),
             },
@@ -857,6 +875,42 @@ mod tests {
         let local = "127.0.0.1:8787";
         let peer = "127.0.0.1:5000";
         let tail = "100.64.0.1:8787";
+        let response = app
+            .clone()
+            .oneshot(
+                request(local, peer, "/api/imports")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let data = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let sources: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(sources.as_array().unwrap().len(), 1);
+        assert_eq!(sources[0]["jobs"][0]["name"], "take.mp4");
+        assert!(!sources.to_string().contains("hidden-path"));
+        for (route, token, status) in [
+            ("/api/imports/1/cancel", "0", 403),
+            ("/api/imports/2/cancel", "1", 409),
+            ("/api/imports/1/cancel", "1", 200),
+            ("/api/imports/1/retry", "1", 200),
+            ("/api/imports/1/retry", "1", 409),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    request(local, peer, route)
+                        .method(Method::POST)
+                        .header("X-Cinebase", token)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
         for (host, ip, status) in [
             (local, peer, 200),
             ("untrusted.local", peer, 403),
