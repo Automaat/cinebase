@@ -24,7 +24,7 @@ cinebase insights 2
 
 ## Draft and render
 
-Choose a saved board or supply one query per shot. Board order follows insertion order. Queries choose distinct captures from the top 50 matches, with a small preference for thumbnail quality. Add `--model /private/model` for visual queries. Keep projects and music outside the repository.
+Choose a saved board or supply one query per shot. Board order follows insertion order. Queries choose distinct captures from the top 50 matches, with a small preference for thumbnail quality. Add `--model /private/model` for visual queries. Keep projects and music outside the repository. See the [private edit plan](#private-edit-plan) for renderer and integration inputs.
 
 ```sh
 cinebase draft Recap /private/plan.json --board Recap
@@ -54,6 +54,70 @@ Edit a copy of the JSON to change the cut. Version 1 uses 30 fps. This example a
 - Sound events can overlap and lead or trail their picture. Speech gets a high-pass filter and loudness normalization. Remove sound events for silent sources. Optional `--music /private/bed.wav` mixes a local track at its existing level. The renderer pads the mix with silence and applies a limiter.
 - By default the renderer uses cached media and outputs 720p. For larger previews use `--hd`. To render from originals, supply `--masters /private/originals` with every referenced video as `ID.mp4`. Verify checksums separately. Cinebase checks original sizes and video timing. The cache and media directories must be trusted.
 - Output must be a new directory. Studio lists completed bundles under `CACHE/edits/SLUG` with ASCII letters, digits, hyphens or underscores. The player in **Projekty** plays both MP4s and offers the plan. Other bundle files stay local. Keep external inputs such as fonts and music to reproduce a render.
+
+## Private edit plan
+
+Use the same catalog and trusted local cache as the renderer. The read-only
+`edit-plan` command prints one JSON object on stdout. Choose a version-1
+file, an immutable Studio `draft.version` or a rendered directory.
+
+```sh
+cinebase edit-plan /private/cache --plan /private/plan.json
+cinebase edit-plan /private/cache --project 7 --version 3
+cinebase edit-plan /private/cache --cut /private/cache/edits/v01
+```
+
+Keep the result private. It contains editorial text, identifiers, captions
+and sound library names. The CLI omits media paths, camera times, route
+points, notes and the Studio editor. No server, publishing or Resolve
+connection is involved. Keep titles and other free text safe to display.
+
+### Consumer contract
+
+- Require `version == 2`. Store the opaque SHA-256 `id` with the selected
+  revision. Repeat the command with `--expect ID` before using a cached
+  result. A mismatch or invalid input exits with an error. A historical
+  Studio revision remains usable while its source fingerprint matches.
+  `studio` gives the project, saved version and source fingerprint when
+  available. Standalone plans have no Studio identity.
+- `fps` is 30. Each output frame spans `samples_per_frame` (1600) stereo
+  sample positions at 48 kHz. `dimensions.vertical` and
+  `dimensions.landscape` give width and height in pixels for the default
+  preview or recorded HD render. Legacy cuts assume preview dimensions.
+  The Resolve timeline uses its own 4K canvas.
+- `edit` is the normalized version-1 edit. Keep using that format for
+  editor writes. The version-2 object is a read-only projection.
+  `schedule.frames` is the total output length. Use half-open output
+  ranges `[start, end)` from `schedule.cuts`, `schedule.audio` and
+  `schedule.layers`, indexed like `edit.shots`, `edit.audio` and
+  `edit.sound.layers`. For example, 60 source frames playing in 15 then
+  60 frames over two equal source spans put the next shot at frame 75.
+  Use the shot's crop, pan, fit, zoom, speed, title, fade, reveal and
+  finishing settings. `start_ms` is the media trim. `schedule.clock`
+  lists source/output span lengths with an implicit normal-speed tail.
+  Voice already uses output frames. Shutter sounds start at the reveal cut.
+- `inputs.media` maps capture IDs to kind, catalog fingerprint and
+  content hash. Full reveals additionally bind the exact JPEG through
+  `edit.shots[].jpeg_digest`. `inputs.layers` follows the sound library
+  events. The voice take includes its digest. `inputs.music` identifies
+  the optional bed. Provide the original `--music FILE` for CLI cuts and
+  `--masters DIR` for cuts made from originals. Studio beds are rebuilt
+  locally. Keep the matching proxies, JPEGs, LUTs, fonts and atlas.
+- `captions` contains ordered output ranges and text. Reviewed cues take
+  precedence over saved speech. `overlays` lists clipped output ranges
+  with `kind` equal to `opening`, `route` or `graphic`. Opening and
+  graphic designs use a font key. Route revisions are opaque. Resolve
+  the geometry only inside trusted Studio code. A graphic cut needs its
+  original bundle under the cache. Use a Studio snapshot for intended
+  overlays and a cut for effects already composited into the movie.
+  Reject unknown effects. Never draw a baked layer twice.
+
+Reading a legacy plan leaves its JSON and Studio history untouched.
+New renders keep `edit.json` and a private `revision.json` side by side.
+The latter pins the edit, input hashes, rendering mode and speech cues.
+Keep the entire directory. Legacy bundles without a revision use current
+inputs on first read. Their previous media bytes cannot be verified.
+To change an edit, save a new standalone version-1 file or Studio revision.
 
 ## Speed curves and timelapse
 
@@ -183,7 +247,7 @@ python3 /private/finish-v02/resolve.py
 - OTIO source ranges and markers include the embedded camera timecode when present. Drop-frame timecode is supported at 30000/1001 and 60000/1001 fps. The scripting bridge uses media-relative offsets. Verify the source in and out frames in Resolve.
 - Shots with a speed curve use a private source-resolution ProRes 422 HQ intermediate at 30 fps. Allow extra space for these files. Only timing is baked. Framing and grading remain editable. To extend a retimed shot or change its curve, return to its original in the same bin and the source spans in `handoff.json`. Camera audio follows the speed curve. Voice-over stays on the playback clock. FX layer placement uses whole source frames, so at half speed an odd playback frame can map to the next frame in both the mix and stems.
 - Use `--trip` for corrected day and event bins. Unmatched assets go into Undated / Unassigned. Full photo reveals require the exact `CACHE/finishes/ID.jpg` and plan digest. Other photos use the render cache or indexed preview. The bundle contains metadata-free PNGs. It never needs a RAW file. Keep the whole bundle private, including its NAS paths, proxy paths, titles, audio, subtitles and LUTs.
-- Supply the same `--music` file used for a CLI render. The plan does not record that argument. Studio music and vlog revisions use the track named in their sidecar. Check the returned `music` flag. The four stereo 48 kHz stems start at frame zero and run for the whole cut, including silent tracks. Dialogue includes speech and voice-over. Ambience includes other camera audio and looping beds. FX includes one-shots and shutter sounds. Each stem uses its own limiter. Recheck master loudness against the original `mix.wav`.
+- Supply the same `--music` file used for a CLI render. New revisions verify its hash without storing its path. Studio music and vlog revisions use the track named in their sidecar. Check the returned `music` flag. The four stereo 48 kHz stems start at frame zero and run for the whole cut, including silent tracks. Dialogue includes speech and voice-over. Ambience includes other camera audio and looping beds. FX includes one-shots and shutter sounds. Each stem uses its own limiter. Recheck master loudness against the original `mix.wav`.
 - Both new OTIO files use 30 fps, source trims with the remaining media available as handles, shot markers and four audio tracks. The original cut still contains the baked reference OTIOs and mix. Use these if the editor cannot import source trims, effects or metadata. Keep relative files beside their timeline.
 
 #### Offline checks

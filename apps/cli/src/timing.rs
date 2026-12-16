@@ -67,6 +67,58 @@ impl Shot {
 #[derive(Default, Debug, PartialEq, Serialize)]
 pub struct Timing(Vec<Span>);
 
+#[derive(Debug, Serialize)]
+pub struct Range {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Half-open output ranges, in the same order as the editable tracks.
+#[derive(Debug, Serialize)]
+pub struct Schedule {
+    pub frames: u32,
+    pub cuts: Vec<Range>,
+    pub audio: Vec<Range>,
+    pub layers: Vec<Range>,
+    pub clock: Timing,
+}
+
+impl Schedule {
+    pub fn new(plan: &Plan) -> Self {
+        let clock = Timing::new(plan);
+        let range = |at, frames| Range {
+            start: clock.frame(at),
+            end: clock.frame(at + frames),
+        };
+        let mut frames = 0;
+        let cuts = plan
+            .shots
+            .iter()
+            .map(|shot| {
+                let start = frames;
+                frames += shot.play_frames();
+                Range { start, end: frames }
+            })
+            .collect();
+        Self {
+            frames,
+            cuts,
+            audio: plan
+                .audio
+                .iter()
+                .map(|s| range(s.at_frame, s.frames))
+                .collect(),
+            layers: plan
+                .sound
+                .layers
+                .iter()
+                .map(|s| range(s.at_frame, s.frames))
+                .collect(),
+            clock,
+        }
+    }
+}
+
 impl Timing {
     pub fn new(plan: &Plan) -> Self {
         let mut spans: Vec<Span> = Vec::new();

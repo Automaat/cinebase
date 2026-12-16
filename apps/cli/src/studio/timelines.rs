@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path as FsPath;
 
+pub(crate) mod contract;
 pub(super) mod kit;
 pub(super) mod review;
 #[cfg(test)]
@@ -338,11 +339,12 @@ fn selected_plan(db: &Catalog, id: i64, data: &Preview) -> Web<(Plan, Option<Rou
 #[derive(Serialize, PartialEq)]
 struct PreviewInputs {
     director: Option<Vec<u8>>,
-    sounds: Vec<(u64, std::time::SystemTime)>,
+    inputs: crate::revision::Inputs,
+    captions: String,
 }
 
 impl PreviewInputs {
-    fn read(cache: &FsPath, plan: &Plan) -> Result<Self> {
+    fn read(db: &Catalog, cache: &FsPath, plan: &Plan) -> Result<Self> {
         let director = match std::fs::read(cache.join("director.json")) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -350,7 +352,8 @@ impl PreviewInputs {
         };
         Ok(Self {
             director,
-            sounds: plan.sound.stamps(cache)?,
+            inputs: crate::revision::Inputs::preview(db, cache, plan)?,
+            captions: crate::revision::digest(crate::captions::timeline(db, plan)?)?,
         })
     }
 
@@ -375,7 +378,7 @@ pub(super) async fn preview(
         tokio::task::spawn_blocking(move || -> Web<_> {
             let db = Catalog::read_view(&path).map_err(failed)?;
             let (plan, route, frames) = selected_plan(&db, id, &data)?;
-            let inputs = PreviewInputs::read(&cache, &plan).map_err(failed)?;
+            let inputs = PreviewInputs::read(&db, &cache, &plan).map_err(failed)?;
             let mut slug = inputs.slug(id, &data, &plan)?;
             if let Some(layer) = &route {
                 slug = format!("timeline-{}", &digest(&("route-v1", slug, layer))?[..24]);
@@ -454,7 +457,7 @@ pub(super) async fn preview(
             .run(&db)?;
         }
         ensure!(
-            PreviewInputs::read(cache, &plan)? == inputs,
+            PreviewInputs::read(&db, cache, &plan)? == inputs,
             "preview inputs changed"
         );
         let dest = root.join(slug);

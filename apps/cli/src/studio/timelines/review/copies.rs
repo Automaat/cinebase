@@ -2,6 +2,7 @@ use super::graphics::{LENGTH, Scene};
 use crate::{
     edit::{Look, Plan},
     render::{Render, check_frames, concat_entry, ffmpeg, run},
+    revision::{Inputs, hash},
     studio::{ideas::Config, routes::Route},
     titles,
 };
@@ -11,7 +12,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -20,51 +21,6 @@ fn key(value: impl Serialize) -> Result<String> {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&("review-v3", value))?)
     ))
-}
-
-fn hash(path: &Path) -> Result<String> {
-    ensure!(path.symlink_metadata()?.is_file(), "expected regular input");
-    let mut sha = Sha256::new();
-    io::copy(&mut fs::File::open(path)?, &mut sha)?;
-    Ok(format!("{:x}", sha.finalize()))
-}
-
-fn inputs(db: &Catalog, cache: &Path, plan: &Plan) -> Result<BTreeMap<i64, String>> {
-    let mut media = BTreeMap::new();
-    for id in plan
-        .shots
-        .iter()
-        .map(|s| s.asset)
-        .chain(plan.audio.iter().map(|a| a.asset))
-    {
-        if media.contains_key(&id) {
-            continue;
-        }
-        let photo = db.get(id)?.kind == "photo";
-        let path = cache.join(format!("{id}.{}", if photo { "jpg" } else { "mp4" }));
-        let fingerprint = if photo && (db.export_digest(id)?.is_some() || !path.try_exists()?) {
-            format!(
-                "{:x}",
-                Sha256::digest(db.studio_image(id)?.context("missing photo")?)
-            )
-        } else {
-            hash(&path)?
-        };
-        media.insert(id, fingerprint);
-    }
-    Ok(media)
-}
-
-fn sounds(cache: &Path, plan: &Plan) -> Result<Vec<String>> {
-    if let Some(voice) = &plan.sound.voice {
-        // The serialized take already includes its digest. Verify it even on cache hits.
-        voice.stamp(cache)?;
-    }
-    plan.sound
-        .layers
-        .iter()
-        .map(|l| hash(&cache.join("sounds").join(&l.file)))
-        .collect()
 }
 
 fn directory(path: PathBuf) -> Result<PathBuf> {
@@ -90,7 +46,8 @@ pub(super) fn make(
     portrait: bool,
     stills: &Path,
 ) -> Result<String> {
-    let total = plan.validate(db)?;
+    let schedule = plan.schedule(db)?;
+    let total = schedule.frames;
     let dir = directory(cache.join("review"))?;
     let clips = directory(dir.join("segments"))?;
     let stage = tempfile::tempdir_in(&dir)?;
@@ -128,19 +85,18 @@ pub(super) fn make(
         hd: false,
         finish: false,
     };
-    let media = inputs(db, cache, plan)?;
-    let layers = sounds(cache, plan)?;
+    let inputs = Inputs::preview(db, cache, plan)?;
     let art = scene.map(Scene::fingerprint);
     let route = route.filter(|r| r.animation.is_some());
     if let Some(route) = route {
         route.validate()?;
     }
     let route_key = route.map(key).transpose()?;
-    let mut offset = 0;
     let mut parts = Vec::new();
     let mut luts = BTreeMap::new();
     let mut shutters = vec![];
     for (i, shot) in plan.shots.iter().enumerate() {
+        let offset = schedule.cuts[i].start;
         if shot.reveal.as_ref().is_some_and(|r| r.shutter) {
             shutters.push(offset);
         }
@@ -177,26 +133,25 @@ pub(super) fn make(
         let id = key((
             dimensions,
             shot,
-            &media[&shot.asset],
+            &inputs.media[&shot.asset],
             face,
             opening,
             span.as_ref().map(|s| (&route_key, s)),
             Render::viewfinder(plan, i),
         ))?;
         parts.push((id, offset, span));
-        offset += shot.play_frames();
     }
     let audio_inputs = plan
         .audio
         .iter()
-        .map(|a| &media[&a.asset])
+        .map(|a| &inputs.media[&a.asset])
         .collect::<Vec<_>>();
     let audio = key((
         &plan.audio,
         &plan.sound,
-        crate::timing::Timing::new(plan),
+        &schedule.clock,
         audio_inputs,
-        &layers,
+        &inputs.layers,
         total,
         shutters,
     ))?;
@@ -252,7 +207,7 @@ pub(super) fn make(
     let sound = if cached(&track)? {
         track
     } else {
-        render.mix(plan, tmp, total)?;
+        render.mix(plan, tmp, &schedule)?;
         let encoded = tmp.join("audio.m4a");
         run(ffmpeg()
             .arg("-i")
@@ -296,7 +251,7 @@ pub(super) fn make(
         .arg(&preview))?;
     check_frames(&preview, total)?;
     ensure!(
-        media == inputs(db, cache, plan)? && layers == sounds(cache, plan)?,
+        inputs == Inputs::preview(db, cache, plan)?,
         "review inputs changed"
     );
     if let Some((fingerprint, _, _)) = font {

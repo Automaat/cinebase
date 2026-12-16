@@ -130,7 +130,7 @@ fn isolated_handoff() -> Result<()> {
         music: Some(music),
         luts: None,
     };
-    for file in ["graphics.json", "route.json"] {
+    for file in ["graphics.json", "route.json", "opening.json"] {
         fs::write(cut.join(file), r#"{"source":"music-x"}"#)?;
         assert!(
             export
@@ -268,14 +268,42 @@ fn retimed_handoff(db: &Catalog, export: &Export, source: &Path) -> Result<()> {
         music: export.music.clone(),
         luts: None,
     };
+    let plan: Plan = serde_json::from_value(doc)?;
+    let inputs = Inputs::read(
+        db,
+        root,
+        &plan,
+        |id| {
+            if id == 1 {
+                source.to_owned()
+            } else {
+                source.with_file_name("B.mp4")
+            }
+        },
+        timed.music.as_deref(),
+    )?;
+    Revision::new(db, &plan, inputs, true, false)?.save(&timed.cut)?;
+    let mut timed = timed;
+    let bed = timed.music.take();
+    assert!(
+        timed
+            .run(db)
+            .unwrap_err()
+            .to_string()
+            .contains("stale render inputs")
+    );
+    assert!(!output.exists());
+    timed.music = bed;
     assert_eq!(timed.run(db)?["frames"], 135);
     render::check_frames(&output.join("retimed-0.mov"), 75)?;
-    let plan: Plan = serde_json::from_value(doc)?;
+    let manifest: Value = serde_json::from_slice(&fs::read(output.join("handoff.json"))?)?;
+    assert_eq!(manifest["shots"][1]["at"], 75);
+    assert_eq!(manifest["shots"][2]["at"], 105);
     render::mix_bus(
         &plan,
         root,
         &root.join("mix.wav"),
-        135,
+        &plan.schedule(db)?,
         Bus::Mix,
         export.music.as_deref(),
         |_| source.to_owned(),

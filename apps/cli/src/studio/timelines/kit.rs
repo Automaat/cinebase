@@ -62,6 +62,8 @@ pub(in crate::studio) fn routes() -> Router<App> {
 struct Seal {
     #[serde(default)]
     version_id: u32,
+    #[serde(default)]
+    timeline_version: Option<i64>,
     project: i64,
     version: i64,
     source: String,
@@ -79,6 +81,21 @@ fn hash(path: &FsPath) -> Result<String> {
     let mut sha = Sha256::new();
     io::copy(&mut fs::File::open(path)?, &mut sha)?;
     Ok(format!("{:x}", sha.finalize()))
+}
+
+pub(super) fn identity(dir: &FsPath) -> Result<Option<(i64, i64, String)>> {
+    let Some(seal) = crate::revision::optional::<Seal>(&dir.join("kit.json"))? else {
+        return Ok(None);
+    };
+    ensure!(
+        seal.version_id == VERSION && seal.edit == hash(&dir.join("edit.json"))?,
+        "stale kit"
+    );
+    Ok(Some((
+        seal.project,
+        seal.timeline_version.unwrap_or(seal.version),
+        seal.source,
+    )))
 }
 
 fn current(db: &Catalog, id: i64, revision: &Preview) -> Check<(Document, u32)> {
@@ -124,6 +141,7 @@ pub(super) fn seal(
             .plan
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("missing plan"))?;
+        fs::write(dir.join("opening.json"), serde_json::to_vec(&design)?)?;
         for name in ["vertical.mp4", "landscape.mp4"] {
             let scene = design.timeline_scene(cache, fonts, name == "vertical.mp4")?;
             private_scene |= private_opening(plan, &scene.labels);
@@ -134,6 +152,7 @@ pub(super) fn seal(
     }
     let seal = Seal {
         version_id: VERSION,
+        timeline_version: Some(doc.version),
         project,
         version: revision.version,
         source: revision.source.clone(),

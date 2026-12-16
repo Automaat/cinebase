@@ -58,6 +58,34 @@ pub(super) struct Design {
     route: Option<String>,
 }
 impl Design {
+    pub(super) fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub(super) fn instruction(&self, standalone: bool) -> Result<Value> {
+        let key = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 255
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        };
+        ensure!(
+            self.valid()
+                && key(&self.font)
+                && self
+                    .route
+                    .as_deref()
+                    .is_none_or(|s| label(s, 120) && !s.contains(['/', '\\']))
+                && if standalone {
+                    key(&self.source)
+                } else {
+                    self.source.is_empty()
+                },
+            "invalid graphic"
+        );
+        Ok(json!({"title":self.title,"kicker":self.kicker,"font":self.font,"route":self.route}))
+    }
+
     pub(super) fn timeline_scene(
         &self,
         cache: &Path,

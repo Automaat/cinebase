@@ -23,7 +23,7 @@ pub struct Plan {
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Default, Clone)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Look {
     #[default]
     Native,
@@ -155,6 +155,10 @@ fn check_range(db: &Catalog, asset: i64, start: i64, frames: u32) -> Result<bool
 
 impl Plan {
     pub fn validate(&self, db: &Catalog) -> Result<u32> {
+        Ok(self.schedule(db)?.frames)
+    }
+
+    pub fn schedule(&self, db: &Catalog) -> Result<crate::timing::Schedule> {
         ensure!(
             self.version == 1 && !self.name.trim().is_empty() && self.name.len() <= 200,
             "invalid plan version or title"
@@ -219,6 +223,14 @@ impl Plan {
             if let Some(finish) = &s.finish {
                 ensure!(!photo, "finishing requires video");
                 finish.validate(&s.look)?;
+                if let crate::finishing::Target::Jpeg { id, revision } = &finish.settings.target {
+                    ensure!(
+                        db.get(*id)?.kind == "photo"
+                            && &db.export_digest(*id)? == revision
+                            && db.studio_image(*id)?.is_some(),
+                        "stale matching photo"
+                    );
+                }
             }
             if let Look::Lut { name, sha256 } = &s.look {
                 ensure!(
@@ -234,14 +246,6 @@ impl Plan {
         }
         ensure!(playback <= 18000, "maximum preview is ten minutes");
         self.sound.validate(total, playback)?;
-        let timing = crate::timing::Timing::new(self);
-        for layer in &self.sound.layers {
-            ensure!(
-                timing.frame(layer.at_frame) < timing.frame(layer.at_frame + layer.frames),
-                "sound layer shorter than one output frame"
-            );
-        }
-        let mut parts = 0;
         for a in &self.audio {
             ensure!(
                 !check_range(db, a.asset, a.start_ms, a.frames)?
@@ -250,14 +254,24 @@ impl Plan {
                     && (-80.0..=24.0).contains(&a.gain_db),
                 "invalid audio range"
             );
+        }
+        let schedule = crate::timing::Schedule::new(self);
+        for layer in &schedule.layers {
             ensure!(
-                timing.frame(a.at_frame) < timing.frame(a.at_frame + a.frames),
+                layer.start < layer.end,
+                "sound layer shorter than one output frame"
+            );
+        }
+        let mut parts = 0;
+        for (a, range) in self.audio.iter().zip(&schedule.audio) {
+            ensure!(
+                range.start < range.end,
                 "audio shorter than one output frame"
             );
-            parts += timing.parts(a.at_frame, a.frames).len();
+            parts += schedule.clock.parts(a.at_frame, a.frames).len();
             ensure!(parts <= 256, "too many audio speed changes");
         }
-        Ok(playback)
+        Ok(schedule)
     }
 }
 
