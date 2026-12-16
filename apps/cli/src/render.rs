@@ -192,6 +192,12 @@ impl Render {
     }
 
     pub(crate) fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
+        if let Some(bed) = &self.music {
+            ensure!(
+                bed.symlink_metadata()?.is_file(),
+                "expected regular music file"
+            );
+        }
         let mut checked = std::collections::HashSet::new();
         for id in plan
             .shots
@@ -207,9 +213,11 @@ impl Render {
                 continue;
             }
             let path = self.source(id);
+            let metadata = path.symlink_metadata()?;
+            ensure!(metadata.is_file(), "expected regular video input for {id}");
             if self.masters.is_some() {
                 ensure!(
-                    path.metadata()?.len() == item.bytes as u64,
+                    metadata.len() == item.bytes as u64,
                     "original size mismatch for {id}"
                 );
             }
@@ -229,12 +237,17 @@ impl Render {
         Ok(())
     }
 
-    pub(crate) fn mix(&self, plan: &Plan, dir: &Path, total: u32) -> Result<()> {
+    pub(crate) fn mix(
+        &self,
+        plan: &Plan,
+        dir: &Path,
+        schedule: &crate::timing::Schedule,
+    ) -> Result<()> {
         mix_bus(
             plan,
             &self.cache,
             &dir.join("mix.wav"),
-            total,
+            schedule,
             Bus::Mix,
             self.music.as_deref(),
             |id| self.source(id),
@@ -246,7 +259,7 @@ pub(crate) fn mix_bus(
     plan: &Plan,
     cache: &Path,
     dest: &Path,
-    total: u32,
+    schedule: &crate::timing::Schedule,
     bus: Bus,
     music: Option<&Path>,
     source: impl Fn(i64) -> PathBuf,
@@ -255,8 +268,8 @@ pub(crate) fn mix_bus(
     let mut cmd = ffmpeg();
     let mut filters = Vec::new();
     let mut pads = String::new();
-    let timing = crate::timing::Timing::new(plan);
-    for s in &plan.audio {
+    let total = schedule.frames;
+    for (s, range) in plan.audio.iter().zip(&schedule.audio) {
         if !includes(if s.speech {
             Bus::Dialogue
         } else {
@@ -266,13 +279,13 @@ pub(crate) fn mix_bus(
         }
         let i = filters.len();
         input(&mut cmd, &source(s.asset), s.start_ms);
-        let at = timing.frame(s.at_frame);
-        let d = (timing.frame(s.at_frame + s.frames) - at) as f64 / FPS as f64;
+        let at = range.start;
+        let d = (range.end - at) as f64 / FPS as f64;
         let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
         let cleanup = plan.sound.filters(s.speech);
         let delay = at * SAMPLES;
         let source_d = s.frames as f64 / FPS as f64;
-        let speed = audio_speed(i, &timing.parts(s.at_frame, s.frames));
+        let speed = audio_speed(i, &schedule.clock.parts(s.at_frame, s.frames));
         filters.push(format!("[{i}:a:0]atrim=duration={source_d},asetpts=PTS-STARTPTS,{cleanup}aresample=48000,aformat=channel_layouts=stereo,{speed}volume={}dB,afade=t=in:d={ramp},afade=t=out:st={}:d={ramp},adelay={delay}S:all=1[a{i}]",s.gain_db,d-ramp));
         pads.push_str(&format!("[a{i}]"));
     }
@@ -284,7 +297,7 @@ pub(crate) fn mix_bus(
         pads.push_str("[bed]");
     }
     let stamps = plan.sound.stamps(cache)?;
-    for layer in &plan.sound.layers {
+    for (layer, range) in plan.sound.layers.iter().zip(&schedule.layers) {
         if !includes(if layer.ambient {
             Bus::Ambience
         } else {
@@ -300,8 +313,8 @@ pub(crate) fn mix_bus(
         }
         cmd.args(["-f", "wav"]);
         input(&mut cmd, &path, 0);
-        let at = timing.frame(layer.at_frame);
-        let samples = (timing.frame(layer.at_frame + layer.frames) - at) * SAMPLES;
+        let at = range.start;
+        let samples = (range.end - at) * SAMPLES;
         let delay = at * SAMPLES;
         let fade = (samples / 4).min(if layer.ambient { 12000 } else { 240 });
         filters.push(format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample={samples},asetpts=N/SR/TB,volume={}dB,afade=t=in:ns={fade},afade=t=out:ss={}:ns={fade},adelay={delay}S:all=1[a{i}]",layer.gain_db,samples-fade));
@@ -324,15 +337,13 @@ pub(crate) fn mix_bus(
         filters.push(format!("[{i}:a:0]atrim=start_sample={start}:end_sample={end},asetpts=N/SR/TB,pan=stereo|c0=c0|c1=c0,volume={gain}dB,afade=t=in:ns=240,afade=t=out:ss={fade_out}:ns=240,adelay={delay}S:all=1[a{i}]"));
         pads.push_str(&format!("[a{i}]"));
     }
-    let mut frame = 0;
-    for shot in &plan.shots {
+    for (shot, cut) in plan.shots.iter().zip(&schedule.cuts) {
         if includes(Bus::Fx) && shot.reveal.as_ref().is_some_and(|r| r.shutter) {
             let i = filters.len();
-            let delay = frame * SAMPLES;
+            let delay = cut.start * SAMPLES;
             filters.push(format!("anoisesrc=color=white:seed=59:r=48000:d=0.11,highpass=f=1800,volume='0.18*(exp(-95*t)+if(gte(t,0.055),exp(-110*(t-0.055)),0))':eval=frame,adelay={delay}S:all=1[click{i}]"));
             pads.push_str(&format!("[click{i}]"));
         }
-        frame += shot.play_frames();
     }
     let n = filters.len();
     if n == 0 {
@@ -502,22 +513,22 @@ impl Render {
         plan: &Plan,
         dir: &Path,
         name: &str,
-        total: u32,
+        schedule: &crate::timing::Schedule,
         resources: &Resources<'_>,
     ) -> Result<()> {
+        let total = schedule.frames;
         let (a, b) = if self.hd { (1920, 1080) } else { (1280, 720) };
         let dimensions = if name == "vertical" { (b, a) } else { (a, b) };
         let shots = dir.join(name);
         fs::create_dir(&shots)?;
         let mut list = String::new();
-        let mut at = 0;
         for (i, s) in plan.shots.iter().enumerate() {
             let file = format!("{i:03}.mp4");
             let viewfinder = Self::viewfinder(plan, i);
             self.segment(db, s, &shots.join(&file), dimensions, resources, viewfinder)
                 .with_context(|| format!("render {name} shot {i}, capture {}", s.asset))?;
-            list.push_str(&concat_entry(&file, at, s.play_frames()));
-            at += s.play_frames();
+            let cut = &schedule.cuts[i];
+            list.push_str(&concat_entry(&file, cut.start, cut.end - cut.start));
         }
         fs::write(shots.join("clips.txt"), list)?;
         let mut cmd = ffmpeg();
@@ -563,8 +574,34 @@ impl Render {
     }
 
     pub fn render_with_stills(self, db: &Catalog, stills: &Path) -> Result<serde_json::Value> {
-        let mut plan: Plan = serde_json::from_slice(&fs::read(&self.plan)?)?;
-        let total = plan.validate(db)?;
+        use crate::revision::{self, Inputs, Revision};
+        let mut plan: Plan = revision::optional(&self.plan)?.context("missing edit plan")?;
+        let schedule = plan.schedule(db)?;
+        let total = schedule.frames;
+        let mut saved_captions = None;
+        if self.plan.file_name().is_some_and(|s| s == "edit.json") {
+            let dir = self.plan.parent().context("missing bundle directory")?;
+            ensure!(
+                !revision::composited(db, dir)?,
+                "render the original cut before compositing"
+            );
+            if let Some(saved) = Revision::load(dir, &plan)? {
+                saved_captions = Some(revision::cards(db, dir, &plan, Some(&saved), total)?);
+                let root = if saved.masters {
+                    self.masters.as_ref().context("missing --masters")?
+                } else {
+                    &self.cache
+                };
+                let current = Inputs::read(
+                    db,
+                    &self.cache,
+                    &plan,
+                    |id| root.join(format!("{id}.mp4")),
+                    self.music.as_deref(),
+                )?;
+                ensure!(saved.inputs == current, "stale render inputs or music");
+            }
+        }
         if self.finish {
             crate::finishing::attach(
                 db,
@@ -592,15 +629,30 @@ impl Render {
             .unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
         let tmp = tempfile::tempdir_in(parent)?;
-        self.mix(&plan, tmp.path(), total)?;
+        let inputs = || {
+            Inputs::read(
+                db,
+                &self.cache,
+                &plan,
+                |id| self.source(id),
+                self.music.as_deref(),
+            )
+        };
+        let mut revision = Revision::new(db, &plan, inputs()?, self.masters.is_some(), self.hd)?;
+        if let Some(cards) = saved_captions {
+            revision.captions = cards;
+        }
+        self.mix(&plan, tmp.path(), &schedule)?;
         let resources = Resources {
             font: font.as_ref(),
             stills,
             short_cuts: plan.shots.iter().any(|shot| shot.play_frames() < 3),
         };
         for name in ["vertical", "landscape"] {
-            self.sequence(db, &plan, tmp.path(), name, total, &resources)?;
+            self.sequence(db, &plan, tmp.path(), name, &schedule, &resources)?;
         }
+        ensure!(inputs()? == revision.inputs, "render inputs changed");
+        revision.save(tmp.path())?;
         fs::write(
             tmp.path().join("edit.json"),
             serde_json::to_vec_pretty(&plan)?,

@@ -13,6 +13,7 @@ mod propose;
 mod render;
 mod resolve;
 mod review;
+mod revision;
 mod sound;
 mod studio;
 mod study;
@@ -80,6 +81,8 @@ enum Command {
     Reframe(framing::Reframe),
     /// Render two previews and editable timelines offline
     Render(render::Render),
+    /// Print a private version-2 edit plan from a Studio revision or rendered cut
+    EditPlan(studio::EditPlan),
     /// Export a private, source-linked Resolve handoff from a rendered cut
     Resolve(resolve::Export),
     /// Print edited speech cues, or burn them into a new vertical copy with --font
@@ -216,6 +219,9 @@ fn main() -> Result<()> {
     if let Command::Resolve(options) = args.command {
         return print_json(options.run(&Catalog::read_view(&args.db)?)?);
     }
+    if let Command::EditPlan(options) = args.command {
+        return print_json(options.run(&Catalog::read_view(&args.db)?)?);
+    }
     let mut db = Catalog::open(&args.db).context("open local catalog")?;
     match args.command {
         Command::Scan {
@@ -324,6 +330,7 @@ fn main() -> Result<()> {
             &mut lightroom::Seen::default(),
         )?),
         Command::Resolve(_)
+        | Command::EditPlan(_)
         | Command::Studio(_)
         | Command::Mcp { .. }
         | Command::Backup(_)

@@ -17,6 +17,7 @@ mod slate;
 mod sound;
 mod styles;
 mod timelines;
+pub(crate) use timelines::contract::{EditPlan, kit_opening};
 mod voice;
 use crate::{
     lightroom,

@@ -11,7 +11,7 @@ mod measure;
 pub(crate) use measure::{compare, resolve};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Target {
     #[default]
     Off,

@@ -40,8 +40,8 @@ struct Point {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Animation {
-    at_frame: u32,
-    frames: u32,
+    pub(super) at_frame: u32,
+    pub(super) frames: u32,
 }
 
 pub(super) async fn preview(Json(input): Json<Import>) -> Web<Json<Route>> {

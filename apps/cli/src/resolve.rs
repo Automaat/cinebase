@@ -3,7 +3,8 @@ use crate::{
     edit::{FPS, Plan, Shot},
     finishing,
     render::{self, Bus},
-    studio, timeline,
+    revision::{self, Inputs, Revision},
+    timeline,
 };
 use anyhow::{Context, Result, ensure};
 use cinebase_catalog::{Catalog, probe};
@@ -236,30 +237,6 @@ fn media_url(path: &Path) -> Result<String> {
 }
 
 impl Export {
-    fn bed(&self, dir: &Path, plan: &Plan, total: u32) -> Result<Option<PathBuf>> {
-        if let Some(file) = &self.music {
-            render::require_audio(file, false)?;
-            return Ok(Some(file.canonicalize()?));
-        }
-        for file in ["music.json", "vlog.json"] {
-            let path = self.cut.join(file);
-            if path.try_exists()? {
-                let meta: Value = serde_json::from_slice(&fs::read(path)?)?;
-                if let Some(name) = meta["track"].as_str().filter(|s| !s.is_empty()) {
-                    ensure!(
-                        studio::music_tracks(&self.cache).iter().any(|t| t == name),
-                        "missing Studio music"
-                    );
-                    let bed = dir.join("bed.wav");
-                    studio::music_bed(&self.cache.join("music").join(name), &bed, plan, total)?;
-                    return Ok(Some(bed));
-                }
-                break;
-            }
-        }
-        Ok(None)
-    }
-
     fn media(&self, db: &Catalog, dir: &Path, plan: &mut Plan) -> Result<BTreeMap<String, Media>> {
         let mut roots = BTreeMap::new();
         for arg in &self.source {
@@ -352,12 +329,14 @@ impl Export {
     pub fn run(&self, db: &Catalog) -> Result<Value> {
         ensure!(!self.output.try_exists()?, "choose a new output directory");
         ensure!(
-            !self.cut.join("graphics.json").try_exists()?
-                && !self.cut.join("route.json").try_exists()?,
+            !revision::composited(db, &self.cut)?,
             "composited graphics and routes require the original cut for editable export. Keep the composite MP4 as a reference"
         );
-        let mut plan: Plan = serde_json::from_slice(&fs::read(self.cut.join("edit.json"))?)?;
-        let total = plan.validate(db)?;
+        let mut plan: Plan =
+            revision::optional(&self.cut.join("edit.json"))?.context("missing edit")?;
+        let revision = Revision::load(&self.cut, &plan)?;
+        let schedule = plan.schedule(db)?;
+        let total = schedule.frames;
         let parent = self
             .output
             .parent()
@@ -371,7 +350,34 @@ impl Export {
         fs::write(dir.join(".gitignore"), "*\n")?;
         let mut media = self.media(db, dir, &mut plan)?;
         let stage = tempfile::tempdir_in(parent)?;
-        let bed = self.bed(stage.path(), &plan, total)?;
+        let bed = revision::bed(
+            &self.cut,
+            &self.cache,
+            stage.path(),
+            &plan,
+            total,
+            self.music.as_deref(),
+        )?;
+        let verify = |media: &BTreeMap<String, Media>| -> Result<()> {
+            if let Some(saved) = &revision {
+                let inputs = Inputs::read(
+                    db,
+                    &self.cache,
+                    &plan,
+                    |id| {
+                        if saved.masters {
+                            media[&id.to_string()].path.clone()
+                        } else {
+                            self.cache.join(format!("{id}.mp4"))
+                        }
+                    },
+                    bed.as_deref(),
+                )?;
+                ensure!(inputs == saved.inputs, "stale render inputs or music");
+            }
+            Ok(())
+        };
+        verify(&media)?;
         let mut tracks = Vec::new();
         let stamps = plan.sound.stamps(&self.cache)?;
         for (bus, name) in [
@@ -385,7 +391,7 @@ impl Export {
                 &plan,
                 &self.cache,
                 &dir.join(&file),
-                total,
+                &schedule,
                 bus,
                 bed.as_deref(),
                 |id| media[&id.to_string()].path.clone(),
@@ -396,19 +402,13 @@ impl Export {
             stamps == plan.sound.stamps(&self.cache)?,
             "sound changed during export"
         );
-        let cues = self.cut.join("captions/cues.json");
-        let cards = if cues.try_exists()? {
-            serde_json::from_slice(&fs::read(cues)?)?
-        } else {
-            captions::timeline(db, &plan)?
-        };
-        captions::validate(&cards, total)?;
+        let cards = revision::cards(db, &self.cut, &plan, revision.as_ref(), total)?;
         if !cards.is_empty() {
             fs::write(dir.join("speech.srt"), captions::subtitles(&cards))?;
         }
         let mut shots = Vec::new();
-        let mut at = 0;
         for (index, shot) in plan.shots.iter().enumerate() {
+            let at = schedule.cuts[index].start;
             let lut = tempfile::tempdir_in(parent)?;
             finishing::transform(shot, &self.cache, self.luts.as_deref(), lut.path())?;
             let cube = lut.path().join("transform.cube");
@@ -426,7 +426,6 @@ impl Export {
                 media.insert(item.clone(), timed);
             }
             shots.push(json!({"media":item,"at":at,"shot":shot,"lut":grade}));
-            at += shot.play_frames();
         }
         let formats = [("vertical", [2160, 3840]), ("landscape", [3840, 2160])];
         for (name, size) in formats {
@@ -448,6 +447,7 @@ impl Export {
             let file = entry?;
             hashes.insert(PathBuf::from(file.file_name()), digest(&file.path())?);
         }
+        verify(&media)?;
         let manifest = json!({
             "version":1, "fps":FPS, "frames":total, "formats":BTreeMap::from(formats),
             "media":media, "shots":shots, "tracks":tracks, "sha256":hashes,

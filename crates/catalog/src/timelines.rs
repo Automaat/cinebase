@@ -113,6 +113,17 @@ impl Catalog {
              ORDER BY version DESC LIMIT 1", params![project,version], |r|r.get(0)).optional()?)
     }
 
+    /// Settings changes can advance a project without appending a timeline.
+    pub fn timeline_at_project_version(
+        &self,
+        project: i64,
+        version: i64,
+    ) -> Result<Option<String>> {
+        Ok(self.0.query_row(
+            "SELECT document FROM project_timelines WHERE project=? AND version<=? ORDER BY version DESC LIMIT 1",
+            params![project,version], |r|r.get(0)).optional()?)
+    }
+
     pub fn annotated_versions(&self, project: i64) -> Result<Vec<(i64, i64)>> {
         let mut stmt = self.0.prepare(
             "SELECT version,created FROM project_timelines

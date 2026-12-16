@@ -288,10 +288,14 @@ pub(crate) fn composite(
 
 impl Captions {
     pub fn run(&self, db: &Catalog) -> Result<Vec<Card>> {
-        let plan: Plan = serde_json::from_slice(&fs::read(self.folder.join("edit.json"))?)?;
+        let plan: Plan = crate::revision::optional(&self.folder.join("edit.json"))?
+            .ok_or_else(|| anyhow::anyhow!("missing edit"))?;
         let frames = plan.validate(db)?;
+        let revision = crate::revision::Revision::load(&self.folder, &plan)?;
         let cards = if let Some(path) = &self.cues {
             serde_json::from_slice(&fs::read(path)?)?
+        } else if let Some(rev) = revision {
+            rev.captions
         } else {
             timeline(db, &plan)?
         };

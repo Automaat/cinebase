@@ -333,6 +333,9 @@ fn preview_identity_tracks_director_and_sound_changes() {
     use std::fs;
     let cache = tempfile::tempdir().unwrap();
     let root = cache.path();
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    setup(&mut db, "reel");
+    fs::write(root.join("1.mp4"), b"proxy").unwrap();
     fs::create_dir(root.join("sounds")).unwrap();
     let wav = root.join("sounds/effect.wav");
     fs::write(&wav, crate::sound::voice::fixture(30)).unwrap();
@@ -346,7 +349,7 @@ fn preview_identity_tracks_director_and_sound_changes() {
         source: "one".into(),
     };
     let slug = || {
-        PreviewInputs::read(root, &plan)
+        PreviewInputs::read(&db, root, &plan)
             .unwrap()
             .slug(1, &request, &plan)
             .unwrap()
@@ -359,6 +362,9 @@ fn preview_identity_tracks_director_and_sound_changes() {
     let b = slug();
     assert_ne!(b, a);
     assert_eq!(b, slug());
+    fs::write(root.join("1.mp4"), b"other").unwrap();
+    assert_ne!(slug(), b);
+    fs::write(root.join("1.mp4"), b"proxy").unwrap();
     fs::write(&wav, crate::sound::voice::fixture(60)).unwrap();
     assert_ne!(slug(), b);
 }
