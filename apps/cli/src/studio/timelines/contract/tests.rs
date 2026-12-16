@@ -20,6 +20,35 @@ fn options(root: &Path, args: &[&str]) -> EditPlan {
     edit
 }
 
+#[test]
+fn source_specific_options_are_never_ignored() {
+    let parse = |args: &[&str]| {
+        Cli::try_parse_from(
+            ["cinebase", "edit-plan", "cache"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+    };
+    for flag in ["--music", "--masters"] {
+        assert!(parse(&["--plan", "plan.json", flag, "missing"]).is_err());
+        assert!(parse(&[flag, "missing", "--project", "1", "--version", "2"]).is_err());
+    }
+    for flag in ["--plan", "--cut"] {
+        assert!(parse(&[flag, "file", "--version", "2"]).is_err());
+    }
+    assert!(
+        parse(&[
+            "--cut",
+            "bundle",
+            "--music",
+            "bed.wav",
+            "--masters",
+            "originals"
+        ])
+        .is_ok()
+    );
+}
+
 fn legacy() -> Value {
     json!({"version":1,"name":"Flash",
         "shots":[{"asset":1,"start_ms":100,"frames":60,"focus_x":0.2,

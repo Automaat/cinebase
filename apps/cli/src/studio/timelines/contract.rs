@@ -21,7 +21,7 @@ pub struct EditPlan {
     /// Studio project ID, paired with the saved timeline version
     #[arg(long, requires = "version")]
     project: Option<i64>,
-    #[arg(long, requires = "project")]
+    #[arg(long, requires = "project", conflicts_with_all = ["cut", "plan"])]
     version: Option<i64>,
     /// Private rendered bundle
     #[arg(long)]
@@ -30,10 +30,10 @@ pub struct EditPlan {
     #[arg(long)]
     plan: Option<PathBuf>,
     /// Original CLI music bed
-    #[arg(long, requires = "cut")]
+    #[arg(long, requires = "cut", conflicts_with_all = ["project", "plan"])]
     music: Option<PathBuf>,
     /// Directory of ID.mp4 files for a cut rendered from masters
-    #[arg(long, requires = "cut")]
+    #[arg(long, requires = "cut", conflicts_with_all = ["project", "plan"])]
     masters: Option<PathBuf>,
     /// Fail if the plan or inputs changed
     #[arg(long)]
