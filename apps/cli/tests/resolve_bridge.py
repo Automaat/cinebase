@@ -7,6 +7,7 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
 root = Path(sys.argv[1])
@@ -71,6 +72,14 @@ def offline_checks():
         assert report["scripting_module"] == "found"
         assert report["live_connection"] == "unverified"
         assert not result.stderr and str(root) not in result.stdout
+        with TemporaryDirectory(dir=root) as directory:
+            blocked = Path(directory)
+            blocked.chmod(0)
+            try:
+                with patch.object(sys, "path", [directory, str(root)]):
+                    assert bridge["diagnose"]()["scripting_module"] == "found"
+            finally:
+                blocked.chmod(0o700)
     finally:
         manifest.write_bytes(original)
         stem.write_bytes(audio)
@@ -119,6 +128,9 @@ with (
     }
     installed.side_effect = lambda path: path.name == "ResolveMCP"
     assert bridge["diagnose"]()["native_mcp"] == "found"
+    assert bridge["diagnose"]()["resolve"] == "not found"
+    installed.side_effect = PermissionError("private-install")
+    assert bridge["diagnose"]()["native_mcp"] == "not found"
     assert bridge["diagnose"]()["resolve"] == "not found"
 
 

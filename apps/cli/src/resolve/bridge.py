@@ -28,12 +28,19 @@ def diagnose():
     else:
         app = mcp = None
 
+    def is_file(path):
+        try:
+            return path.is_file()
+        except OSError:
+            # Before Python 3.14 an inaccessible directory can abort the scan.
+            return False
+
     def executable(path):
         if path is None:
             return "unknown layout"
-        return "found" if path.is_file() and os.access(path, os.X_OK) else "not found"
+        return "found" if is_file(path) and os.access(path, os.X_OK) else "not found"
 
-    module = any((Path(p) / "DaVinciResolveScript.py").is_file() for p in sys.path)
+    module = any(is_file(Path(p) / "DaVinciResolveScript.py") for p in sys.path)
     return {
         "resolve": executable(app),
         "scripting_module": "found" if module else "not found",
