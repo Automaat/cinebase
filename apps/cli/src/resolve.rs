@@ -47,6 +47,8 @@ struct Media {
     fps: Option<String>,
     timecode: Option<String>,
     duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    indexed_duration_ms: Option<u64>,
     day: Option<i64>,
     event: Option<i64>,
 }
@@ -205,6 +207,7 @@ fn retimed(dir: &Path, index: usize, shot: &Shot, original: &Media) -> Result<Me
         fps: Some("30/1".into()),
         timecode: None,
         duration_ms: None,
+        indexed_duration_ms: None,
         day: original.day,
         event: original.event,
     })
@@ -315,6 +318,7 @@ impl Export {
                     fps: info.fps,
                     timecode: info.timecode,
                     duration_ms: info.duration_ms,
+                    indexed_duration_ms: Some(duration),
                     day,
                     event,
                 },
@@ -335,6 +339,7 @@ impl Export {
                         fps: None,
                         timecode: None,
                         duration_ms: None,
+                        indexed_duration_ms: None,
                         day,
                         event,
                     },

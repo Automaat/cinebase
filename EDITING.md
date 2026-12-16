@@ -186,12 +186,29 @@ python3 /private/finish-v02/resolve.py
 - Supply the same `--music` file used for a CLI render. The plan does not record that argument. Studio music and vlog revisions use the track named in their sidecar. Check the returned `music` flag. The four stereo 48 kHz stems start at frame zero and run for the whole cut, including silent tracks. Dialogue includes speech and voice-over. Ambience includes other camera audio and looping beds. FX includes one-shots and shutter sounds. Each stem uses its own limiter. Recheck master loudness against the original `mix.wav`.
 - Both new OTIO files use 30 fps, source trims with the remaining media available as handles, shot markers and four audio tracks. The original cut still contains the baked reference OTIOs and mix. Use these if the editor cannot import source trims, effects or metadata. Keep relative files beside their timeline.
 
-Running `resolve.py` without arguments checks the bundle and exact sample counts offline. To try the bridge, install Resolve Studio and Python 3.11 or newer. In Resolve preferences, enable local external scripting only. Follow the installed Developer/Scripting README for `RESOLVE_SCRIPT_API`, `RESOLVE_SCRIPT_LIB` and the Modules directory on `PYTHONPATH`. Use a separate test library and synthetic media first. Close every project and stay in Project Manager. Run one command, inspect the new project, then close it before starting the other orientation.
+#### Offline checks
+
+Run `python3 /private/finish-v02/resolve.py` without arguments to verify dimensions, cut positions, camera trims, audio ranges, file hashes and exact stem sample counts. A failure exits nonzero with a path-free message. Re-export from the original edit after correcting the source. Never edit hashes to force a pass.
+
+Run `python3 /private/finish-v02/resolve.py --diagnose` to check local prerequisites separately, even with no bundle mounted. From a source checkout use `python3 apps/cli/src/resolve/bridge.py --diagnose`. Neither mode imports the SDK, starts a process or contacts Resolve.
+
+- `resolve` and `native_mcp` check for the Resolve and ResolveMCP executables in the standard macOS, Windows or Linux installation. A custom installation can report `not found`. Check the installed Studio build and its Developer documentation for native MCP support. A third-party wrapper does not count.
+- `scripting_module` looks for `DaVinciResolveScript.py` on this interpreter's search path. Follow the installed Developer/Scripting README for `RESOLVE_SCRIPT_API`, `RESOLVE_SCRIPT_LIB` and the Modules directory on `PYTHONPATH`.
+- `found` confirms file presence only. Edition, licensing, imports, permissions and connectivity remain untested. `live_connection` stays `unverified` even when all files are present.
+
+#### Isolated Studio trial (deferred to #91)
+
+1. Use Python 3.11 or newer and a disposable local project library with no private media. Prepare two synthetic camera clips with distinct framing and a visible sync mark paired with a tone. Put a finished JPEG between them. Export this cut and keep both matching preview MP4s and the mix for comparison. Record the expected shot boundaries, tone frame and final frame.
+2. Enable local external scripting only. Close every project and stay in Project Manager. Run the vertical command first. Inspect the new project, close it, then repeat with landscape.
 
 ```sh
-python3 /private/finish-v02/resolve.py --create-new landscape
 python3 /private/finish-v02/resolve.py --create-new vertical
+python3 /private/finish-v02/resolve.py --create-new landscape
 ```
+
+3. Verify 30 fps, upright 2160 × 3840 portrait and 3840 × 2160 landscape. Step across both cuts and the final frame. Compare the camera crops, focus and full still against each preview. Solo all four stems in turn and check the tone against the visible mark and reference mix.
+4. With a known synthetic Log chart and its matching transform, compare the scopes and preview before and after the transform. Check for a missing or doubled transform and confirm the finished JPEG stays ungraded.
+5. In the disposable project only, configure a local MCP client with the installed vendor ResolveMCP executable per its documentation. Initialize and list tools. Use an advertised read-only query to confirm the active test timeline and dimensions. Skip script execution and write tools. If unavailable, record MCP as unverified. Disconnect and restore the original scripting preference. Record only build, orientation and pass/fail or unverified per check on #91. Keep paths, project names, media and logs local.
 
 - Each invocation creates a uniquely named project and checks its identity before changes. Avoid switching projects during import. A rejected operation stops the script and can leave an incomplete new project. It never loads, deletes or retries an existing project.
 - Compare the 3840 × 2160 or 2160 × 3840 timeline with the corresponding preview. Check frame zero, every cut, final frame, source handles, proxy links, audio sync and visible crop. Disable proxies for 4K output and confirm Resolve uses the NAS originals. Source and still resolution limit detail.
