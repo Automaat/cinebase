@@ -103,6 +103,11 @@ connection is involved. Keep titles and other free text safe to display.
   the optional bed. Provide the original `--music FILE` for CLI cuts and
   `--masters DIR` for cuts made from originals. Studio beds are rebuilt
   locally. Keep the matching proxies, JPEGs, LUTs, fonts and atlas.
+  Supply regular files for cached media, ID.mp4 masters and music.
+  Rendering, plan inspection and Resolve handoff reject symbolic links
+  for those files. Copy linked media into the private input directory.
+  Saved color gains remain usable after the reference JPEG changes.
+  A pending match still needs the original JPEG revision.
 - `captions` contains ordered output ranges and text. Reviewed cues take
   precedence over saved speech. `overlays` lists clipped output ranges
   with `kind` equal to `opening`, `route` or `graphic`. Opening and
@@ -117,6 +122,8 @@ New renders keep `edit.json` and a private `revision.json` side by side.
 The latter pins the edit, input hashes, rendering mode and speech cues.
 Keep the entire directory. Legacy bundles without a revision use current
 inputs on first read. Their previous media bytes cannot be verified.
+New locked kits carry their opening identity and timeline version.
+Older kits need their original timeline history to check for an opening.
 To change an edit, save a new standalone version-1 file or Studio revision.
 
 ## Speed curves and timelapse

@@ -192,6 +192,12 @@ impl Render {
     }
 
     pub(crate) fn validate_sources(&self, db: &Catalog, plan: &Plan) -> Result<()> {
+        if let Some(bed) = &self.music {
+            ensure!(
+                bed.symlink_metadata()?.is_file(),
+                "expected regular music file"
+            );
+        }
         let mut checked = std::collections::HashSet::new();
         for id in plan
             .shots
@@ -207,9 +213,11 @@ impl Render {
                 continue;
             }
             let path = self.source(id);
+            let metadata = path.symlink_metadata()?;
+            ensure!(metadata.is_file(), "expected regular video input for {id}");
             if self.masters.is_some() {
                 ensure!(
-                    path.metadata()?.len() == item.bytes as u64,
+                    metadata.len() == item.bytes as u64,
                     "original size mismatch for {id}"
                 );
             }

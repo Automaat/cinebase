@@ -68,12 +68,7 @@ fn project(db: &Catalog, id: i64, version: i64) -> Result<Document> {
 }
 
 pub(crate) fn kit_opening(db: &Catalog, dir: &Path) -> Result<bool> {
-    let Some((id, version, source)) = super::kit::identity(dir)? else {
-        return Ok(false);
-    };
-    let doc = project(db, id, version)?;
-    ensure!(doc.source == source, "stale kit");
-    Ok(doc.opening.is_some())
+    Ok(super::kit::identity(db, dir)?.is_some_and(|(_, doc)| doc.opening.is_some()))
 }
 
 fn overlays(doc: &Document, frames: u32) -> Result<Vec<Value>> {
@@ -140,10 +135,9 @@ impl EditPlan {
             if graphic.is_some() {
                 ensure!(!dir.join("graphics.json").try_exists()?, "nested graphic");
             }
-            if let Some((id, version, source)) = super::kit::identity(dir)? {
-                doc = project(db, id, version)?;
-                ensure!(doc.source == source, "stale kit");
-                studio = Some(json!({"project":id,"version":version,"source":source}));
+            if let Some((id, snapshot)) = super::kit::identity(db, dir)? {
+                doc = snapshot;
+                studio = Some(json!({"project":id,"version":doc.version,"source":doc.source}));
             } else {
                 doc.opening = optional(&dir.join("opening.json"))?;
             }

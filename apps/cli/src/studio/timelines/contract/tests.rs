@@ -125,6 +125,99 @@ fn legacy_cut_and_graphics_keep_reviewed_cues_and_reject_stale_inputs() -> Resul
 }
 
 #[test]
+fn kits_use_saved_opening_and_legacy_project_clock() -> Result<()> {
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    let id = setup(&mut db, "reel");
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::write(root.join("1.mp4"), b"proxy")?;
+    fs::write(root.join("edit.json"), legacy().to_string())?;
+    let saved = write(&db, id, json!({"plan":legacy()})).unwrap();
+    let mut seal = json!({"version_id":3,"project":id,"version":3,"source":saved["source"],
+        "edit":revision::hash(&root.join("edit.json"))?,"vertical":"v","landscape":"h","private_scene":false});
+    let file = root.join("kit.json");
+    fs::write(&file, seal.to_string())?;
+    let cmd = options(root, &["--cut", root.to_str().unwrap()]);
+    assert_eq!(cmd.run(&db)?["studio"]["version"], saved["version"]);
+    seal["project"] = json!(999);
+    seal["timeline_version"] = saved["version"].clone();
+    fs::write(&file, seal.to_string())?;
+    assert!(!revision::composited(&db, root)?);
+    assert_eq!(cmd.run(&db)?["studio"]["project"], 999);
+    seal["opening_digest"] = json!("lost");
+    fs::write(&file, seal.to_string())?;
+    assert!(cmd.run(&db).is_err());
+    assert!(revision::composited(&db, root).is_err());
+    Ok(())
+}
+
+#[test]
+fn measured_gains_survive_a_changed_reference() -> Result<()> {
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    setup(&mut db, "reel");
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::write(root.join("1.mp4"), b"proxy")?;
+    let file = root.join("plan.json");
+    let cmd = options(root, &["--plan", file.to_str().unwrap()]);
+    let mut value = legacy();
+    value["shots"][0]["finish"] = json!({"settings":{"profile":"unknown","gamut":"unknown","look":"native","target":{"jpeg":{"id":4,"revision":"two"}},"stabilize":false,"portrait":false},"curve":[],"gains":[1,1,1]});
+    fs::write(&file, value.to_string())?;
+    let prior = cmd.run(&db)?;
+    photo(&mut db, "b.jpg", "changed");
+    assert_eq!(prior, cmd.run(&db)?);
+    value["shots"][0]["finish"]["gains"] = Value::Null;
+    fs::write(&file, value.to_string())?;
+    assert!(cmd.run(&db).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_media_fails_before_probe() -> Result<()> {
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    setup(&mut db, "reel");
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let plan: Plan = serde_json::from_value(legacy())?;
+    let linked = root.join("1.mp4");
+    fs::write(root.join("file"), b"fixture")?;
+    std::os::unix::fs::symlink(root.join("file"), &linked)?;
+    let mut render = crate::render::Render {
+        plan: PathBuf::new(),
+        cache: root.to_owned(),
+        output: PathBuf::new(),
+        masters: None,
+        font: None,
+        face: 0,
+        music: None,
+        luts: None,
+        finish: false,
+        hd: false,
+    };
+    for masters in [None, Some(root.to_owned())] {
+        render.masters = masters;
+        assert!(
+            render
+                .validate_sources(&db, &plan)
+                .unwrap_err()
+                .to_string()
+                .contains("expected regular video input")
+        );
+    }
+    render.music = Some(linked);
+    assert!(
+        render
+            .validate_sources(&db, &plan)
+            .unwrap_err()
+            .to_string()
+            .contains("expected regular music file")
+    );
+    assert!(revision::bed(root, root, root, &plan, 105, render.music.as_deref()).is_err());
+    Ok(())
+}
+
+#[test]
 fn reject_unsupported_effects_versions_ranges_and_links() -> Result<()> {
     let mut db = Catalog::open(":memory:".as_ref())?;
     setup(&mut db, "reel");

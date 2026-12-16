@@ -64,6 +64,8 @@ struct Seal {
     version_id: u32,
     #[serde(default)]
     timeline_version: Option<i64>,
+    #[serde(default)]
+    opening_digest: Option<String>,
     project: i64,
     version: i64,
     source: String,
@@ -83,7 +85,7 @@ fn hash(path: &FsPath) -> Result<String> {
     Ok(format!("{:x}", sha.finalize()))
 }
 
-pub(super) fn identity(dir: &FsPath) -> Result<Option<(i64, i64, String)>> {
+pub(super) fn identity(db: &Catalog, dir: &FsPath) -> Result<Option<(i64, Document)>> {
     let Some(seal) = crate::revision::optional::<Seal>(&dir.join("kit.json"))? else {
         return Ok(None);
     };
@@ -91,11 +93,27 @@ pub(super) fn identity(dir: &FsPath) -> Result<Option<(i64, i64, String)>> {
         seal.version_id == VERSION && seal.edit == hash(&dir.join("edit.json"))?,
         "stale kit"
     );
-    Ok(Some((
-        seal.project,
-        seal.timeline_version.unwrap_or(seal.version),
-        seal.source,
-    )))
+    let doc = if let Some(version) = seal.timeline_version {
+        let opening: Option<super::Design> = crate::revision::optional(&dir.join("opening.json"))?;
+        ensure!(
+            opening.as_ref().map(crate::revision::digest).transpose()? == seal.opening_digest,
+            "missing or stale kit opening"
+        );
+        Document {
+            version,
+            source: seal.source,
+            opening,
+            ..Default::default()
+        }
+    } else {
+        let raw = db
+            .timeline_at_project_version(seal.project, seal.version)?
+            .ok_or_else(|| anyhow::anyhow!("missing legacy kit timeline"))?;
+        let doc: Document = serde_json::from_str(&raw)?;
+        ensure!(doc.source == seal.source, "stale legacy kit");
+        doc
+    };
+    Ok(Some((seal.project, doc)))
 }
 
 fn current(db: &Catalog, id: i64, revision: &Preview) -> Check<(Document, u32)> {
@@ -136,7 +154,7 @@ pub(super) fn seal(
 ) -> Result<()> {
     let (doc, frames) = current(db, project, revision).map_err(anyhow::Error::msg)?;
     let mut private_scene = false;
-    if let Some(design) = doc.opening {
+    if let Some(design) = &doc.opening {
         let plan = doc
             .plan
             .as_ref()
@@ -153,6 +171,11 @@ pub(super) fn seal(
     let seal = Seal {
         version_id: VERSION,
         timeline_version: Some(doc.version),
+        opening_digest: doc
+            .opening
+            .as_ref()
+            .map(crate::revision::digest)
+            .transpose()?,
         project,
         version: revision.version,
         source: revision.source.clone(),

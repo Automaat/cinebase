@@ -113,7 +113,9 @@ impl Inputs {
         let targets = plan
             .shots
             .iter()
-            .filter_map(|s| match &s.finish.as_ref()?.settings.target {
+            .filter_map(|s| s.finish.as_ref())
+            .filter(|finish| finish.gains.is_none())
+            .filter_map(|finish| match &finish.settings.target {
                 Target::Jpeg { id, .. } => Some(*id),
                 _ => None,
             });

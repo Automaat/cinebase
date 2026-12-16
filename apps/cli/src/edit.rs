@@ -223,7 +223,9 @@ impl Plan {
             if let Some(finish) = &s.finish {
                 ensure!(!photo, "finishing requires video");
                 finish.validate(&s.look)?;
-                if let crate::finishing::Target::Jpeg { id, revision } = &finish.settings.target {
+                if finish.gains.is_none()
+                    && let crate::finishing::Target::Jpeg { id, revision } = &finish.settings.target
+                {
                     ensure!(
                         db.get(*id)?.kind == "photo"
                             && &db.export_digest(*id)? == revision
