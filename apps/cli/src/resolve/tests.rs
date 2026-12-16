@@ -54,15 +54,26 @@ fn isolated_handoff() -> Result<()> {
             "10:00:00:00",
         ])
         .arg(&source))?;
+    run(ffmpeg()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=90x160:r=30:d=2",
+            "-c:v",
+            "mpeg4",
+        ])
+        .arg(card.join("B.mp4")))?;
     let mut entries = cinebase_catalog::scan(&card)?;
     cinebase_catalog::probe_entries(&card, &mut entries)?;
     let mut db = Catalog::open(&root.join("test.sqlite"))?;
     db.import("trip", &entries)?;
     db.replace_moments(1, "test", &[moment(3000)])?;
+    db.replace_moments(2, "test", &[moment(2000)])?;
     fs::copy(&source, root.join("1.mp4"))?;
     let stage = root.join("finishes");
     fs::create_dir(&stage)?;
-    let jpg = stage.join("2.jpg");
+    let jpg = stage.join("3.jpg");
     image::RgbImage::new(48, 24).save(&jpg)?;
     let jpeg = fs::read(&jpg)?;
     let hash = digest(&jpg)?;
@@ -81,7 +92,7 @@ fn isolated_handoff() -> Result<()> {
             model: "test",
         },
     )?;
-    assert_eq!(id, 2);
+    assert_eq!(id, 3);
     let trip = db.save_trip(
         &serde_json::from_value(json!({"name":"Test","offset":0,"collections":["trip"]}))?,
         None,
@@ -97,7 +108,8 @@ fn isolated_handoff() -> Result<()> {
         serde_json::to_vec(&json!({
             "version":1,"name":"Flash",
             "shots":[{"asset":1,"start_ms":500,"frames":60,"exposure":1,"focus_x":0.8,"title":"Sky"},
-                     {"asset":2,"start_ms":0,"frames":30,"fit":true,"jpeg_digest":hash,"reveal":{"full":true,"shutter":true}}],
+                     {"asset":3,"start_ms":0,"frames":30,"fit":true,"jpeg_digest":hash,"reveal":{"full":true,"shutter":true}},
+                     {"asset":2,"start_ms":500,"frames":30}],
             "audio":[{"asset":1,"start_ms":500,"at_frame":0,"frames":60,"speech":true},
                      {"asset":1,"start_ms":1000,"at_frame":30,"frames":30}]
         }))?,
@@ -136,12 +148,12 @@ fn isolated_handoff() -> Result<()> {
             .run(&db)
             .unwrap_err()
             .to_string()
-            .contains("finishes/2.jpg")
+            .contains("finishes/3.jpg")
     );
     assert!(!export.output.exists());
     fs::write(&jpg, &jpeg)?;
     let result = export.run(&db)?;
-    assert_eq!(result["frames"], 90);
+    assert_eq!(result["frames"], 120);
     let dir = &export.output;
     for name in ["vertical.otio", "landscape.otio", "mix.wav"] {
         assert_eq!(fs::read(cut.join(name))?, b"original");
@@ -179,6 +191,7 @@ fn isolated_handoff() -> Result<()> {
                 .ends_with("A%20%231.mp4")
         );
         assert_eq!(tracks[0]["children"][1]["metadata"]["cinebase"]["at"], 60);
+        assert_eq!(tracks[0]["children"][2]["metadata"]["cinebase"]["at"], 90);
     }
     for (stem, at) in [("Dialogue", 15), ("Ambience", 30), ("Music", 0), ("FX", 60)] {
         let samples = ffmpeg()
@@ -186,7 +199,7 @@ fn isolated_handoff() -> Result<()> {
             .arg(dir.join(format!("{stem}.wav")))
             .args(["-ac", "1", "-f", "s16le", "pipe:1"])
             .output()?;
-        assert_eq!(samples.stdout.len(), 90 * 1600 * 2);
+        assert_eq!(samples.stdout.len(), 120 * 1600 * 2);
         let first = samples
             .stdout
             .as_chunks::<2>()
@@ -253,14 +266,14 @@ fn retimed_handoff(db: &Catalog, export: &Export, source: &Path) -> Result<()> {
         music: export.music.clone(),
         luts: None,
     };
-    assert_eq!(timed.run(db)?["frames"], 105);
+    assert_eq!(timed.run(db)?["frames"], 135);
     render::check_frames(&output.join("retimed-0.mov"), 75)?;
     let plan: Plan = serde_json::from_value(doc)?;
     render::mix_bus(
         &plan,
         root,
         &root.join("mix.wav"),
-        105,
+        135,
         Bus::Mix,
         export.music.as_deref(),
         |_| source.to_owned(),
@@ -271,7 +284,7 @@ fn retimed_handoff(db: &Catalog, export: &Export, source: &Path) -> Result<()> {
             .arg(path)
             .args(["-ac", "1", "-f", "s16le", "pipe:1"])
             .output()?;
-        assert_eq!(out.stdout.len(), 105 * 1600 * 2);
+        assert_eq!(out.stdout.len(), 135 * 1600 * 2);
         Ok(out
             .stdout
             .as_chunks::<2>()

@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import json
+import os
 import re
+import sys
 import uuid
 import wave
 from datetime import date, timedelta
@@ -13,9 +15,40 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
+def diagnose():
+    if sys.platform == "darwin":
+        base = Path("/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents")
+        app, mcp = base / "MacOS/Resolve", base / "Applications/ResolveMCP"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        base /= "Blackmagic Design/DaVinci Resolve"
+        app, mcp = base / "Resolve.exe", base / "ResolveMCP.exe"
+    elif sys.platform.startswith("linux"):
+        app, mcp = Path("/opt/resolve/bin/resolve"), Path("/opt/resolve/bin/ResolveMCP")
+    else:
+        app = mcp = None
+
+    def executable(path):
+        if path is None:
+            return "unknown layout"
+        return "found" if path.is_file() and os.access(path, os.X_OK) else "not found"
+
+    module = any((Path(p) / "DaVinciResolveScript.py").is_file() for p in sys.path)
+    return {
+        "resolve": executable(app),
+        "scripting_module": "found" if module else "not found",
+        "native_mcp": executable(mcp),
+        "live_connection": "unverified",
+    }
+
+
+class CheckError(RuntimeError):
+    """Only fixed, path-free messages may be shown by preflight."""
+
+
 def require(ok, message):
     if not ok:
-        raise RuntimeError(message)
+        raise CheckError(message)
     return ok
 
 
@@ -25,30 +58,70 @@ def play_frames(shot):
     spans = shot["speed"]
     require(
         sum(span["source"] for span in spans) == shot["frames"]
-        and all(span["output"] > 0 and span["source"] > 0 for span in spans),
+        and all(
+            type(span[key]) is int and span[key] > 0
+            for span in spans
+            for key in ("source", "output")
+        ),
         "Bad speed curve",
     )
     return sum(span["output"] for span in spans)
 
 
+def check_range(segment, media):
+    start, frames = segment["start_ms"], segment["frames"]
+    require(
+        type(start) is int and start >= 0 and type(frames) is int and frames > 0,
+        "Bad range",
+    )
+    if media["fps"] is None:
+        require(start == 0, "Bad still offset")
+        return
+    require(Fraction(media["fps"]) > 0, "Bad camera rate")
+    # Match the half-frame rounding allowance in edit::check_range.
+    require(
+        frames * 1000 <= (media["duration_ms"] - start) * 30 + 500,
+        "Selection exceeds camera duration",
+    )
+
+
 def check(root):
     data = json.loads((root / "handoff.json").read_text(encoding="utf-8"))
     require(data["version"] == 1 and data["fps"] == 30, "Unsupported handoff")
+    require(
+        data["formats"] == {"vertical": [2160, 3840], "landscape": [3840, 2160]},
+        "Bad timeline dimensions",
+    )
     require(data["tracks"] == ["Dialogue", "Ambience", "FX", "Music"], "Bad tracks")
     files = set()
     for media in data["media"].values():
         files.add(media["path"])
         if media["proxy"]:
             files.add(media["proxy"])
-    at = 0
-    for entry in data["shots"]:
+    at = source_frames = 0
+    for index, entry in enumerate(data["shots"]):
         shot = entry["shot"]
-        require(entry["media"] in data["media"] and entry["at"] == at, "Bad cut")
-        require(shot["frames"] > 0 and shot["start_ms"] >= 0, "Bad range")
+        key = str(shot["asset"]) + ("-full" if shot.get("jpeg_digest") else "")
+        check_range(shot, data["media"][key])
+        if shot.get("speed"):
+            key = f"retimed-{index}"
+        require(
+            entry["media"] == key and key in data["media"] and entry["at"] == at,
+            "Bad cut",
+        )
+        source_frames += shot["frames"]
         at += play_frames(shot)
         if entry["lut"]:
             files.add(entry["lut"])
     require(at == data["frames"] and at > 0, "Timeline length mismatch")
+    for segment in data["audio"]:
+        media = data["media"][str(segment["asset"])]
+        check_range(segment, media)
+        require(
+            media["fps"]
+            and 0 <= segment["at_frame"] <= source_frames - segment["frames"],
+            "Bad audio range",
+        )
     files.update(name + ".wav" for name in data["tracks"])
     if data["captions"]:
         files.add("speech.srt")
@@ -224,10 +297,34 @@ def create(resolve, root, data, orientation):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--create-new", choices=["vertical", "landscape"])
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--diagnose", action="store_true", help="Inspect local files only"
+    )
+    mode.add_argument("--create-new", choices=["vertical", "landscape"])
     args = parser.parse_args()
-    data = check(ROOT)
+    try:
+        if args.diagnose:
+            print(json.dumps(diagnose()))
+            return
+        data = check(ROOT)
+    except CheckError as error:
+        raise SystemExit(f"Offline check failed. {error}") from None
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        LookupError,
+        AttributeError,
+        ArithmeticError,
+        EOFError,
+        RuntimeError,
+        wave.Error,
+    ):
+        raise SystemExit(
+            "Offline check failed. Invalid or unreadable handoff."
+        ) from None
     if not args.create_new:
         print("Offline checks passed. Resolve was not contacted.")
         return

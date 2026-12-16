@@ -1,13 +1,102 @@
 """Exercise the generated bridge with synthetic media and an in-memory SDK."""
 
+import hashlib
+import json
 import runpy
+import subprocess
 import sys
+import wave
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 root = Path(sys.argv[1])
 bridge = runpy.run_path(str(root / "resolve.py"))
 data = bridge["check"](root)
+
+
+def preflight():
+    result = subprocess.run(
+        [sys.executable, "-B", root / "resolve.py"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert str(root.parent) not in result.stderr + result.stdout
+    assert "Traceback" not in result.stderr
+    return result
+
+
+def offline_checks():
+    sdk = root / "DaVinciResolveScript.py"
+    sdk.write_text("raise AssertionError('SDK imported')", encoding="utf-8")
+    manifest = root / "handoff.json"
+    original = manifest.read_bytes()
+    stem = root / "Dialogue.wav"
+    audio = stem.read_bytes()
+    try:
+        assert preflight().returncode == 0
+        assert data["formats"]["vertical"] == [2160, 3840]
+        assert data["media"]["3-full"]["path"] == "still-3-full.png"
+        for path, field, value, reason in [
+            (data["shots"][2], "at", 1, "Bad cut"),
+            (data["shots"][2], "media", "1", "Bad cut"),
+            (data["shots"][2]["shot"], "start_ms", 1900, "camera duration"),
+            (data["audio"][0], "at_frame", 119, "Bad audio range"),
+            (data["formats"], "vertical", [3840, 2160], "dimensions"),
+            (data["media"]["2"], "path", "private-missing.mp4", "Missing checksum"),
+        ]:
+            previous = path[field]
+            path[field] = value
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            path[field] = previous
+            result = preflight()
+            assert result.returncode and reason in result.stderr
+            assert "private-missing" not in result.stderr
+
+        with wave.open(str(stem), "wb") as wav:
+            wav.setparams((2, 2, 48000, 0, "NONE", "NONE"))
+            wav.writeframes(bytes((data["frames"] - 1) * 1600 * 4))
+        invalid = json.loads(original)
+        invalid["sha256"][stem.name] = hashlib.sha256(stem.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(invalid), encoding="utf-8")
+        result = preflight()
+        assert result.returncode and "Stem length" in result.stderr
+
+        manifest.unlink()
+        assert preflight().returncode
+        result = subprocess.run(
+            [sys.executable, "-B", root / "resolve.py", "--diagnose"],
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+        report = json.loads(result.stdout)
+        assert report["scripting_module"] == "found"
+        assert report["live_connection"] == "unverified"
+        assert not result.stderr and str(root) not in result.stdout
+    finally:
+        manifest.write_bytes(original)
+        stem.write_bytes(audio)
+        sdk.unlink()
+
+
+offline_checks()
+with (
+    patch.object(sys, "platform", "darwin"),
+    patch.object(sys, "path", []),
+    patch("os.access", return_value=True),
+    patch.object(Path, "is_file", autospec=True) as installed,
+):
+    installed.side_effect = lambda path: path.name == "Resolve"
+    assert bridge["diagnose"]() == {
+        "resolve": "found",
+        "scripting_module": "not found",
+        "native_mcp": "not found",
+        "live_connection": "unverified",
+    }
+    installed.side_effect = lambda path: path.name == "ResolveMCP"
+    assert bridge["diagnose"]()["native_mcp"] == "found"
+    assert bridge["diagnose"]()["resolve"] == "not found"
 
 
 def import_cut(manager, orientation):
@@ -67,12 +156,15 @@ def exercise(orientation):
     assert import_cut(manager, orientation).startswith("Cinebase-")
     assert settings["timelineFrameRate"] == "30"
     assert int(settings["timelineResolutionWidth"]) == data["formats"][orientation][0]
-    assert len(clips) == 6
+    assert len(clips) == 7
     assert clips[0].SetCDL.call_args.args[0]["Slope"] == "2.0 2.0 2.0"
     assert clips[1].SetProperty.call_args == call("Scaling", 2)
     assert source.LinkProxyMedia.call_count == 1
-    duration = data["frames"] - 30
+    duration = data["frames"] - 60
     assert timeline.AddMarker.call_args_list[1].args[0] == duration
+    assert timeline.AddMarker.call_args_list[2].args[0] == duration + 30
+    assert clips[2].GetStart() == 108000 + duration + 30
+    assert clips[2].GetDuration() == 30
     request = pool.AppendToTimeline.call_args_list[0].args[0][0]
     assert request["startFrame"] == (0 if data["shots"][0]["shot"].get("speed") else 15)
     assert request["endFrame"] - request["startFrame"] == duration
