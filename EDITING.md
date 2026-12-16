@@ -110,7 +110,7 @@ connection is involved. Keep titles and other free text safe to display.
   A pending match still needs the original JPEG revision.
 - `captions` contains ordered output ranges and text. Reviewed cues take
   precedence over saved speech. `overlays` lists clipped output ranges
-  with `kind` equal to `opening`, `route` or `graphic`. Opening and
+  with `kind` equal to `opening`, `route`, `graphic` or `remotion`. Opening and
   graphic designs use a font key. Route revisions are opaque. Resolve
   the geometry only inside trusted Studio code. A graphic cut needs its
   original bundle under the cache. Use a Studio snapshot for intended
@@ -239,6 +239,50 @@ Studio lists the most recently rendered cuts first. It opens cuts of at least on
 Preserve the entire output folder. Each OTIO file links to individual rendered shots by relative path and one stereo `mix.wav`. Reorder or trim these shots in an editor. Their crop, text, motion and look are baked in. For new source handles or separate sound changes, edit the plan and render another revision.
 
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
+
+### Optional Remotion layer
+
+Ordinary renders, plan inspection and Resolve export work without Node.
+For an animated progress bar, build Cinebase from this checkout and keep
+the checkout available. Run setup online once per checkout or lockfile
+change. It installs the pinned Node dependencies and Chrome Headless
+Shell. Review the Remotion license for your use before rendering.
+
+```sh
+mise run remotion-setup
+mise run remotion-check
+mise exec node@24.22.2 -- cinebase render /private/plan.json /private/cache /private/cut --remotion /private/bar.json
+cinebase edit-plan /private/cache --cut /private/cut
+```
+
+Save this example as `bar.json` for a cut of at least 60 frames.
+
+```json
+{"composition":"Progress","color":"amber","start":15,"end":60}
+```
+
+- Use `amber` or `white`. The bar grows from frame 15 through frame 59
+  and disappears at 60. Choose 1–300 frames within the Rust schedule
+  after retiming. The input must be a regular JSON file up to 4096 bytes.
+  The renderer accepts only this built-in design and no media, code or URLs.
+- Rendering runs offline. Remotion serves its local bundle to a headless
+  browser. Its props contain the design, dimensions, fps and span length.
+  No catalog, footage, titles or sound go to the browser. The four passes
+  run sequentially with one render worker and a 330-second limit per pass.
+  A missing renderer or failed pass stops the render before publication.
+- Keep all four transparent ProRes 4444 files with the private revision.
+  Each orientation has a preview layer (720p or `--hd`) and a 4K layer
+  for Resolve. Only the active span occupies disk. FFmpeg composites the
+  preview once. The preview OTIO places the layer above clean shot files.
+  The version-2 plan reports the design, output range and layer digest.
+  Start from the original plan for changes. Applying Studio music or
+  graphics to this cut and rendering its `edit.json` again are unsupported.
+- Export the cut normally using the command below. Resolve OTIO and
+  the scripting bridge place the matching 4K file on V2 above editable
+  V1 media. Move or disable the layer as a clip. To change the animation,
+  render a new revision. Check straight alpha, first and last active frames
+  and orientation during the live Studio trial. Offline tests cover the
+  files and simulated SDK calls only.
 
 ### Private Resolve Studio handoff
 

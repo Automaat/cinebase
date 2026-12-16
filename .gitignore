@@ -1,4 +1,5 @@
 /target/
+/apps/remotion/node_modules/
 .mise.local.toml
 mise.local.toml
 .env

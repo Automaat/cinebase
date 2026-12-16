@@ -427,9 +427,18 @@ impl Export {
             }
             shots.push(json!({"media":item,"at":at,"shot":shot,"lut":grade}));
         }
-        let formats = [("vertical", [2160, 3840]), ("landscape", [3840, 2160])];
+        let formats = crate::remotion::FORMATS;
+        let overlay = revision.as_ref().and_then(|r| r.remotion.as_ref());
         for (name, size) in formats {
-            let doc = offline(&plan, name, size, total, &media, &tracks, &shots)?;
+            let mut doc = offline(&plan, name, size, total, &media, &tracks, &shots)?;
+            if let Some(layer) = overlay {
+                layer.design.validate(total)?;
+                layer.export(&self.cut, dir, name)?;
+                doc["tracks"]["children"]
+                    .as_array_mut()
+                    .unwrap()
+                    .insert(1, layer.design.track(name, true));
+            }
             fs::write(
                 dir.join(format!("{name}.otio")),
                 serde_json::to_vec_pretty(&doc)?,
@@ -448,11 +457,14 @@ impl Export {
             hashes.insert(PathBuf::from(file.file_name()), digest(&file.path())?);
         }
         verify(&media)?;
-        let manifest = json!({
+        let mut manifest = json!({
             "version":1, "fps":FPS, "frames":total, "formats":BTreeMap::from(formats),
             "media":media, "shots":shots, "tracks":tracks, "sha256":hashes,
             "audio":plan.audio, "sound":plan.sound, "captions":!cards.is_empty()
         });
+        if let Some(layer) = overlay {
+            manifest["remotion"] = json!(layer.design);
+        }
         fs::write(
             dir.join("handoff.json"),
             serde_json::to_vec_pretty(&manifest)?,
@@ -480,7 +492,7 @@ fn key(shot: &Shot) -> String {
 fn offline(
     plan: &Plan,
     name: &str,
-    size: [i32; 2],
+    size: [u32; 2],
     total: u32,
     media: &BTreeMap<String, Media>,
     tracks: &[&str],

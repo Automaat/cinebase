@@ -1,0 +1,24 @@
+{
+  "name": "@cinebase/remotion",
+  "private": true,
+  "type": "module",
+  "overrides": {
+    "@remotion/studio": { "semver": "7.8.6" }
+  },
+  "scripts": {
+    "prepare-renderer": "node prepare.ts",
+    "check": "tsc --noEmit && node --test test.ts"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.550",
+    "@remotion/renderer": "4.0.550",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.550"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "typescript": "7.0.2"
+  }
+}

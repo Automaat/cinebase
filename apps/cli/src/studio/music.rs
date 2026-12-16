@@ -276,6 +276,11 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
     let (id, plan, track, cfg, cues, stamps, align_picture, route) =
         tokio::task::spawn_blocking(move || -> Web<_> {
             let file = cut_file(&cache, &data.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
+            if crate::remotion::present(file.parent().ok_or(StatusCode::NOT_FOUND)?)
+                .map_err(failed)?
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
             let align_picture = data.sound.is_none() && data.handles.is_none();
             let prior = info(file.parent().ok_or(StatusCode::NOT_FOUND)?);
             if (data.source.starts_with("music-") && (prior.is_none() || data.sound.is_none()))

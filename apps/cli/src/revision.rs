@@ -191,6 +191,8 @@ pub struct Revision {
     pub hd: bool,
     pub inputs: Inputs,
     pub captions: Vec<Card>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remotion: Option<crate::remotion::Layer>,
 }
 
 impl Revision {
@@ -201,15 +203,32 @@ impl Revision {
             masters,
             hd,
             inputs,
+            remotion: None,
             captions: captions::timeline(db, plan)?,
         })
     }
 
+    pub fn attach(&mut self, plan: &Plan, layer: crate::remotion::Layer) -> Result<()> {
+        self.edit = digest((plan, &layer, self.hd))?;
+        self.remotion = Some(layer);
+        Ok(())
+    }
+
     pub fn load(dir: &Path, plan: &Plan) -> Result<Option<Self>> {
         let saved: Option<Self> = optional(&dir.join("revision.json"))?;
+        ensure!(
+            saved.as_ref().is_some_and(|r| r.remotion.is_some()) || !crate::remotion::present(dir)?,
+            "missing Remotion revision"
+        );
         if let Some(rev) = &saved {
+            let edit = if let Some(layer) = &rev.remotion {
+                layer.verify(dir)?;
+                digest((plan, layer, rev.hd))?
+            } else {
+                digest(plan)?
+            };
             ensure!(
-                rev.version == 2 && rev.edit == digest(plan)?,
+                rev.version == 2 && rev.edit == edit,
                 "unsupported or stale cut revision"
             );
         }

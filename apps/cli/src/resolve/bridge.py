@@ -123,6 +123,22 @@ def check(root):
         if entry["lut"]:
             files.add(entry["lut"])
     require(at == data["frames"] and at > 0, "Timeline length mismatch")
+    layers = {f"remotion-{name}-4k.mov" for name in data["formats"]}
+    if "remotion" in data:
+        layer = data["remotion"]
+        require(
+            set(layer) == {"composition", "color", "start", "end"}
+            and layer["composition"] == "Progress"
+            and layer["color"] in ("amber", "white")
+            and type(layer["start"]) is int
+            and type(layer["end"]) is int
+            and 0 <= layer["start"] < layer["end"] <= at
+            and layer["end"] - layer["start"] <= 300,
+            "Bad Remotion layer",
+        )
+        files.update(layers)
+    else:
+        require(layers.isdisjoint(data["sha256"]), "Missing Remotion layer")
     for segment in data["audio"]:
         media = data["media"][str(segment["asset"])]
         check_range(segment, media)
@@ -235,6 +251,8 @@ def create(resolve, root, data, orientation):
             change(item.LinkProxyMedia, source["proxy"])
         media[key] = item
     stems = [ingest(("Audio",), track + ".wav") for track in data["tracks"]]
+    if "remotion" in data:
+        overlay = ingest(("Overlays",), f"remotion-{orientation}-4k.mov")
     if data["captions"]:
         ingest(("Subtitles",), "speech.srt")
     change(pool.SetCurrentFolder, base)
@@ -295,6 +313,12 @@ def create(resolve, root, data, orientation):
             "\n".join(filter(None, notes)),
             1,
         )
+    if "remotion" in data:
+        layer = data["remotion"]
+        if timeline.GetTrackCount("video") < 2:
+            change(timeline.AddTrack, "video")
+        change(timeline.SetTrackName, "video", 2, "Remotion")
+        append(overlay, 1, 2, layer["start"], layer["end"] - layer["start"])
     for track, item in enumerate(stems, 1):
         if timeline.GetTrackCount("audio") < track:
             change(timeline.AddTrack, "audio", "stereo")

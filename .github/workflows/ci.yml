@@ -40,6 +40,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core lsof
           cargo build --locked -p cinebase
+          mise run remotion-setup
+          mise run remotion-check
+          mise exec node@24.22.2 -- python3 apps/cli/tests/remotion.py target/debug/cinebase
           python3 apps/cli/tests/travel_workflow.py target/debug/cinebase "$CINEBASE_TEST_FONT"
           cargo test --locked -p cinebase render::audio_tests
           cargo test --locked -p cinebase resolve::tests
