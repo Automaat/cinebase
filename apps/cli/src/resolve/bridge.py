@@ -43,7 +43,7 @@ def diagnose():
 
 
 class CheckError(RuntimeError):
-    """Only fixed, path-free messages may be shown by preflight."""
+    """Only path-free bridge messages may be shown to the user."""
 
 
 def require(ok, message):
@@ -330,10 +330,21 @@ def main():
     if not args.create_new:
         print("Offline checks passed. Resolve was not contacted.")
         return
-    import DaVinciResolveScript as sdk
+    try:
+        import DaVinciResolveScript as sdk
 
-    resolve = require(sdk.scriptapp("Resolve"), "Resolve scripting unavailable")
-    print(create(resolve, ROOT, data, args.create_new))
+        resolve = sdk.scriptapp("Resolve")
+    except Exception as error:
+        # SDK exceptions can contain private paths and media names.
+        raise SystemExit("Resolve scripting unavailable") from error
+
+    try:
+        require(resolve, "Resolve scripting unavailable")
+        print(create(resolve, ROOT, data, args.create_new))
+    except CheckError as error:
+        raise SystemExit(str(error)) from None
+    except Exception as error:
+        raise SystemExit("Resolve project import failed") from error
 
 
 if __name__ == "__main__":

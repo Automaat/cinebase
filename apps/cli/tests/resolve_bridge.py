@@ -14,15 +14,15 @@ bridge = runpy.run_path(str(root / "resolve.py"))
 data = bridge["check"](root)
 
 
-def preflight():
+def run_bridge(*args):
     result = subprocess.run(
-        [sys.executable, "-B", root / "resolve.py"],
+        [sys.executable, "-B", root / "resolve.py", *args],
         check=False,
         capture_output=True,
         text=True,
     )
     assert str(root.parent) not in result.stderr + result.stdout
-    assert "Traceback" not in result.stderr
+    assert "Traceback" not in result.stderr + result.stdout
     return result
 
 
@@ -34,7 +34,7 @@ def offline_checks():
     stem = root / "Dialogue.wav"
     audio = stem.read_bytes()
     try:
-        assert preflight().returncode == 0
+        assert run_bridge().returncode == 0
         assert data["formats"]["vertical"] == [2160, 3840]
         assert data["media"]["3-full"]["path"] == "still-3-full.png"
         for path, field, value, reason in [
@@ -50,7 +50,7 @@ def offline_checks():
             path[field] = value
             manifest.write_text(json.dumps(data), encoding="utf-8")
             path[field] = previous
-            result = preflight()
+            result = run_bridge()
             assert result.returncode and reason in result.stderr
             assert "private-missing" not in result.stderr
 
@@ -60,17 +60,13 @@ def offline_checks():
         invalid = json.loads(original)
         invalid["sha256"][stem.name] = hashlib.sha256(stem.read_bytes()).hexdigest()
         manifest.write_text(json.dumps(invalid), encoding="utf-8")
-        result = preflight()
+        result = run_bridge()
         assert result.returncode and "Stem length" in result.stderr
 
         manifest.unlink()
-        assert preflight().returncode
-        result = subprocess.run(
-            [sys.executable, "-B", root / "resolve.py", "--diagnose"],
-            capture_output=True,
-            check=True,
-            text=True,
-        )
+        assert run_bridge().returncode
+        result = run_bridge("--diagnose")
+        result.check_returncode()
         report = json.loads(result.stdout)
         assert report["scripting_module"] == "found"
         assert report["live_connection"] == "unverified"
@@ -81,7 +77,33 @@ def offline_checks():
         sdk.unlink()
 
 
+def import_failures():
+    sdk = root / "DaVinciResolveScript.py"
+    unavailable = "Resolve scripting unavailable"
+    try:
+        for source, expected in (
+            ("def scriptapp(name): return None", unavailable),
+            ("def scriptapp(name): raise RuntimeError('private-media')", unavailable),
+            ("raise ImportError('private-library')", unavailable),
+            ("def scriptapp(name): return object()", "Resolve project import failed"),
+            (
+                """class App:
+    def GetProjectManager(self): return None
+def scriptapp(name): return App()
+""",
+                "Project manager unavailable",
+            ),
+        ):
+            sdk.write_text(source, encoding="utf-8")
+            result = run_bridge("--create-new", "vertical")
+            assert result.returncode and not result.stdout
+            assert result.stderr.strip() == expected
+    finally:
+        sdk.unlink(missing_ok=True)
+
+
 offline_checks()
+import_failures()
 with (
     patch.object(sys, "platform", "darwin"),
     patch.object(sys, "path", []),
