@@ -269,6 +269,8 @@ Save this example as `bar.json` for a cut of at least 60 frames.
   browser. Its props contain the design, dimensions, fps and span length.
   No catalog, footage, titles or sound go to the browser. The four passes
   run sequentially with one render worker and a 330-second limit per pass.
+  On macOS and Linux, a timeout, Ctrl-C or SIGTERM during a renderer pass
+  gives Remotion up to five seconds to close Chrome before forced shutdown.
   A missing renderer or failed pass stops the render before publication.
 - Keep all four transparent ProRes 4444 files with the private revision.
   Each orientation has a preview layer (720p or `--hd`) and a 4K layer

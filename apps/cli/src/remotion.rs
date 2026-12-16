@@ -6,11 +6,65 @@ use std::{
     collections::BTreeMap,
     fs,
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-fn run_renderer(command: &mut Command) -> Result<()> {
+struct Interrupt(Arc<AtomicBool>);
+
+impl Interrupt {
+    fn listen() -> Result<Self> {
+        let stop = Self(Arc::new(AtomicBool::new(false)));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+            // First signal unwinds the staged render. A second forces exit.
+            signal_hook::flag::register_conditional_default(signal, stop.0.clone())?;
+            signal_hook::flag::register(signal, stop.0.clone())?;
+        }
+        Ok(stop)
+    }
+
+    fn requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Interrupt {
+    fn drop(&mut self) {
+        // Restore default signal behavior for the rest of the CLI invocation.
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+fn stop_renderer(child: &mut Child) -> Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+        // Remotion's TERM handler closes Chrome in its separate process group.
+        let pid = Pid::from_child(child);
+        let _ = kill_process_group(pid, Signal::TERM);
+        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            if matches!(waitid(WaitId::Pid(pid), flags), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Keep the leader PID reserved until the remaining workers are gone.
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+    let _ = child.kill();
+    child.wait()?;
+    Ok(())
+}
+
+fn run_renderer(command: &mut Command, stop: &Interrupt, timeout: Duration) -> Result<()> {
+    ensure!(!stop.requested(), "Remotion render interrupted");
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     std::os::unix::process::CommandExt::process_group(command, 0);
     let mut child = command
@@ -25,14 +79,9 @@ fn run_renderer(command: &mut Command) -> Result<()> {
             );
             return Ok(());
         }
-        if start.elapsed() >= Duration::from_secs(330) {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            {
-                use rustix::process::{Pid, Signal, kill_process_group};
-                let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-            }
-            let _ = child.kill();
-            child.wait()?;
+        if stop.requested() || start.elapsed() >= timeout {
+            stop_renderer(&mut child)?;
+            ensure!(!stop.requested(), "Remotion render interrupted");
             anyhow::bail!("Remotion render timed out");
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -107,7 +156,7 @@ impl Design {
         Ok(())
     }
 
-    fn render(&self, path: &Path, [width, height]: [u32; 2]) -> Result<()> {
+    fn render(&self, path: &Path, [width, height]: [u32; 2], stop: &Interrupt) -> Result<()> {
         let frames = self.end - self.start;
         let props = json!({"composition":self.composition,"color":self.color,
             "width":width,"height":height,"fps":FPS,"frames":frames});
@@ -127,6 +176,8 @@ impl Design {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
+            stop,
+            Duration::from_secs(330),
         )?;
         let probe = Command::new("ffprobe")
             .args([
@@ -203,17 +254,34 @@ pub struct Layer {
     hashes: BTreeMap<String, String>,
 }
 
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn timeout_allows_renderer_to_close_its_browser() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut command = Command::new("sh");
+    command
+        .current_dir(dir.path())
+        .args(["-c", "trap 'touch closed; exit 0' TERM; sleep 20"]);
+    let stop = Interrupt(Arc::new(AtomicBool::new(false)));
+    let error = run_renderer(&mut command, &stop, Duration::from_secs(1)).unwrap_err();
+    assert!(error.to_string().contains("timed out"));
+    assert!(dir.path().join("closed").exists());
+    Ok(())
+}
+
 impl Layer {
     pub fn prepare(design: Design, dir: &Path, hd: bool) -> Result<Self> {
+        let stop = Interrupt::listen()?;
         let mut hashes = BTreeMap::new();
         for (name, size) in FORMATS {
             for (resolve, canvas) in [(false, dimensions(name, hd)), (true, size)] {
                 let file = filename(name, resolve);
                 let path = dir.join(&file);
-                design.render(&path, canvas)?;
+                design.render(&path, canvas, &stop)?;
                 hashes.insert(file, revision::hash(&path)?);
             }
         }
+        ensure!(!stop.requested(), "Remotion render interrupted");
         Ok(Self { design, hashes })
     }
 

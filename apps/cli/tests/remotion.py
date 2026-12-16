@@ -4,9 +4,11 @@ import json
 import os
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import Mock, call
 
@@ -86,6 +88,33 @@ def check_bridge(output, orientation):
     )
 
 
+def check_interrupt(render, tools, root, offline):
+    node = tools / "node"
+    node.write_text(
+        "#!/bin/sh\n"
+        "trap 'echo closed > \"$CONTROL/closed\"; exit 0' TERM\n"
+        'echo ready > "$CONTROL/ready"\n'
+        "/bin/sleep 15\n"
+    )
+    node.chmod(0o700)
+    with subprocess.Popen(
+        render,
+        env={**offline, "CONTROL": str(root)},
+        start_new_session=True,
+        stderr=subprocess.PIPE,
+    ) as process:
+        for _ in range(100):
+            if (root / "ready").exists() or process.poll() is not None:
+                break
+            time.sleep(0.05)
+        assert (root / "ready").exists()
+        os.killpg(process.pid, signal.SIGINT)
+        _, error = process.communicate(timeout=10)
+        assert process.returncode and b"interrupted" in error
+    assert (root / "closed").exists() and not list(root.glob(".tmp*"))
+    node.unlink()
+
+
 def exercise(root):
     cli = [Path(sys.argv[1]).resolve(), "--db", root / "catalog.sqlite"]
     card = root / "card"
@@ -137,6 +166,7 @@ def exercise(root):
         assert result.returncode and not cut.exists()
         assert (b"remotion-setup" in result.stderr) == (not change), result.stderr
     run(*cli, "render", plan, root, root / "plain", env=offline)
+    check_interrupt(render, tools, root, offline)
     run(*render)
     edit = json.loads(run(*cli, "edit-plan", root, "--cut", cut))
     assert edit["overlays"][0]["design"] == spec and edit["schedule"]["frames"] == 6
