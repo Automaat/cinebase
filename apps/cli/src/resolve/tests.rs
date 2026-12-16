@@ -69,7 +69,7 @@ fn isolated_handoff() -> Result<()> {
     let mut db = Catalog::open(&root.join("test.sqlite"))?;
     db.import("trip", &entries)?;
     db.replace_moments(1, "test", &[moment(3000)])?;
-    db.replace_moments(2, "test", &[moment(2000)])?;
+    db.replace_moments(2, "test", &[moment(2060)])?;
     fs::copy(&source, root.join("1.mp4"))?;
     let stage = root.join("finishes");
     fs::create_dir(&stage)?;
@@ -109,7 +109,7 @@ fn isolated_handoff() -> Result<()> {
             "version":1,"name":"Flash",
             "shots":[{"asset":1,"start_ms":500,"frames":60,"exposure":1,"focus_x":0.8,"title":"Sky"},
                      {"asset":3,"start_ms":0,"frames":30,"fit":true,"jpeg_digest":hash,"reveal":{"full":true,"shutter":true}},
-                     {"asset":2,"start_ms":500,"frames":30}],
+                     {"asset":2,"start_ms":1050,"frames":30}],
             "audio":[{"asset":1,"start_ms":500,"at_frame":0,"frames":60,"speech":true},
                      {"asset":1,"start_ms":1000,"at_frame":30,"frames":30}]
         }))?,
@@ -164,6 +164,8 @@ fn isolated_handoff() -> Result<()> {
     let manifest = json_file("handoff.json")?;
     assert_eq!(manifest["media"]["1"]["day"], 20089);
     assert_eq!(manifest["media"]["1"]["event"], 1);
+    assert_eq!(manifest["media"]["2"]["duration_ms"], 2000);
+    assert_eq!(manifest["media"]["2"]["indexed_duration_ms"], 2060);
     assert!(!manifest.to_string().contains("10.1234"));
     assert!(fs::read_to_string(dir.join("speech.srt"))?.contains("00:00:00,333 --> 00:00:01,167"));
     for (name, width) in [("vertical", 2160), ("landscape", 3840)] {

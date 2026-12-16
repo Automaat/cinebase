@@ -78,9 +78,11 @@ def check_range(segment, media):
         require(start == 0, "Bad still offset")
         return
     require(Fraction(media["fps"]) > 0, "Bad camera rate")
-    # Match the half-frame rounding allowance in edit::check_range.
+    # edit::check_range uses the indexed clock. The mounted camera can differ by 70 ms.
+    duration = media.get("indexed_duration_ms", media["duration_ms"])
+    require(abs(duration - media["duration_ms"]) <= 70, "Camera duration mismatch")
     require(
-        frames * 1000 <= (media["duration_ms"] - start) * 30 + 500,
+        start < duration and frames * 1000 <= (duration - start) * 30 + 500,
         "Selection exceeds camera duration",
     )
 

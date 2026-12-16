@@ -40,7 +40,8 @@ def offline_checks():
         for path, field, value, reason in [
             (data["shots"][2], "at", 1, "Bad cut"),
             (data["shots"][2], "media", "1", "Bad cut"),
-            (data["shots"][2]["shot"], "start_ms", 1900, "camera duration"),
+            (data["shots"][2]["shot"], "start_ms", 1094, "camera duration"),
+            (data["media"]["2"], "indexed_duration_ms", 2071, "duration mismatch"),
             (data["audio"][0], "at_frame", 119, "Bad audio range"),
             (data["formats"], "vertical", [3840, 2160], "dimensions"),
             (data["media"]["2"], "path", "private-missing.mp4", "Missing checksum"),
