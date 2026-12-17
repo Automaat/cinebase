@@ -216,30 +216,7 @@ def project_id(project):
     return uid
 
 
-def check_workspace(manager, name, discard_empty_untitled):
-    active = manager.GetCurrentProject()
-    if active is not None:
-        require(
-            active and active.GetName() == UNTITLED, "Close the active project first"
-        )
-        require(
-            discard_empty_untitled is True,
-            "Switching projects can lose unsaved changes. Save your work first. "
-            "Only for a disposable empty Untitled Project, use --discard-empty-untitled.",
-        )
-
-    names = manager.GetProjectListInCurrentFolder()
-    require(
-        type(names) is list and all(type(n) is str and n.strip() for n in names),
-        "Cannot verify project list",
-    )
-    existing = {n.strip().casefold() for n in names}
-    require(name.casefold() not in existing, "Project name already in use")
-    if active is None:
-        return None
-
-    require(UNTITLED.casefold() not in existing, "Untitled Project is already saved")
-    uid = project_id(active)
+def check_empty_project(active):
     count = active.GetTimelineCount()
     require(
         type(count) is int and count == 0 and active.GetCurrentTimeline() is None,
@@ -254,6 +231,50 @@ def check_workspace(manager, name, discard_empty_untitled):
         active.GetRenderJobList(),
     ):
         require(type(items) is list and not items, "Cannot verify empty project")
+    photos = active.GetPhotoAlbumCount()
+    require(
+        type(photos) is int and photos == 0 and active.GetCurrentPhotoAlbum() is None,
+        "Cannot verify empty photo albums",
+    )
+    gallery = require(active.GetGallery(), "Cannot inspect gallery")
+    albums = gallery.GetGalleryStillAlbums()
+    require(type(albums) is list, "Cannot inspect gallery albums")
+    for album in albums:
+        stills = require(album, "Cannot inspect gallery album").GetStills()
+        require(type(stills) is list and not stills, "Cannot verify empty gallery")
+
+
+def check_workspace(manager, name, discard_empty_untitled):
+    active = manager.GetCurrentProject()
+    uid = None
+    if active is not None:
+        require(
+            active and active.GetName() == UNTITLED, "Close the active project first"
+        )
+        require(
+            discard_empty_untitled is True,
+            "Switching projects can lose unsaved changes. Save your work first. "
+            "Only for a disposable empty Untitled Project, use --discard-empty-untitled.",
+        )
+        uid = project_id(active)
+        check_empty_project(active)
+        # A folder-local project list proves absence only in a flat library.
+        require(manager.GotoRootFolder() is True, "Cannot verify library root")
+        folders = manager.GetFolderListInCurrentFolder()
+        require(
+            type(folders) is list and not folders,
+            "Use a disposable project library without subfolders",
+        )
+
+    names = manager.GetProjectListInCurrentFolder()
+    require(
+        type(names) is list and all(type(n) is str and n.strip() for n in names),
+        "Cannot verify project list",
+    )
+    existing = {n.strip().casefold() for n in names}
+    require(name.casefold() not in existing, "Project name already in use")
+    if active is not None:
+        require(UNTITLED.casefold() not in existing, "Untitled Project is already saved")
     return uid
 
 
@@ -409,7 +430,8 @@ def main():
         "--discard-empty-untitled",
         action="store_true",
         help="Allow switching away from an empty Untitled Project. "
-        "Unsaved changes can be lost.",
+        "Unsaved changes can be lost. Opens the library root and requires "
+        "a library without project subfolders.",
     )
     args = parser.parse_args()
     if args.discard_empty_untitled and not args.create_new:

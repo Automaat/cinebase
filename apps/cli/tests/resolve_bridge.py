@@ -179,6 +179,11 @@ def placeholder():
     project.GetTimelineCount.return_value = 0
     project.GetCurrentTimeline.return_value = None
     project.GetRenderJobList.return_value = []
+    project.GetPhotoAlbumCount.return_value = 0
+    project.GetCurrentPhotoAlbum.return_value = None
+    album = Mock()
+    album.GetStills.return_value = []
+    project.GetGallery.return_value.GetGalleryStillAlbums.return_value = [album]
     base = project.GetMediaPool.return_value.GetRootFolder.return_value
     base.GetClipList.return_value = []
     base.GetSubFolderList.return_value = []
@@ -188,6 +193,8 @@ def placeholder():
 def workspace(active=None):
     manager = Mock()
     manager.GetCurrentProject.return_value = active
+    manager.GotoRootFolder.return_value = True
+    manager.GetFolderListInCurrentFolder.return_value = []
     manager.GetProjectListInCurrentFolder.return_value = ["Other"]
     return manager
 
@@ -210,6 +217,9 @@ def preflight_failures():
         ("GetCurrentTimeline", Mock(), "timeline"),
         ("GetRenderJobList", [Mock()], "empty project"),
         ("GetRenderJobList", None, "empty project"),
+        ("GetPhotoAlbumCount", 1, "photo albums"),
+        ("GetCurrentPhotoAlbum", Mock(), "photo albums"),
+        ("GetGallery", None, "inspect gallery"),
     ):
         active = placeholder()
         getattr(active, method).return_value = value
@@ -217,6 +227,30 @@ def preflight_failures():
         refused(manager, reason)
         manager.CreateProject.assert_not_called()
         active.SetSetting.assert_not_called()
+
+    for stills in ([Mock()], None, {}):
+        active = placeholder()
+        album = Mock()
+        album.GetStills.side_effect = [[], stills]
+        active.GetGallery.return_value.GetGalleryStillAlbums.return_value.append(album)
+        manager = workspace(active)
+        refused(manager, "empty gallery")
+        manager.CreateProject.assert_not_called()
+    active = placeholder()
+    active.GetGallery.return_value.GetGalleryStillAlbums.return_value = None
+    manager = workspace(active)
+    refused(manager, "inspect gallery")
+    manager.CreateProject.assert_not_called()
+
+    for method, value, reason in (
+        ("GotoRootFolder", False, "library root"),
+        ("GetFolderListInCurrentFolder", ["Other folder"], "without subfolders"),
+        ("GetFolderListInCurrentFolder", None, "without subfolders"),
+    ):
+        manager = workspace(placeholder())
+        getattr(manager, method).return_value = value
+        refused(manager, reason)
+        manager.CreateProject.assert_not_called()
 
     nested = Mock()
     nested.GetClipList.return_value = [Mock()]
@@ -340,6 +374,9 @@ def exercise(orientation):
     manager.CloseProject.assert_not_called()
     if active:
         active.SetSetting.assert_not_called()
+        manager.GotoRootFolder.assert_called()
+    else:
+        manager.GotoRootFolder.assert_not_called()
     assert settings["timelineFrameRate"] == "30"
     assert int(settings["timelineResolutionWidth"]) == data["formats"][orientation][0]
     assert len(clips) == 7

@@ -462,10 +462,12 @@ python3 /private/finish-v02/resolve.py --create-new landscape
    that one command. **Switching can lose unsaved changes**, including
    settings the bridge cannot detect. Leave the flag out of unattended runs.
 
-   This exception requires the exact default name, a readable project ID,
-   no matching saved name in the current folder, and no clips, bins,
-   timelines or render jobs. A failed check stops the import. Save and
-   close any real project yourself. Never rename it to bypass the check.
+   The exception requires the exact default name, a readable project ID
+   and no clips, bins, timelines, render jobs, photo albums or gallery
+   stills. Use a disposable library without project subfolders. The bridge
+   opens the library root to rule out a saved project with the same name.
+   Project Manager can stay there even if the check fails. Save and close
+   any real project yourself. Never rename it to bypass the check.
 
 3. Verify 30 fps, upright 2160 × 3840 portrait and 3840 × 2160 landscape. Step across both cuts and the final frame. Compare the camera crops, focus and full still against each preview. Solo all four stems in turn and check the tone against the visible mark and reference mix.
 4. With a known synthetic Log chart and its matching transform, compare the scopes and preview before and after the transform. Check for a missing or doubled transform and confirm the finished JPEG stays ungraded.
