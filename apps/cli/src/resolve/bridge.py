@@ -514,6 +514,13 @@ def lut_directory(root, install):
     directory = os.open("/", flags)
     try:
         for part in root.parts[1:]:
+            # A private directory can still be renamed by its parent's writers.
+            parent = os.fstat(directory)
+            require(
+                parent.st_uid in (0, os.getuid())
+                and (not parent.st_mode & 0o022 or parent.st_mode & stat.S_ISVTX),
+                "Unsafe LUT root ancestor",
+            )
             child = os.open(part, flags, dir_fd=directory)
             os.close(directory)
             directory = child
@@ -632,6 +639,31 @@ def refresh_luts(project):
     require(accepted is True, "LUT refresh rejected")
 
 
+def confirm_lut_path(target, shot, selected):
+    # GetLUT exposes only a relative name. Ask for independent browser evidence
+    # without showing the expected absolute path or accepting redirected input.
+    action = (
+        "On node 1 use Reveal Selected LUT."
+        if selected
+        else f"Find {target.name} across all LUT browser locations."
+    )
+    try:
+        require(sys.stdin and sys.stdin.isatty(), "LUT confirmation needs a terminal")
+        print(
+            f"Shot {shot}. {action} Enter the full File Path shown by Resolve. "
+            "Leave blank if missing, duplicated or uncertain.",
+            file=sys.stderr,
+            flush=True,
+        )
+        observed = input()
+    except (EOFError, OSError, ValueError) as error:
+        raise CheckError("LUT path confirmation unavailable") from error
+    require(
+        observed == str(target),
+        "LUT discovery missing, ambiguous or outside the selected root",
+    )
+
+
 def verify_lut(node, root, digest):
     relative = f"Cinebase/{digest}.cube"
     try:
@@ -641,7 +673,7 @@ def verify_lut(node, root, digest):
     except Exception as error:
         raise CheckError(
             "Cannot verify node 1 LUT. Import stopped before save. "
-            "Inspect the incomplete project before grading manually."
+            "Inspect the incomplete project and the selected LUT path before retrying."
         ) from error
 
 
@@ -739,6 +771,7 @@ def create(
     discard_empty_untitled=False,
     lut_root=None,
     install_luts=False,
+    confirm_lut_paths=False,
     voice_isolation=None,
 ):
     if voice_isolation is not None:
@@ -837,7 +870,26 @@ def create(
     graded = []
     refreshed = set()
 
-    def apply_lut(clip, cube):
+    def check_lut_timeline():
+        active = check_project().GetCurrentTimeline()
+        require(timeline_id(active) == timeline_id(timeline), "Active timeline changed")
+
+    def confirm_selection(node, digest, shot_number):
+        check_lut_timeline()
+        verify_lut(node, lut_root, digest)
+        try:
+            confirm_lut_path(
+                lut_root / "Cinebase" / (digest + ".cube"), shot_number, selected=True
+            )
+        except CheckError as error:
+            raise CheckError(
+                "Cannot verify selected LUT path. Import stopped before save. "
+                "Inspect the incomplete project before grading manually."
+            ) from error
+        check_lut_timeline()
+        verify_lut(node, lut_root, digest)
+
+    def apply_lut(clip, cube, shot_number):
         digest = data["sha256"][cube]
         if lut_root is None:
             return "no --lut-root"
@@ -855,7 +907,9 @@ def create(
         except (OSError, ValueError, AttributeError, ImportError, NotImplementedError):
             return "LUT missing or inaccessible, or installation failed"
         if status == "installed":
-            print(f"Installed verified LUT for {cube}.", file=sys.stderr)
+            print(f"Installed cube for {cube}. Discovery pending.", file=sys.stderr)
+        if not confirm_lut_paths:
+            return "relative LUT names cannot prove the source. Use --confirm-lut-paths"
         if digest not in refreshed or status == "installed":
             check_project()
             try:
@@ -863,7 +917,14 @@ def create(
             except CheckError as error:
                 return str(error)
             refreshed.add(digest)
-        check_project()
+        target = lut_root / "Cinebase" / (digest + ".cube")
+        check_lut_timeline()
+        try:
+            confirm_lut_path(target, shot_number, selected=False)
+        except CheckError as error:
+            return str(error)
+        finally:
+            check_lut_timeline()
         try:
             prepare_lut(lut_root, digest)
             node = inspect_node(clip)
@@ -871,7 +932,7 @@ def create(
             return "cannot recheck LUT or node 1"
         check_project()
         try:
-            accepted = node.SetLUT(1, str(lut_root / "Cinebase" / (digest + ".cube")))
+            accepted = node.SetLUT(1, str(target))
         except Exception as error:
             raise CheckError(
                 "SetLUT failed. Inspect the incomplete project before grading."
@@ -880,8 +941,8 @@ def create(
             accepted is True,
             "SetLUT rejected. Inspect the incomplete project before grading.",
         )
-        verify_lut(node, lut_root, digest)
-        graded.append((node, digest))
+        confirm_selection(node, digest, shot_number)
+        graded.append((node, digest, shot_number))
         return None
 
     for index, entry in enumerate(data["shots"]):
@@ -899,9 +960,13 @@ def create(
         notes = [shot["subtitle"]]
         if fps:
             cube = entry["lut"]
-            reason = apply_lut(clip, cube) if cube else None
+            reason = apply_lut(clip, cube, index + 1) if cube else None
             if reason:
-                note = f"Apply {cube} then CDL manually ({reason}). CDL skipped."
+                note = (
+                    f"Apply {cube} then CDL manually ({reason}). CDL skipped. "
+                    "Use the bundled cube and handoff.json, or retry with a separate "
+                    "trusted --lut-root registered in Resolve and --confirm-lut-paths."
+                )
                 notes.append(note)
                 print(f"Shot {index + 1}. {note}", file=sys.stderr)
             else:
@@ -938,6 +1003,8 @@ def create(
             change(timeline.AddTrack, "audio", "stereo")
         change(timeline.SetTrackName, "audio", track, data["tracks"][track - 1])
         append(item, 2, track, 0, data["frames"])
+    for node, digest, shot_number in graded:
+        confirm_selection(node, digest, shot_number)
     # A later append can move an earlier cut without changing the total length.
     for clip, record, frames in placements:
         require(clip_duration(clip, record) == frames, "Clip duration mismatch")
@@ -946,8 +1013,10 @@ def create(
         and read_frame(timeline, "GetEndFrame") == start + data["frames"],
         "Timeline drift",
     )
-    for node, digest in graded:
+    for node, digest, _ in graded:
         verify_lut(node, lut_root, digest)
+    if graded:
+        check_lut_timeline()
     if voice_isolation is not None:
         isolate_dialogue(timeline, timeline_uid, check_project, voice_isolation)
     change(manager.SaveProject)
@@ -969,6 +1038,11 @@ def main():
         help="Set Dialogue track Voice Isolation (1–100, 0 for bypass) in a new project",
     )
     parser.add_argument("--lut-root", type=Path, help="Absolute Resolve LUT directory")
+    parser.add_argument(
+        "--confirm-lut-paths",
+        action="store_true",
+        help="Verify discovery and selected paths interactively in the LUT browser",
+    )
     parser.add_argument(
         "--install-luts",
         action="store_true",
@@ -992,6 +1066,8 @@ def main():
         parser.error("--lut-root requires --create-new")
     if args.install_luts and args.lut_root is None:
         parser.error("--install-luts requires --lut-root")
+    if args.confirm_lut_paths and args.lut_root is None:
+        parser.error("--confirm-lut-paths requires --lut-root")
     if args.discard_empty_untitled and not args.create_new:
         parser.error("--discard-empty-untitled requires --create-new")
     try:
@@ -1039,6 +1115,7 @@ def main():
                 discard_empty_untitled=args.discard_empty_untitled,
                 lut_root=args.lut_root,
                 install_luts=args.install_luts,
+                confirm_lut_paths=args.confirm_lut_paths,
                 voice_isolation=args.voice_isolation,
             )
         )

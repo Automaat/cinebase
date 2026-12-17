@@ -1071,6 +1071,7 @@ def lut_checks(lut_root):
         assert bridge["check"](root) == plan
         assert run_bridge("--install-luts").returncode
         assert run_bridge("--create-new", "vertical", "--install-luts").returncode
+        assert run_bridge("--create-new", "vertical", "--confirm-lut-paths").returncode
         assert run_bridge("--diagnose", "--lut-root", str(lut_root)).returncode
         for invalid in ("../private.cube", str(target), "grade-2.cube", None):
             bad = deepcopy(plan)
@@ -1085,7 +1086,7 @@ def lut_checks(lut_root):
     finally:
         manifest.write_bytes(original)
 
-    def run(*, directory=lut_root, install=False, fault=None, stop=None):
+    def run(*, directory=lut_root, install=False, confirm=True, fault=None, stop=None):
         def append(clip, number):
             if number not in (1, 3):
                 return
@@ -1122,10 +1123,31 @@ def lut_checks(lut_root):
         manager, project, _, _, timeline, _, clips = setup_import(
             plan=plan, on_append=append
         )
+        timeline.GetUniqueId.return_value = "lut-timeline"
+        project.GetCurrentTimeline.return_value = timeline
         project.RefreshLUTList.return_value = fault != "refresh"
+        if fault == "unsupported":
+            project.RefreshLUTList = None
         sdk = Mock()
         sdk.GetProjectManager.return_value = manager
-        with patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+        # No SDK root enumeration. Simulate independent File Path observations.
+        answers = [str(target)] * 6
+        if fault == "missing":
+            answers = [""] * 2
+        if fault == "duplicate":
+            answers = [str(shared / relative)] * 2
+        if fault == "selected":
+            answers[1] = str(shared / relative)
+        if fault == "later-root":
+            answers[4] = str(shared / relative)
+        if fault == "eof":
+            answers = [EOFError(), EOFError()]
+        with (
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+            patch.object(sys, "stdin") as terminal,
+            patch("builtins.input", side_effect=answers) as prompt,
+        ):
+            terminal.isatty.return_value = fault != "pipe"
             try:
                 bridge["create"](
                     sdk,
@@ -1134,13 +1156,15 @@ def lut_checks(lut_root):
                     "vertical",
                     lut_root=directory,
                     install_luts=install,
+                    confirm_lut_paths=confirm,
                 )
             except bridge["CheckError"] as error:
                 assert (
                     stop and stop in str(error) and "private-path" not in str(error)
                 ), error
                 manager.SaveProject.assert_not_called()
-                if fault != "late":
+                assert "Verified LUT before CDL" not in stderr.getvalue()
+                if fault not in ("late", "later-root"):
                     clips[0].SetCDL.assert_not_called()
                 return
         assert not stop
@@ -1149,6 +1173,14 @@ def lut_checks(lut_root):
         clips[1].SetCDL.assert_not_called()
         report = stderr.getvalue()
         assert str(lut_root) not in report
+        if "CDL skipped" in report:
+            assert report.count("CDL skipped") == 2
+            assert report.count("trusted --lut-root") == 2
+            assert "Verified LUT before CDL" not in report
+        else:
+            assert prompt.call_count == 6
+            assert report.count("Reveal Selected LUT") == 4
+        assert "Apply grade-" not in timeline.AddMarker.call_args_list[1].args[3]
         for i in (0, 2):
             note = timeline.AddMarker.call_args_list[i].args[3]
             if "CDL skipped" in report:
@@ -1162,6 +1194,36 @@ def lut_checks(lut_root):
         return report
 
     assert "no --lut-root" in run(directory=None)
+    shared = lut_root / "shared"
+    (shared / "Cinebase").mkdir(parents=True, mode=0o700)
+    shared.chmod(0o777)
+    shadow = shared / relative
+    shadow.write_bytes(content)
+    shadow.chmod(0o644)
+    second = content.replace(b"1 1 1", b"1 1 0.9")
+    second_digest = hashlib.sha256(second).hexdigest()
+    second_shadow = shadow.with_name(second_digest + ".cube")
+    second_shadow.write_bytes(second)
+    second_shadow.chmod(0o644)
+    shared_files = (shared, shadow.parent, shadow, second_shadow)
+    before = [p.stat() for p in shared_files]
+    plan["sha256"]["grade-2.cube"] = second_digest
+    plan["shots"][2]["shot"]["look"]["lut"]["sha256"] = second_digest
+    (root / "grade-2.cube").write_bytes(second)
+    for consent in (False, True):
+        report = run(directory=shared, install=consent, confirm=False)
+        assert report.count("Unsafe LUT root") == 2
+        assert report.count("then CDL manually") == 2
+    assert [p.stat() for p in shared_files] == before
+    assert shadow.read_bytes() == content
+    assert second_shadow.read_bytes() == second
+    plan["sha256"]["grade-2.cube"] = digest
+    plan["shots"][2]["shot"]["look"]["lut"]["sha256"] = digest
+    (root / "grade-2.cube").write_bytes(content)
+    nested = shared / "private"
+    nested.mkdir(mode=0o700)
+    assert "Unsafe LUT root ancestor" in run(directory=nested, install=True)
+    assert not list(nested.iterdir())
     assert "missing" in run()
     assert "already graded" in run(install=True, fault="busy")
     assert "Unsafe" in run(directory=Path("relative"), install=True)
@@ -1198,7 +1260,20 @@ def lut_checks(lut_root):
     assert target.read_bytes() == b"concurrent"
     assert list(target.parent.iterdir()) == [target]
     target.unlink()
+    assert "outside the selected root" in run(install=True, fault="duplicate")
+    assert target.read_bytes() == content
+    assert "discovery missing" in run(fault="missing")
+    assert "relative LUT names" in run(confirm=False)
+    assert "needs a terminal" in run(fault="pipe")
+    assert "confirmation unavailable" in run(fault="eof")
+    assert "refresh unavailable" in run(fault="unsupported")
+    run(fault="selected", stop="Cannot verify selected LUT path")
+    run(fault="later-root", stop="Cannot verify selected LUT path")
+    assert shadow.read_bytes() == content
+    shadow.unlink()
+    target.unlink()
     assert "Verified LUT before CDL on 2" in run(install=True)
+    assert "Verified LUT before CDL on 2" in run()
     target.unlink()
     interrupted = subprocess.run(
         [
