@@ -90,7 +90,15 @@ fn dpdfnet_synthetic_smoke() -> Result<()> {
         cache,
         profile: Some(&profile),
     };
-    let click = speech.prepare(Some(0), &source(3), 0, 1)?.unwrap();
+    // A dry impulse can mask latency in the processed signal.
+    let mut wet_profile = Profile::read(&db, cache, &edit)?.unwrap();
+    wet_profile.events[0] = 100;
+    let click = Speech {
+        cache,
+        profile: Some(&wet_profile),
+    }
+    .prepare(Some(0), &source(3), 0, 1)?
+    .unwrap();
     let bytes = fs::read(click.path())?;
     assert_eq!(bytes.len(), 1600 * 4);
     let peak = bytes

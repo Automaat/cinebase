@@ -315,6 +315,12 @@ fn locked_speech_detects_a_changed_model_or_proxy() {
     let unlocked = write(&db, id, json!({"locks":[]})).unwrap();
     let plan: Plan = serde_json::from_value(unlocked["plan"].clone()).unwrap();
     assert!(crate::revision::Inputs::preview(&db, root, &plan).is_ok());
+    let restored = write(&db, id, json!({"restore":doc["version"]})).unwrap();
+    assert_eq!(restored["locks"], json!([]));
+    let plan: Plan = serde_json::from_value(restored["plan"].clone()).unwrap();
+    assert!(plan.sound.cleanup_lock.is_none());
+    std::fs::write(root.join("1.mp4"), b"replacement").unwrap();
+    assert!(crate::revision::Inputs::preview(&db, root, &plan).is_ok());
 }
 
 #[test]

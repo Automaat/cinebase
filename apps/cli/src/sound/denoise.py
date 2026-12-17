@@ -31,12 +31,14 @@ def enhance(denoiser, strength):
     # Bound native memory for long takes. Give each block context on both
     # sides and flush partial model frames, including one-frame edits.
     audio = np.memmap(sys.stdin.buffer, dtype="<f4", mode="r")
-    block, context = 48000 * 30, 24000
+    block, tail = 48000 * 30, 24000
     for start in range(0, len(audio), block):
+        # Warm up the model on the preceding four seconds after a restart.
+        context = 48000 * 4 if start else tail
         end = min(start + block, len(audio))
-        lo, hi = max(0, start - context), min(len(audio), end + context)
+        lo, hi = max(0, start - context), min(len(audio), end + tail)
         padded = np.pad(audio[lo:hi], (
-            context - (start - lo), context - (hi - end) + (start - end) % 960
+            context - (start - lo), tail - (hi - end) + (start - end) % 960
         ))
         result = denoiser.run(padded, 48000)
         if result.sample_rate != 48000 or len(result.samples) != len(padded):
