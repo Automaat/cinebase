@@ -107,6 +107,25 @@ pub struct Design {
     pub end: u32,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub design: Design,
+    pub fingerprint: String,
+}
+
+pub enum Input<'a> {
+    File(&'a Path),
+    Studio(Selection),
+}
+
+pub fn module() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("remotion")
+}
+
 pub fn dimensions(name: &str, hd: bool) -> [u32; 2] {
     let (w, h) = if hd { (1080, 1920) } else { (720, 1280) };
     if name == "vertical" { [w, h] } else { [h, w] }
@@ -170,14 +189,10 @@ impl Design {
         let mut input = tempfile::tempfile()?;
         serde_json::to_writer(&input, &request)?;
         input.rewind()?;
-        let module = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("remotion");
         let scratch = tempfile::tempdir()?;
         run_renderer(
             Command::new("node")
-                .current_dir(module)
+                .current_dir(module())
                 .env("TMPDIR", scratch.path())
                 .env_remove("NODE_OPTIONS")
                 .args(["--max-old-space-size=1024", "render.ts"])
@@ -279,8 +294,19 @@ fn timeout_allows_renderer_to_close_its_browser() -> Result<()> {
 }
 
 impl Layer {
-    pub fn prepare(design: Design, props: &Value, dir: &Path, hd: bool) -> Result<Self> {
-        let stop = Interrupt::listen()?;
+    pub fn prepare(
+        design: Design,
+        props: &Value,
+        dir: &Path,
+        hd: bool,
+        studio: bool,
+    ) -> Result<Self> {
+        // A Studio job must not install process-wide CLI signal handlers.
+        let stop = if studio {
+            Interrupt(Arc::default())
+        } else {
+            Interrupt::listen()?
+        };
         let mut hashes = BTreeMap::new();
         for (name, size) in FORMATS {
             for (resolve, canvas) in [(false, dimensions(name, hd)), (true, size)] {

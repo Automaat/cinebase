@@ -68,8 +68,8 @@ input:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
 }
-button svg,
-span svg {
+button svg:where(:not(.openingScreen *)),
+span svg:where(:not(.openingScreen *)) {
   width: 17px;
   height: 17px;
   flex-shrink: 0;

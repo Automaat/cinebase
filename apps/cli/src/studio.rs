@@ -163,7 +163,7 @@ async fn guard(
     for (name, value) in [
         (
             "content-security-policy",
-            "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
         ),
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
@@ -707,6 +707,7 @@ fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::max(512 * 1024)),
         )
         .merge(timelines::review::routes())
+        .merge(timelines::variants::routes())
         .merge(timelines::kit::routes())
         .route(
             "/api/projects/{id}/timeline/render",

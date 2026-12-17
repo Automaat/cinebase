@@ -79,12 +79,62 @@ fn opening_checks_only_overlapping_shots() {
             let plan: Plan =
                 serde_json::from_value(json!({"version":1,"name":"Travel","shots":shots})).unwrap();
             assert_eq!(
-                private_opening(&plan, &labels),
+                private_overlay(&plan, &labels, 0..crate::studio::graphics::LENGTH),
                 private,
                 "{opening:?} at {start}"
             );
         }
     }
+}
+
+#[test]
+fn locked_template_seals_private_text_before_kit_approval() -> Result<()> {
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    let id = super::super::tests::setup(&mut db, "reel");
+    let plan = json!({"version":1,"name":"Travel","shots":[{"asset":1,"start_ms":0,"frames":60}]});
+    write(&db, id, json!({"plan":plan})).unwrap();
+    write(&db, id, json!({"remotion":{"fingerprint":"fixture","design":{
+        "composition":"LocationIntro","location":"ul. Testowa 4","color":"amber","start":30,"end":60
+    }}})).unwrap();
+    let saved = write(&db, id, json!({"locks":["editor","shots","audio"]})).unwrap();
+    let revision: Preview =
+        serde_json::from_value(json!({"version":saved["version"],"source":saved["source"]}))?;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    fs::write(dir.join("edit.json"), plan.to_string())?;
+    for name in ["vertical.mp4", "landscape.mp4"] {
+        fs::write(dir.join(name), b"synthetic")?;
+    }
+    seal(&db, id, &revision, dir, dir, &[])?;
+    let scene: Seal = serde_json::from_slice(&fs::read(dir.join("kit.json"))?)?;
+    assert!(scene.private_scene);
+    Ok(())
+}
+
+#[test]
+fn private_template_text_includes_only_concurrent_shot_titles() {
+    let plan: Plan = serde_json::from_value(json!({"version":1,"name":"Travel","shots":[
+        {"asset":1,"start_ms":0,"frames":30,"title":"21.01"},
+        {"asset":1,"start_ms":0,"frames":30}
+    ]}))
+    .unwrap();
+    for mut design in [
+        json!({"composition":"LocationIntro","location":"ul. Piotrkowska 104"}),
+        json!({"composition":"BehindTheShot","shot":0,"note":"telefon 600 100 200"}),
+        json!({"composition":"TravelRoute","route":"ul. Testowa 4"}),
+    ] {
+        design["start"] = json!(30);
+        design["end"] = json!(60);
+        design["color"] = json!("white");
+        let design: crate::remotion::Design = serde_json::from_value(design).unwrap();
+        assert!(private_overlay(
+            &plan,
+            &[design.label().unwrap()],
+            design.start..design.end
+        ));
+    }
+    assert!(private_overlay(&plan, &["52.23"], 29..31));
+    assert!(!private_overlay(&plan, &["52.23"], 30..60));
 }
 
 async fn post(app: &App, body: &Value) -> (StatusCode, Vec<u8>) {

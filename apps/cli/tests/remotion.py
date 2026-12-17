@@ -10,7 +10,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
+
+from travel_workflow import Workspace
 
 
 def run(*args, **kwargs):
@@ -115,6 +117,67 @@ def check_interrupt(render, tools, root, offline):
     node.unlink()
 
 
+def studio_openings(root, plan, tools):
+    work = Workspace(Path(sys.argv[1]).resolve(), root.resolve())
+    work.cache = root
+    design = {
+        "composition": "LocationIntro", "location": "Łódź", "serif": True,
+        "color": "amber", "start": 1, "end": 4,
+    }
+
+    def revision(doc):
+        return {key: doc[key] for key in ("version", "source")}
+
+    with work.studio() as api:
+        trip = api("/api/trips", {"name": "Test", "collections": ["demo"], "offset": 0})["id"]
+        project = api("/api/projects", {
+            "trip": trip, "kind": "reel", "title": "Test", "goal": "",
+            "source": "Manual", "assets": [1],
+        })["id"]
+        timeline = f"/api/projects/{project}/timeline"
+        preview = f"/api/v1/projects/{project}/openings"
+        before = api(timeline, {**revision(api(timeline)), "change": {"plan": plan}})
+        request = {"revision": revision(before), "design": design}
+        data = api(preview, request)
+        assert data["renderer"] and data["version"] == 1 and data["frames"] == 6
+        assert data["props"]["location"] == "Łódź" and data["props"]["serif"]
+        assert not any(key in json.dumps(data) for key in (str(root), "plate.mp4", "card/"))
+        module = Path(__file__).resolve().parents[2] / "remotion"
+        for response in (api("/openings.js"), json.dumps(data).encode()):
+            assert all(p not in response for p in (bytes(root), bytes(module), b"node_modules/"))
+        api(preview, {**request, "design": {**design, "end": 7}}, expected=422)
+        choice = {"design": design, "fingerprint": data["fingerprint"]}
+        edit = {**revision(before), "change": {"remotion": choice}}
+        api(timeline, {**revision(before), "change": {"remotion": {**choice, "fingerprint": "bad"}}}, expected=409)
+        saved = api(timeline, edit)
+        assert saved["remotion"] == choice and saved["undo"] == before["version"]
+        api(preview, request, expected=409)
+        api(timeline, edit, expected=409)
+        api(timeline + "/render", revision(before), expected=409)
+        assert "remotion" not in api(timeline + "?version=" + str(before["version"]))["draft"]
+    # Keep the optional browser bundle but remove Node from the Studio process.
+    (tools / "lsof").symlink_to(shutil.which("lsof"))
+    with patch.dict(os.environ, PATH=str(tools)), work.studio() as api:
+        assert not api(preview, {"revision": revision(saved), "design": design})["renderer"]
+        api(timeline + "/render", revision(saved), expected=503)
+    with work.studio() as api:
+        assert api(timeline)["draft"]["remotion"] == choice
+        job = api(timeline + "/render", revision(saved))
+        deadline = time.monotonic() + 360
+        while api("/api/direction/runs")["busy"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.5)
+        assert api("/api/direction/runs")["failed"] != job["id"]
+        output = root / "edits" / job["id"]
+        blue = pixel(output / "vertical.mp4", 112, 600)[2::3]
+        assert len(blue) == 6 and min(blue[0], *blue[4:]) > 200 and max(blue[1:4]) < 160, blue
+        for args in (["--cut", output], ["--project", str(project), "--version", str(saved["version"])]):
+            exported = work.cli("edit-plan", root, *args)
+            assert exported["version"] == 2 and exported["overlays"][0]["design"] == design
+        restored = api(timeline, {**revision(api(timeline)), "change": {"restore": before["version"]}})
+        assert "remotion" not in restored
+
+
 def exercise(root):
     cli = [Path(sys.argv[1]).resolve(), "--db", root / "catalog.sqlite"]
     card = root / "card"
@@ -153,6 +216,7 @@ def exercise(root):
     for tool in ("ffmpeg", "ffprobe"):
         (tools / tool).symlink_to(shutil.which(tool))
     offline = {**os.environ, "PATH": str(tools)}
+    studio_openings(root, json.loads(plan.read_text()), tools)
     for change in (
         {"composition": "other"},
         {"composition": "PhotoReveal", "shot": 0},
@@ -246,6 +310,47 @@ def coverage(movie):
     return visible
 
 
+def stale_photo_choice(root, plan):
+    work = Workspace(Path(sys.argv[1]).resolve(), root.resolve())
+    work.db = root / "photos.sqlite"
+    work.cache = root
+    work.cli("scan", "demo", root / "card", "--probe")
+    work.cli("analyze", root / "card", "3")
+    with work.studio() as api:
+        trip = api("/api/trips", {"name": "Photos", "collections": ["photos", "demo"], "offset": 0})["id"]
+        project = api("/api/projects", {
+            "trip": trip, "kind": "reel", "title": "Photos", "goal": "",
+            "source": "Manual", "assets": [1, 2, 3],
+        })["id"]
+        timeline = f"/api/projects/{project}/timeline"
+
+        def revision():
+            state = api(timeline)
+            return {key: state[key] for key in ("version", "source")}
+
+        api(timeline, {**revision(), "change": {"plan": plan}})
+        design = {"composition": "PhotoReveal", "shot": 0, "color": "white", "start": 0, "end": 3}
+        data = api(f"/api/v1/projects/{project}/openings", {"revision": revision(), "design": design})
+        choice = {"design": design, "fingerprint": data["fingerprint"]}
+        saved = api(timeline, {**revision(), "change": {"remotion": choice}})
+        swapped = {**plan, "shots": list(reversed(plan["shots"]))}
+        for path in (timeline + "/preview", timeline):
+            api(path, {**revision(), "change": {"plan": swapped}}, expected=409)
+        assert api(timeline)["draft"] == saved
+        args = ["edit-plan", root, "--project", str(project), "--version", str(saved["version"])]
+        assert work.cli(*args)["overlays"][0]["revision"] == choice["fingerprint"]
+        jpg = root / "1.jpg"
+        original = jpg.read_bytes()
+        try:
+            jpg.write_bytes((root / "2.jpg").read_bytes())
+            result = subprocess.run([work.binary, "--db", work.db, *args], capture_output=True)
+            assert result.returncode and b"stale template" in result.stderr
+        finally:
+            jpg.write_bytes(original)
+        api(timeline, {**revision(), "change": {"remotion": None}})
+        api(timeline, {**revision(), "change": {"plan": swapped}})
+
+
 def templates(root):
     cli = [Path(sys.argv[1]).resolve(), "--db", root / "photos.sqlite"]
     card = root / "photos"
@@ -280,6 +385,7 @@ def templates(root):
             }
         )
     )
+    stale_photo_choice(root, json.loads(plan.read_text()))
     plain = root / "source"
     run(*cli, "render", plan, root, plain)
     (plain / "captions").mkdir()

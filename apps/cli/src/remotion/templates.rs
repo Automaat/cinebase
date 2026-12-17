@@ -1,5 +1,5 @@
 use super::Design;
-use crate::{edit::Plan, render, revision::Revision};
+use crate::{captions::Card, edit::Plan, render};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cinebase_catalog::{Catalog, exposure_label, is_jpeg};
@@ -12,14 +12,32 @@ use std::{io::Cursor, path::Path};
 #[serde(tag = "composition", deny_unknown_fields)]
 pub(super) enum Template {
     Progress {},
-    PhotoReveal { shot: usize },
-    BehindTheShot { shot: usize, note: String },
-    ExposureSettings { shot: usize },
-    TravelRoute { route: String },
-    ContactSheet { shots: Vec<usize> },
+    PhotoReveal {
+        shot: usize,
+    },
+    BehindTheShot {
+        shot: usize,
+        note: String,
+    },
+    ExposureSettings {
+        shot: usize,
+    },
+    TravelRoute {
+        route: String,
+    },
+    ContactSheet {
+        shots: Vec<usize>,
+    },
     KineticCaptions {},
-    BeforeAfter { before: usize, after: usize },
-    LocationIntro { location: String },
+    BeforeAfter {
+        before: usize,
+        after: usize,
+    },
+    LocationIntro {
+        location: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        serif: Option<bool>,
+    },
 }
 
 impl Template {
@@ -30,7 +48,7 @@ impl Template {
         ensure!(
             match self {
                 Self::BehindTheShot { note, .. } => label(note, 120),
-                Self::LocationIntro { location } => label(location, 80),
+                Self::LocationIntro { location, .. } => label(location, 80),
                 Self::TravelRoute { route } => label(route, 32),
                 Self::ContactSheet { shots } =>
                     (2..=6).contains(&shots.len())
@@ -58,6 +76,19 @@ fn pixels(mut image: DynamicImage, edge: u32) -> Result<String> {
 }
 
 impl Design {
+    pub fn label(&self) -> Option<&str> {
+        match &self.template {
+            Template::BehindTheShot { note, .. } => Some(note),
+            Template::LocationIntro { location, .. } => Some(location),
+            Template::TravelRoute { route } => Some(route),
+            _ => None,
+        }
+    }
+
+    pub fn burns_captions(&self) -> bool {
+        matches!(self.template, Template::KineticCaptions {})
+    }
+
     pub fn placement(&self) -> Value {
         let mut data = json!(self);
         data.as_object_mut()
@@ -71,7 +102,8 @@ impl Design {
         db: &Catalog,
         cache: &Path,
         plan: &Plan,
-        revision: &Revision,
+        stills: &Path,
+        captions: &[Card],
     ) -> Result<Value> {
         let photo = |index: usize| -> Result<_> {
             let shot = plan.shots.get(index).context("unknown photo shot")?;
@@ -80,7 +112,7 @@ impl Design {
                 item.kind == "photo" && is_jpeg(&item.path),
                 "expected a JPEG shot"
             );
-            let bytes = render::still_bytes(db, cache, shot)?;
+            let bytes = render::still_bytes_in(db, cache, stills, shot)?;
             let mut decoder =
                 ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Jpeg).into_decoder()?;
             ensure!(decoder.total_bytes() <= 512 * 1024 * 1024, "JPEG too large");
@@ -117,8 +149,7 @@ impl Design {
                 );
             }
             Template::KineticCaptions {} => {
-                let cues: Vec<_> = revision
-                    .captions
+                let cues: Vec<_> = captions
                     .iter()
                     .filter(|c| c.start < self.end && self.start < c.end)
                     .map(|c| {
@@ -136,7 +167,12 @@ impl Design {
                 data["before"] = json!(still(*before, 2160)?);
                 data["after"] = json!(still(*after, 2160)?);
             }
-            Template::LocationIntro { location } => data["location"] = json!(location),
+            Template::LocationIntro { location, serif } => {
+                data["location"] = json!(location);
+                if let Some(value) = serif {
+                    data["serif"] = json!(value);
+                }
+            }
         }
         Ok(data)
     }

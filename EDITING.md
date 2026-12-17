@@ -288,6 +288,69 @@ Save this example as `bar.json` for a cut of at least 60 frames.
   and orientation during the live Studio trial. Offline tests cover the
   files and simulated SDK calls only.
 
+#### Compare Reel openings in Studio
+
+Run `mise run remotion-setup` in the checkout used to build Cinebase.
+It prepares the local renderer and bundles the same React overlay for
+Studio. Start Studio with access to Node 24.22.2 for rendering. The
+ordinary timeline and clean render still work without this setup.
+
+1. In a saved Reel or photo story, expand **Historia** and choose
+   **Porównaj otwarcia**. Unlock the timeline first. A legacy opening or
+   animated route needs a separate revision without that layer.
+2. Select A or B, or use **Dodaj kopię** for C. Change the template,
+   accent, title, typeface and output interval. **Tytuł miejsca** accepts
+   the optional boolean `serif` (default false). Shot numbers in the
+   interface start at one. Use the shared slider or its arrow keys to
+   compare the same frame. **Wczytaj film w tle** adds the clean review
+   movie. The overlay uses the selected frame directly. Video seeking
+   and font substitutions depend on the browser.
+3. Use **Zapisz A**, **Zapisz B** or **Zapisz C**. Only this choice enters
+   history. Reopen **Historia** and choose **Montuj zapisaną wersję** for
+   both formats. Use **Usuń szablon** for a clean revision, or restore
+   an earlier version. Review movies remain clean comparison backgrounds.
+   If the renderer is offline, saved choices stay available for later.
+   Remove a linked template before changing its photos or speech cues,
+   then preview it again. Studio rejects edits that invalidate the saved
+   inputs. For a CLI snapshot of a template using a full Lightroom reveal,
+   provide the matching `CACHE/finishes/ID.jpg`.
+
+#### Lightdesk entry point v1
+
+Use the trusted Studio connection and an authorized project. Keep the
+service private. Send JSON with `X-Cinebase: 1` on every POST.
+
+1. Read `GET /api/projects/{id}/timeline`. Reject `stale`. Take
+   `version` and `source` from the response root for writes. For the
+   immutable snapshot use `draft.version` with
+   `cinebase edit-plan CACHE --project ID --version VERSION` (contract v2).
+2. Call `POST /api/v1/projects/{id}/openings` once per candidate, up to three
+   in Studio. Use a design from the table below and send the same revision
+   for each comparison. For example, substitute the actual source hash here.
+
+   ```json
+   {"revision":{"version":3,"source":"SHA256"},"design":{"composition":"LocationIntro","location":"Łódź","serif":true,"color":"amber","start":0,"end":45}}
+   ```
+
+   Require response `version: 1` and `fps: 30`. `frames` is the full cut
+   length. Pass `props` to the shared overlay using `end - start` frames
+   and local frame `frame - start`. Keep resolved pixels, projected route
+   geometry and captions private. The response includes a content
+   `fingerprint` and a local `renderer` availability flag.
+3. POST to the timeline with the original root `version`, `source` and
+   `change.remotion` containing the chosen `design` and `fingerprint`.
+   Save the returned document version. Re-read before rendering and
+   verify that version is still selected. A null choice removes the layer.
+   HTTP 409 means refresh before retrying. HTTP 422 means check inputs,
+   layer compatibility and the half-open interval (1–300 frames).
+4. POST the current `version` and `source` to
+   `/api/projects/{id}/timeline/render`. HTTP 503 means restore the local
+   renderer first. Match the job `id` against `/api/direction/runs` and
+   the finished slug in `/api/cuts`. Repeating a completed request reuses
+   its render. Read `edit-plan --cut` for the baked layer. Its revision
+   binds the rendered files, while the Studio snapshot identifies the
+   chosen inputs. Neither operation publishes media.
+
 #### Photography templates
 
 Read `edit-plan` first. Use zero-based indices into `edit.shots` and

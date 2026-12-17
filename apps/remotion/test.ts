@@ -16,6 +16,7 @@ test('limits each template to its resolved inputs', () => {
   const photo = 'data:image/jpeg;base64,/9j/2Q==';
   for (const design of [
     {composition: 'PhotoReveal', photo},
+    {composition: 'LocationIntro', location: 'Łódź', serif: true},
     {composition: 'BehindTheShot', photo, note: 'Światło '.repeat(15)},
     {composition: 'ExposureSettings', settings: null},
     {composition: 'ExposureSettings', settings: 'f/2.8 · 1/250 s · ISO 400'},

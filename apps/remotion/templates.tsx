@@ -1,5 +1,4 @@
 import React, {useLayoutEffect, useRef} from 'react';
-import {Img} from 'remotion';
 import type {Request} from './request.ts';
 
 const ink = '#101b26';
@@ -29,11 +28,13 @@ function Type({children, size, height}: {children: React.ReactNode; size: number
   </div>;
 }
 
-const print = (src: string, style?: React.CSSProperties) =>
-  <Img src={src} style={{width: '100%', height: '100%', objectFit: 'contain', ...style}} />;
-
-export function Overlay({request: r, frame}: {request: Request; frame: number}) {
+export function Overlay({request: r, frame, Picture = 'img'}: {
+  request: Request; frame: number;
+  Picture?: React.ElementType<{src: string; style: React.CSSProperties}>;
+}) {
   if (frame < 0 || frame >= r.frames) return null;
+  const print = (src: string, style?: React.CSSProperties) =>
+    <Picture src={src} style={{width: '100%', height: '100%', objectFit: 'contain', ...style}} />;
   const accent = r.color === 'amber' ? '#ffb52e' : '#ffffff';
   const progress = (frame + 1) / r.frames;
   if (r.composition === 'Progress') return <div style={{
@@ -121,7 +122,7 @@ export function Overlay({request: r, frame}: {request: Request; frame: number}) 
         </div>;
       }
       case 'LocationIntro':
-        return <div style={panel}>
+        return <div style={{...panel, fontFamily: r.serif ? 'Georgia, serif' : display}}>
           <svg width="100%" height="54" viewBox="0 0 48 54">
             <path d="M24 52Q4 30 4 22a20 20 0 1 1 40 0Q44 30 24 52" fill={accent} />
             <circle cx="24" cy="21" r="8" fill={ink} />

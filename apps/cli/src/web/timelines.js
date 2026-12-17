@@ -25,6 +25,7 @@ function compareTimeline(a, b) {
     ["Źródła", a.source, b.source],
     ["Nazwa", a.plan?.name, b.plan?.name],
     ["Czołówka", a.opening, b.opening],
+    ["Szablon otwarcia", a.remotion, b.remotion],
   ];
   const changes = sections
     .filter(([, x, y]) => JSON.stringify(x) !== JSON.stringify(y))
@@ -224,7 +225,10 @@ function openTimeline(project, desk, data) {
   const review = element("section", "");
   review.className = "timelineReview";
   const timing = element("section", "");
-  bar.append(status, controls, comparison, review, timing, contents);
+  const openings = element("section", "");
+  openings.className = "openings";
+  let unmount;
+  bar.append(status, controls, comparison, openings, review, timing, contents);
   desk.querySelector(".projectContext").after(bar);
   const timeline = { ...data, edit, flush };
   const annotated = new Map(data.annotated);
@@ -262,6 +266,9 @@ function openTimeline(project, desk, data) {
   );
   function show() {
     const doc = timeline.draft;
+    unmount?.();
+    unmount = null;
+    openings.replaceChildren();
     const locked = doc.locks.length > 0;
     status.textContent = timeline.stale
       ? "Źródła zmienione · zachowano poprzednią wersję"
@@ -290,7 +297,9 @@ function openTimeline(project, desk, data) {
             desk.close();
             showCuts(null, job.id);
           } catch (e) {
-            comparison.textContent = e.status === 409
+            comparison.textContent = e.status === 503
+              ? "Renderer niedostępny. Sprawdź Node i konfigurację Remotion."
+              : e.status === 409
               ? "Projekt zmieniony lub trwa montaż. Otwórz ponownie."
               : "Montaż nie powiódł się. Sprawdź pliki i ustawienia napisów.";
           } finally {
@@ -299,6 +308,51 @@ function openTimeline(project, desk, data) {
         });
         preview.type = "button";
         controls.append(preview);
+        if (doc.remotion) {
+          const { composition, start, end } = doc.remotion.design;
+          controls.append(element("span", composition + " · " + start + "–" + end + " kl."));
+          if (!locked) controls.append(action("Usuń szablon", () => write({ remotion: null }, true)));
+        }
+        if (!locked && ["reel", "photo"].includes(project.kind)) {
+          const revision = { version: timeline.version, source: timeline.source };
+          const compare = action("Porównaj otwarcia", async () => {
+            if (doc.opening || doc.route?.animation) {
+              comparison.textContent = "Najpierw usuń czołówkę lub animację trasy w nowej wersji.";
+              return;
+            }
+            if (unmount) {
+              unmount();
+              unmount = null;
+              compare.textContent = "Porównaj otwarcia";
+              return;
+            }
+            compare.disabled = true;
+            comparison.textContent = "Wczytuję szablony…";
+            try {
+              const { mount } = await import("/openings.js");
+              if (!compare.isConnected || timeline.draft !== doc) return;
+              comparison.textContent = "";
+              unmount = mount(openings, {
+                selected: doc.remotion?.design,
+                shots: shots.length,
+                preview: (design) => api("v1/projects/" + project.id + "/openings", { revision, design }),
+                background: () => api(path + "/" + doc.version + "/review", {}),
+                save: (remotion) => {
+                  if (timeline.draft !== doc || busy || conflict || pending)
+                    return toast("Sprawdź zapis szkicu.");
+                  write({ remotion }, true);
+                },
+              });
+              compare.textContent = "Zamknij porównanie";
+            } catch {
+              comparison.textContent = "Szablony niedostępne. Uruchom mise run remotion-setup na komputerze.";
+            } finally {
+              compare.disabled = false;
+            }
+          });
+          compare.type = "button";
+          controls.append(compare);
+        }
       }
       for (const s of shots) {
         const range =
@@ -445,7 +499,9 @@ function openTimeline(project, desk, data) {
       } catch (e) {
         conflict = e.status === 409;
         status.textContent = conflict
-          ? "Konflikt · zamknij i otwórz projekt ponownie"
+          ? timeline.draft.remotion
+            ? "Konflikt · otwórz projekt ponownie. Przed zmianą ujęć lub napisów usuń powiązany szablon."
+            : "Konflikt · zamknij i otwórz projekt ponownie"
           : "Nie zapisano · sprawdź materiały i połączenie";
         if (!bar.isConnected) toast(status.textContent);
       } finally {
@@ -459,6 +515,7 @@ function openTimeline(project, desk, data) {
     "close",
     () => {
       player.close();
+      unmount?.();
       preferences.close();
       flush();
       bar.remove();

@@ -73,6 +73,14 @@ pub(crate) fn kit_opening(db: &Catalog, dir: &Path) -> Result<bool> {
 
 fn overlays(doc: &Document, frames: u32) -> Result<Vec<Value>> {
     let mut layers = vec![];
+    if let Some(choice) = &doc.remotion {
+        let design = &choice.design;
+        design.validate(frames)?;
+        layers.push(
+            json!({"kind":"remotion","start":design.start,"end":design.end,
+            "design":design,"revision":choice.fingerprint}),
+        );
+    }
     if let Some(design) = &doc.opening {
         layers.push(json!({"kind":"opening","start":0,"end":frames.min(LENGTH),"design":design.instruction(false)?}));
     }
@@ -200,6 +208,19 @@ impl EditPlan {
         } else {
             let cards = captions::timeline(db, &plan)?;
             captions::validate(&cards, frames)?;
+            if let Some(choice) = &doc.remotion {
+                let props = choice.design.props(
+                    db,
+                    &self.cache,
+                    &plan,
+                    &self.cache.join("finishes"),
+                    &cards,
+                )?;
+                ensure!(
+                    digest((&choice.design, props))? == choice.fingerprint,
+                    "stale template"
+                );
+            }
             (Inputs::preview(db, &self.cache, &plan)?, cards, false)
         };
         let mut overlays = overlays(&doc, frames)?;
