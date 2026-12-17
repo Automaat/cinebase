@@ -60,12 +60,19 @@ fn prefer_dialogue(rows: &mut [Cull]) {
         groups.entry(row.info.group).or_default().push(i);
     }
     for group in groups.values() {
-        if group.len() < 2 || group.iter().any(|&i| rows[i].decision.is_some()) {
+        if group.len() < 2 {
             continue;
         }
         let Some(&leader) = group.iter().find(|&&i| rows[i].info.flag == CullFlag::Best) else {
             continue;
         };
+        let pinned = group
+            .iter()
+            .copied()
+            .find(|&i| matches!(rows[i].decision, Some(CullFlag::Best | CullFlag::Highlight)));
+        if pinned == Some(leader) {
+            continue;
+        }
         let score = |i: usize| rows[i].audio.as_ref()?.clarity;
         let Some(mut best) = score(leader) else {
             continue;
@@ -78,6 +85,11 @@ fn prefer_dialogue(rows: &mut [Cull]) {
         let mut winner = leader;
         for &i in group {
             if rows[i].info.flag == CullFlag::Alternative
+                && pinned.is_none_or(|pin| pin == i)
+                && matches!(
+                    rows[i].decision,
+                    None | Some(CullFlag::Best | CullFlag::Highlight | CullFlag::Keeper)
+                )
                 && rows[i].info.quote.to_lowercase() == quote
                 && let Some(s) = score(i)
                 && s > best
@@ -194,7 +206,7 @@ impl Catalog {
         prefer_dialogue(&mut results);
         let choices = results
             .iter()
-            .filter(|r| r.decision == Some(CullFlag::Highlight))
+            .filter(|r| matches!(r.decision, Some(CullFlag::Best | CullFlag::Highlight)))
             .map(|r| (r.info.group, r.info.asset))
             .collect::<std::collections::BTreeMap<_, _>>();
         for row in &mut results {

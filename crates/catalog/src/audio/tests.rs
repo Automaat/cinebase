@@ -110,6 +110,21 @@ fn culls_reconsider_only_equivalent_spoken_ranges_without_overwriting_choices() 
             .unwrap())
     };
     assert_eq!(leader(&db)?.info.asset, 1);
+    let decide = |db: &Catalog, asset, decision| -> Result<()> {
+        let version = db
+            .culls(trip.id)?
+            .into_iter()
+            .find(|row| row.info.asset == asset)
+            .unwrap()
+            .version;
+        db.decide_cull(&CullDecision {
+            trip: trip.id,
+            asset,
+            version,
+            decision,
+        })
+    };
+    decide(&db, 1, Some(CullFlag::Best))?;
     for (asset, scores) in [(1, [1., 0.6, 1.]), (2, [0.6, 0.8, 0.6]), (3, [1., 1., 1.])] {
         Measurement {
             identity: Some(format!("synthetic-{asset}")),
@@ -117,6 +132,18 @@ fn culls_reconsider_only_equivalent_spoken_ranges_without_overwriting_choices() 
         }
         .save(&db.0, asset)?;
     }
+    assert_eq!(leader(&db)?.info.asset, 1);
+    decide(&db, 1, None)?;
+    decide(&db, 1, Some(CullFlag::Reject))?;
+    assert_eq!(leader(&db)?.info.asset, 2);
+    assert!(leader(&db)?.info.highlight);
+    decide(&db, 1, None)?;
+    decide(&db, 2, Some(CullFlag::Best))?;
+    let confirmed = db.culls(trip.id)?;
+    assert_eq!(confirmed[0].effective(), CullFlag::Alternative);
+    assert_eq!(confirmed[1].effective(), CullFlag::Best);
+    assert!(confirmed[1].info.highlight && !confirmed[0].info.highlight);
+    decide(&db, 2, None)?;
     let pick = leader(&db)?;
     assert_eq!(pick.info.asset, 2);
     assert!(pick.info.highlight && pick.info.reason.contains("1000–2000 ms"));

@@ -113,24 +113,49 @@ pub(crate) fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> 
 
 pub(crate) fn select(mut lines: Vec<Line>, seconds: u32) -> (Vec<Line>, u32) {
     lines.sort_by_key(|l| (std::cmp::Reverse(l.score), l.asset, l.start_ms));
-    prefer_clearer(&mut lines, Line::measured);
     let mut remaining = seconds * FPS;
     let mut assets = HashSet::new();
     let mut texts = HashSet::new();
     let mut selected = Vec::new();
+    let mut alternatives = std::collections::HashMap::<_, Vec<Line>>::new();
     for line in lines {
-        if line.frames > remaining
+        let key = line.text.to_lowercase();
+        if selected.len() == 100
+            || line.frames > remaining
             || assets.contains(&line.asset)
-            || !texts.insert(line.text.to_lowercase())
+            || !texts.insert(key.clone())
         {
+            if line.measured().is_some() {
+                alternatives.entry(key).or_default().push(line);
+            }
             continue;
         }
         assets.insert(line.asset);
         remaining -= line.frames;
         selected.push(line);
-        if selected.len() == 100 {
-            break;
+    }
+    // Reserve all distinct quotes before spending another recording or extra frames on a retake.
+    for line in &mut selected {
+        let Some((text, mut best)) = line.measured() else {
+            continue;
+        };
+        let Some(takes) = alternatives.remove(&text.to_lowercase()) else {
+            continue;
+        };
+        let budget = remaining + line.frames;
+        assets.remove(&line.asset);
+        for take in takes {
+            if take.frames <= budget
+                && !assets.contains(&take.asset)
+                && let Some((_, score)) = take.measured()
+                && score > best
+            {
+                best = score;
+                *line = take;
+            }
         }
+        assets.insert(line.asset);
+        remaining = budget - line.frames;
     }
     selected.sort_by_key(|l| l.asset);
     (selected, remaining)
@@ -216,6 +241,27 @@ mod tests {
             vec![line(1, repeated, 1, Some(0.4)), line(2, repeated, 1, None)],
             3,
         );
+        assert_eq!(taken[0].asset, 1);
+        let distinct = "The harbour opens at dawn.";
+        let (taken, remaining) = select(
+            vec![
+                line(1, repeated, 1, Some(0.6)),
+                line(2, repeated, 1, Some(0.9)),
+                line(2, distinct, 1, Some(0.7)),
+            ],
+            6,
+        );
+        assert_eq!(
+            taken
+                .iter()
+                .map(|l| (l.asset, l.text.as_str()))
+                .collect::<Vec<_>>(),
+            [(1, repeated), (2, distinct)]
+        );
+        assert_eq!(remaining, 0);
+        let mut longer = line(3, repeated, 1, Some(1.));
+        longer.frames = 91;
+        let (taken, _) = select(vec![line(1, repeated, 1, Some(0.4)), longer], 3);
         assert_eq!(taken[0].asset, 1);
     }
 
