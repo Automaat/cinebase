@@ -468,6 +468,54 @@ def library_checks():
     refused(manager, "Ambiguous project folder")
     assert not destinations and moves[-3:] == [(), ("Work",), nested]
 
+    manager, _, projects, moves, destinations = library(("Work", "Work"))
+    projects["Work", "Work"] = []
+    refused(manager, "Ambiguous project folder")
+    assert not destinations and moves == [("Work",), ("Work", "Work")]
+
+    manager, _, _, moves, destinations = library(nested)
+    manager.GetFolderListInCurrentFolder.side_effect = list
+    refused(manager, "Incomplete folder list. Cannot restore")
+    assert not destinations and moves == [("Work",)]
+    manager.OpenFolder.assert_not_called()
+
+    manager, _, _, moves, destinations = library(nested)
+    current = manager.GetCurrentFolder.side_effect
+    manager.GetCurrentFolder.side_effect = lambda: (
+        "" if current() == "Root" else current()
+    )
+    refused(manager, "Cannot identify current folder")
+    assert not destinations and moves == [("Work",), (), ("Work",), nested]
+
+    manager, _, _, moves, destinations = library(nested)
+    current = manager.GetCurrentFolder.side_effect
+    manager.GetCurrentFolder.side_effect = lambda: (
+        "" if current() == "Work" else current()
+    )
+    refused(manager, "Cannot identify current folder")
+    assert not destinations and moves == [("Work",), nested]
+
+    manager, _, _, moves, destinations = library(nested)
+    current = manager.GetCurrentFolder.side_effect
+
+    def changed_library():
+        if current() == "Work":
+            manager.GetCurrentDatabase.return_value["DbName"] = "Changed"
+            return ""
+        return current()
+
+    manager.GetCurrentFolder.side_effect = changed_library
+    refused(manager, "Cannot identify current folder. Cannot restore")
+    assert not destinations and moves == [("Work",)]
+    manager.OpenFolder.assert_not_called()
+
+    manager, _, projects, moves, destinations = library(nested)
+    projects[old] = ["Untitled Project"]
+    navigate = manager.OpenFolder.side_effect
+    manager.OpenFolder.side_effect = lambda child: child != "Today" and navigate(child)
+    refused(manager, "already saved. Cannot restore")
+    assert not destinations and moves[-1] == ("Work",)
+
     for fault, reason in (
         ("open", "Cannot open"),
         ("wrong folder", "folder changed"),

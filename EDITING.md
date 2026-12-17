@@ -469,7 +469,8 @@ python3 /private/finish-v02/resolve.py --create-new landscape
    starting folder to create the new project. A saved `Untitled Project`
    or a conflicting destination name anywhere in the library blocks import.
    Keep Project Manager idle. The SDK reports folder names only, so the
-   bridge refuses duplicate names, incomplete results and detected changes.
+   bridge refuses duplicate names, blank names (even at the root),
+   incomplete results and detected changes.
    It cannot detect a consistently omitted folder or lock the library.
 
    If verification fails, check your location in Project Manager. The bridge

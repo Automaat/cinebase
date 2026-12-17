@@ -331,7 +331,15 @@ def inspect_library(manager, uid, name):
         if root is not None:
             require(manager.GotoRootFolder() is True, "Cannot verify library root")
             verify(root)
-        # During an interrupted ascent only the confirmed parent edges are known.
+        elif pending is not None:
+            # The ascent succeeded but the parent name is unreadable. Undo only
+            # that step, after independently confirming the child is listed.
+            children = names(manager.GetFolderListInCurrentFolder(), "folder")
+            require(pending in children, "Cannot restore project folder")
+            require(database(manager) == library, "Project library changed")
+            check_active(manager, uid)
+            require(manager.OpenFolder(pending) is True, "Cannot reopen project folder")
+            verify(pending)
         for parent, child in reversed(trail):
             verify(parent)
             children = (
@@ -359,7 +367,7 @@ def inspect_library(manager, uid, name):
     # GetCurrentFolder only identifies a leaf. Record actual parent edges before
     # visiting other branches, so even an aborted scan has a return route.
     folder = start
-    complete = False
+    pending = None
     try:
         contents(folder)
         while True:
@@ -369,8 +377,10 @@ def inspect_library(manager, uid, name):
                 root = folder
                 break
             require(moved is True, "Cannot identify parent folder")
+            pending = folder
             parent = current_folder(manager)
             trail.append((parent, folder))
+            pending = None
             require(parent not in listings, "Ambiguous project folder")
             children = contents(parent)
             require(folder in children, "Incomplete folder list")
@@ -380,13 +390,23 @@ def inspect_library(manager, uid, name):
         verify(root)
         scan(root, set())
         scan(root, set())
-        complete = True
-    finally:
-        if root is not None or trail:
-            restore(complete)
+    except Exception as failure:
+        if root is not None or trail or pending is not None:
+            try:
+                restore(False)
+            except Exception as error:
+                raise CheckError(
+                    f"{library_error(failure)}. Cannot restore project folder"
+                ) from error
+        raise
 
+    restore(True)
     check_empty_project(check_active(manager, uid))
     contents(start)
+
+
+def library_error(error):
+    return str(error) if isinstance(error, CheckError) else "Cannot inspect library"
 
 
 def check_workspace(manager, name, discard_empty_untitled):
@@ -408,11 +428,8 @@ def check_workspace(manager, name, discard_empty_untitled):
         check_empty_project(active)
         inspect_library(manager, uid, name)
     except Exception as error:
-        reason = (
-            str(error) if isinstance(error, CheckError) else "Cannot inspect library"
-        )
         raise CheckError(
-            f"{reason}. Check your Project Manager location. "
+            f"{library_error(error)}. Check your Project Manager location. "
             "Use a separate disposable library with no subfolders and retry "
             "from its root with no project open."
         ) from error
