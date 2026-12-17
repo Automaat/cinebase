@@ -300,6 +300,9 @@ pub(super) async fn make(State(app): State<App>, Json(d): Json<Design>) -> Web<J
         None
     };
     let file = cut_file(cache, &d.source, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
+    if crate::remotion::present(file.parent().ok_or(StatusCode::NOT_FOUND)?).map_err(failed)? {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let mut plan: Plan =
         serde_json::from_slice(&fs::read(file).map_err(failed)?).map_err(failed)?;
     let cfg = fs::read(cache.join("director.json")).map_err(failed)?;

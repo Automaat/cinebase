@@ -10,6 +10,7 @@ mod framing;
 mod lightroom;
 mod mcp;
 mod propose;
+mod remotion;
 mod render;
 mod resolve;
 mod review;
@@ -80,7 +81,13 @@ enum Command {
     /// Smooth local tracking samples into a new plan for portrait framing
     Reframe(framing::Reframe),
     /// Render two previews and editable timelines offline
-    Render(render::Render),
+    Render {
+        #[command(flatten)]
+        options: render::Render,
+        /// Local Remotion design JSON for a separate, transparent layer
+        #[arg(long)]
+        remotion: Option<std::path::PathBuf>,
+    },
     /// Print a private version-2 edit plan from a Studio revision or rendered cut
     EditPlan(studio::EditPlan),
     /// Export a private, source-linked Resolve handoff from a rendered cut
@@ -253,7 +260,14 @@ fn main() -> Result<()> {
         Command::Study(o) => print_json(study::study(&db, o)?),
         Command::Draft(o) => print_json(edit::draft(&db, o)?),
         Command::Captions(o) => print_json(o.run(&db)?),
-        Command::Render(o) => print_json(o.render(&db)?),
+        Command::Render { options, remotion } => {
+            let result = if let Some(path) = remotion {
+                options.render_with_overlay(&db, &path)?
+            } else {
+                options.render(&db)?
+            };
+            print_json(result)
+        }
         Command::Insights { id } => {
             print_json(serde_json::json!({"speech":db.speech(id)?,"scenes":db.scenes(id)?}))
         }

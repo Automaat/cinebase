@@ -105,6 +105,7 @@ impl EditPlan {
             ensure!(dir.symlink_metadata()?.is_dir(), "expected cut directory");
             let plan = edit(&dir.join("edit.json"))?;
             if let Some(design) = optional::<Design>(&dir.join("graphics.json"))? {
+                ensure!(!crate::remotion::present(dir)?, "unsupported composite");
                 graphic = Some(design.instruction(true)?);
                 let file = cut_file(&self.cache, design.source(), "edit.json")
                     .context("missing graphic source")?;
@@ -131,6 +132,7 @@ impl EditPlan {
         let mut studio = self
             .project
             .map(|id| json!({"project":id, "version":doc.version, "source":doc.source}));
+        let mut layers = vec![];
         let (inputs, cards, hd) = if let Some(dir) = cut.as_deref() {
             if graphic.is_some() {
                 ensure!(!dir.join("graphics.json").try_exists()?, "nested graphic");
@@ -149,6 +151,17 @@ impl EditPlan {
             let original = edit(&dir.join("edit.json"))?;
             original.validate(db)?;
             let saved = Revision::load(dir, &original)?;
+            if let Some(layer) = saved.as_ref().and_then(|r| r.remotion.as_ref()) {
+                ensure!(
+                    graphic.is_none() && doc.opening.is_none() && doc.route.is_none(),
+                    "unsupported composite"
+                );
+                layer.design.validate(frames)?;
+                layers.push(
+                    json!({"kind":"remotion","start":layer.design.start,"end":layer.design.end,
+                    "design":layer.design,"revision":digest(layer)?}),
+                );
+            }
             ensure!(
                 saved
                     .as_ref()
@@ -190,11 +203,12 @@ impl EditPlan {
             (Inputs::preview(db, &self.cache, &plan)?, cards, false)
         };
         let mut overlays = overlays(&doc, frames)?;
+        overlays.append(&mut layers);
         if let Some(design) = graphic {
             overlays
                 .push(json!({"kind":"graphic","start":0,"end":frames.min(LENGTH),"design":design}));
         }
-        let (width, height) = if hd { (1080, 1920) } else { (720, 1280) };
+        let [width, height] = crate::remotion::dimensions("vertical", hd);
         let mut value = json!({
             "version":2, "fps":FPS, "samples_per_frame":SAMPLES,
             "dimensions":{"vertical":[width,height],"landscape":[height,width]},

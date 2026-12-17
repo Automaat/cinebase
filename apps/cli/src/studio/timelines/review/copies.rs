@@ -188,6 +188,7 @@ pub(super) fn make(
             if opening.is_some() { &raw } else { picture },
             dimensions,
             &crate::render::Resources {
+                overlay: None,
                 font: font.as_ref().map(|(_, _, f)| f),
                 stills,
                 // Cached shots can later be spliced next to a single-frame cut.

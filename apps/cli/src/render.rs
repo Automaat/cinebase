@@ -14,6 +14,7 @@ use std::{
 };
 
 #[derive(clap::Args)]
+#[group(id = "RenderOptions")]
 pub struct Render {
     pub plan: PathBuf,
     /// Prepared ID.mp4 proxies and ID.jpg stills
@@ -136,6 +137,7 @@ fn chapters(plan: &Plan) -> Option<String> {
 }
 
 pub(crate) struct Resources<'a> {
+    pub(crate) overlay: Option<&'a crate::remotion::Design>,
     pub(crate) font: Option<&'a FontArc>,
     pub(crate) stills: &'a Path,
     pub(crate) short_cuts: bool,
@@ -517,8 +519,7 @@ impl Render {
         resources: &Resources<'_>,
     ) -> Result<()> {
         let total = schedule.frames;
-        let (a, b) = if self.hd { (1920, 1080) } else { (1280, 720) };
-        let dimensions = if name == "vertical" { (b, a) } else { (a, b) };
+        let dimensions = crate::remotion::dimensions(name, self.hd).into();
         let shots = dir.join(name);
         fs::create_dir(&shots)?;
         let mut list = String::new();
@@ -537,20 +538,23 @@ impl Render {
             .arg(shots.join("clips.txt"))
             .arg("-i")
             .arg(dir.join("mix.wav"));
-        if let Some(meta) = chapters(plan) {
+        let meta = chapters(plan);
+        if let Some(meta) = &meta {
             let path = dir.join("chapters.ffmeta");
             fs::write(&path, meta)?;
-            cmd.args(["-f", "ffmetadata", "-i"])
-                .arg(path)
-                .args(["-map_chapters", "2"]);
+            cmd.args(["-f", "ffmetadata", "-i"]).arg(path);
+        }
+        if let Some(design) = resources.overlay {
+            design.composite(&mut cmd, dir, name, if meta.is_some() { 3 } else { 2 });
+        } else {
+            cmd.args(["-map", "0:v", "-c:v", "copy"]);
+        }
+        if meta.is_some() {
+            cmd.args(["-map_chapters", "2"]);
         }
         cmd.args([
             "-map",
-            "0:v",
-            "-map",
             "1:a",
-            "-c:v",
-            "copy",
             "-c:a",
             "aac",
             "-b:a",
@@ -561,9 +565,16 @@ impl Render {
         .arg(&dest);
         run(&mut cmd)?;
         check_frames(&dest, total)?;
+        let mut doc = timeline::timeline(plan, name, total);
+        if let Some(design) = resources.overlay {
+            doc["tracks"]["children"]
+                .as_array_mut()
+                .unwrap()
+                .insert(1, design.track(name, false));
+        }
         fs::write(
             dir.join(format!("{name}.otio")),
-            serde_json::to_vec_pretty(&timeline::timeline(plan, name, total))?,
+            serde_json::to_vec_pretty(&doc)?,
         )?;
         Ok(())
     }
@@ -574,10 +585,27 @@ impl Render {
     }
 
     pub fn render_with_stills(self, db: &Catalog, stills: &Path) -> Result<serde_json::Value> {
+        self.render_bundle(db, stills, None)
+    }
+
+    pub fn render_with_overlay(self, db: &Catalog, path: &Path) -> Result<serde_json::Value> {
+        let stills = self.cache.join("finishes");
+        self.render_bundle(db, &stills, Some(path))
+    }
+
+    fn render_bundle(
+        self,
+        db: &Catalog,
+        stills: &Path,
+        overlay: Option<&Path>,
+    ) -> Result<serde_json::Value> {
         use crate::revision::{self, Inputs, Revision};
         let mut plan: Plan = revision::optional(&self.plan)?.context("missing edit plan")?;
         let schedule = plan.schedule(db)?;
         let total = schedule.frames;
+        let design = overlay
+            .map(|p| crate::remotion::Design::read(p, total))
+            .transpose()?;
         let mut saved_captions = None;
         if self.plan.file_name().is_some_and(|s| s == "edit.json") {
             let dir = self.plan.parent().context("missing bundle directory")?;
@@ -586,6 +614,10 @@ impl Render {
                 "render the original cut before compositing"
             );
             if let Some(saved) = Revision::load(dir, &plan)? {
+                ensure!(
+                    saved.remotion.is_none(),
+                    "render the original plan before applying Remotion"
+                );
                 saved_captions = Some(revision::cards(db, dir, &plan, Some(&saved), total)?);
                 let root = if saved.masters {
                     self.masters.as_ref().context("missing --masters")?
@@ -642,8 +674,13 @@ impl Render {
         if let Some(cards) = saved_captions {
             revision.captions = cards;
         }
+        if let Some(design) = design {
+            let layer = crate::remotion::Layer::prepare(design, tmp.path(), self.hd)?;
+            revision.attach(&plan, layer)?;
+        }
         self.mix(&plan, tmp.path(), &schedule)?;
         let resources = Resources {
+            overlay: revision.remotion.as_ref().map(|layer| &layer.design),
             font: font.as_ref(),
             stills,
             short_cuts: plan.shots.iter().any(|shot| shot.play_frames() < 3),
