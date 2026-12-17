@@ -7,7 +7,7 @@ use crate::{
     timeline,
 };
 use anyhow::{Context, Result, ensure};
-use cinebase_catalog::{Catalog, probe};
+use cinebase_catalog::{Catalog, Metadata, probe};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -62,20 +62,21 @@ fn source_origin(timecode: &str, fps: &str) -> Result<f64> {
     ensure!(num > 0 && den > 0, "invalid source rate");
     let rate = f64::from(num) / f64::from(den);
     let nominal = rate.round() as u64;
-    let (clock, frame) = timecode
-        .rsplit_once([':', ';'])
-        .context("invalid timecode")?;
-    let mut parts = clock.split(':');
-    let mut field = || {
-        parts
-            .next()
-            .context("missing timecode field")?
-            .parse::<u64>()
-            .context("bad timecode field")
-    };
-    let (hours, minutes, seconds, frame) = (field()?, field()?, field()?, frame.parse::<u64>()?);
     ensure!(
-        parts.next().is_none() && hours < 24 && minutes < 60 && seconds < 60 && frame < nominal,
+        (timecode.len() == 11 || (nominal > 100 && timecode.len() == 12))
+            && timecode.bytes().enumerate().all(|(i, b)| match i {
+                2 | 5 => b == b':',
+                8 => matches!(b, b':' | b';'),
+                _ => b.is_ascii_digit(),
+            }),
+        "invalid camera timecode"
+    );
+    let hours = timecode[..2].parse::<u64>()?;
+    let minutes = timecode[3..5].parse::<u64>()?;
+    let seconds = timecode[6..8].parse::<u64>()?;
+    let frame = timecode[9..].parse::<u64>()?;
+    ensure!(
+        hours < 24 && minutes < 60 && seconds < 60 && frame < nominal,
         "invalid camera timecode"
     );
     let minutes = hours * 60 + minutes;
@@ -95,7 +96,7 @@ fn source_origin(timecode: &str, fps: &str) -> Result<f64> {
     Ok(frames as f64 * f64::from(FPS) / rate)
 }
 
-fn checked_video(path: &Path, duration: u64) -> Result<cinebase_catalog::Metadata> {
+fn checked_video(path: &Path, duration: u64) -> Result<Metadata> {
     ensure!(path.symlink_metadata()?.is_file(), "expected a video file");
     let info = probe(path, "video")?;
     ensure!(
@@ -103,11 +104,77 @@ fn checked_video(path: &Path, duration: u64) -> Result<cinebase_catalog::Metadat
             .is_some_and(|ms| ms.abs_diff(duration) <= 70),
         "source timing mismatch"
     );
+    let fps = info.fps.as_deref().context("unknown frame rate")?;
+    ensure!(info.possible_vfr != Some(true), "variable frame rate");
     ensure!(
-        info.fps.is_some() && info.possible_vfr != Some(true),
-        "unknown or variable frame rate"
+        !info.unreadable_timecode,
+        "unreadable timecode track (tmcd)"
     );
+    ensure!(!info.timecode_conflict, "conflicting timecode tags");
+    if let Some(tc) = &info.timecode {
+        source_origin(tc, fps)?;
+    }
     Ok(info)
+}
+
+fn prepare_proxy(
+    proxy: &Path,
+    dir: &Path,
+    id: i64,
+    duration: u64,
+    source: &Metadata,
+) -> Result<PathBuf> {
+    let cached = checked_video(proxy, duration)?;
+    ensure!(cached.fps == source.fps, "proxy rate mismatch");
+    if let (Some(a), Some(b)) = (source.frames, cached.frames) {
+        ensure!(a == b, "proxy frame count mismatch");
+    }
+    if cached.timecode == source.timecode {
+        return Ok(proxy.canonicalize()?);
+    }
+    let tc = source
+        .timecode
+        .as_deref()
+        .context("proxy has timecode but original does not")?;
+    let name = PathBuf::from(format!("proxy-{id}.mp4"));
+    let output = dir.join(&name);
+    // Drop old data tracks so the muxer writes one fresh tmcd from the camera clock.
+    let result = render::ffmpeg()
+        .args(["-n", "-copyts", "-protocol_whitelist", "file", "-i"])
+        .arg(proxy)
+        .args([
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a?",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-c",
+            "copy",
+            "-timecode",
+            tc,
+        ])
+        .arg(&output)
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "cannot stream-copy proxy with source timecode"
+    );
+    let copied = checked_video(&output, duration)?;
+    ensure!(
+        copied.timecode == source.timecode,
+        "proxy timecode mismatch"
+    );
+    ensure!(
+        copied.fps == cached.fps
+            && copied.frames == cached.frames
+            && copied.duration_ms == cached.duration_ms
+            && copied.audio == cached.audio,
+        "proxy timing or audio changed during stream copy"
+    );
+    Ok(name)
 }
 
 fn original(db: &Catalog, id: i64, root: &Path) -> Result<PathBuf> {
@@ -270,10 +337,10 @@ impl Export {
             );
             let proxy = self.cache.join(format!("{id}.mp4"));
             let proxy = if proxy.try_exists()? {
-                let cached =
-                    checked_video(&proxy, duration).with_context(|| format!("check proxy {id}"))?;
-                ensure!(cached.fps == info.fps, "proxy rate mismatch for {id}");
-                Some(proxy.canonicalize()?)
+                Some(
+                    prepare_proxy(&proxy, dir, id, duration, &info)
+                        .with_context(|| format!("prepare proxy {id}"))?,
+                )
             } else {
                 None
             };

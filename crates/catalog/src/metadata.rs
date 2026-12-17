@@ -14,6 +14,10 @@ pub struct Metadata {
     pub orientation: Option<u32>,
     pub rotation: Option<i64>,
     pub timecode: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub timecode_conflict: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unreadable_timecode: bool,
     pub fps: Option<String>,
     pub possible_vfr: Option<bool>,
     pub frames: Option<u64>,
@@ -27,6 +31,15 @@ pub struct Metadata {
 
 fn string(v: &Value) -> Option<String> {
     v.as_str().map(String::from)
+}
+
+fn timecode_tags(stream: &Value) -> impl Iterator<Item = &str> {
+    stream["tags"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("timecode"))
+        .map(|(_, value)| value.as_str().unwrap_or_default())
 }
 
 fn video(data: &Value) -> Result<Metadata> {
@@ -56,12 +69,26 @@ fn video(data: &Value) -> Result<Metadata> {
         .as_ref()
         .zip(v["r_frame_rate"].as_str())
         .map(|(avg, base)| avg != base);
+    // An unreferenced tmcd track has no matching tag on the video stream.
+    let mut clocks = [v, &data["format"]]
+        .into_iter()
+        .chain(streams.iter().filter(|s| s["codec_type"] == "data"))
+        .flat_map(timecode_tags);
+    let timecode = clocks.next();
+    let timecode_conflict = clocks.any(|tc| Some(tc) != timecode);
+    // ffprobe can exit successfully but omit the tag for an invalid drop-frame flag.
+    let unreadable_timecode = streams.iter().any(|s| {
+        s["codec_tag_string"] == "tmcd" && timecode_tags(s).all(|tc| tc.trim().is_empty())
+    });
     Ok(Metadata {
         captured: string(&data["format"]["tags"]["creation_time"])
             .or_else(|| string(&v["tags"]["creation_time"])),
         rotation,
-        timecode: string(&v["tags"]["timecode"])
-            .or_else(|| string(&data["format"]["tags"]["timecode"])),
+        timecode: timecode
+            .filter(|_| !timecode_conflict && !unreadable_timecode)
+            .map(String::from),
+        timecode_conflict,
+        unreadable_timecode,
         frames: v["nb_frames"].as_str().and_then(|s| s.parse().ok()),
         duration_ms: v["duration"]
             .as_str()
@@ -312,4 +339,39 @@ fn probe_preserves_rate_and_rotation() {
     assert_eq!(v.rotation, Some(-90));
     assert_eq!(v.timecode.as_deref(), Some("01:00:00:00"));
     assert!(v.gamma.is_none());
+}
+
+#[test]
+fn camera_clocks_require_agreement() {
+    let mut data = serde_json::json!({"streams":[
+        {"codec_type":"video"},
+        {"codec_type":"audio","tags":{"timecode":"00:00:00:00"}},
+        {"codec_type":"data","tags":{"TIMECODE":"01:02:03;04"}}
+    ]});
+    assert_eq!(
+        video(&data).unwrap().timecode.as_deref(),
+        Some("01:02:03;04")
+    );
+    data["streams"][0]["tags"] = serde_json::json!({"timecode":"01:02:03;04"});
+    assert!(!video(&data).unwrap().timecode_conflict);
+    data["format"] = serde_json::json!({"tags":{"timecode":"01:02:03:04"}});
+    let conflict = video(&data).unwrap();
+    assert!(conflict.timecode_conflict);
+    assert!(conflict.timecode.is_none());
+}
+
+#[test]
+fn unreadable_clock_track_is_not_an_absent_clock() {
+    let mut data = serde_json::json!({"streams":[
+        {"codec_type":"video"},
+        {"codec_type":"data","codec_tag_string":"gpmd"}
+    ]});
+    assert!(!video(&data).unwrap().unreadable_timecode);
+    data["streams"][1]["codec_tag_string"] = "tmcd".into();
+    assert!(video(&data).unwrap().unreadable_timecode);
+    data["streams"][0]["tags"] = serde_json::json!({"timecode":"01:00:00:00"});
+    let invalid = video(&data).unwrap();
+    assert!(invalid.unreadable_timecode && invalid.timecode.is_none());
+    data["streams"][1]["tags"] = serde_json::json!({"TIMECODE":"01:00:00:00"});
+    assert!(!video(&data).unwrap().unreadable_timecode);
 }
