@@ -281,9 +281,13 @@ def database(manager):
     return info.copy()
 
 
-def current_folder(manager):
+def current_folder(manager, library):
     folder = manager.GetCurrentFolder()
-    require(type(folder) is str and folder.strip(), "Cannot identify current folder")
+    require(
+        type(folder) is str
+        and (folder.strip() or (folder == "" and library["DbType"] == "Disk")),
+        "Cannot identify current folder",
+    )
     return folder
 
 
@@ -299,14 +303,14 @@ def check_active(manager, uid):
 
 def inspect_library(manager, uid, name):
     library = database(manager)
-    start = current_folder(manager)
+    start = current_folder(manager, library)
     trail = []
     root = None
     listings = {}
 
     def verify(folder):
         require(database(manager) == library, "Project library changed")
-        require(current_folder(manager) == folder, "Project folder changed")
+        require(current_folder(manager, library) == folder, "Project folder changed")
         check_active(manager, uid)
 
     def contents(folder):
@@ -344,7 +348,7 @@ def inspect_library(manager, uid, name):
             verify(parent)
             children = (
                 contents(parent)
-                if complete
+                if complete or (parent == "" and parent in listings)
                 else names(manager.GetFolderListInCurrentFolder(), "folder")
             )
             require(child in children, "Cannot restore project folder")
@@ -368,17 +372,26 @@ def inspect_library(manager, uid, name):
     # visiting other branches, so even an aborted scan has a return route.
     folder = start
     pending = None
+    moving = False
     try:
         contents(folder)
         while True:
+            moving = True
             moved = manager.GotoParentFolder()
             if moved is False:
-                verify(folder)
+                # Disk roots can be "". Confirm the same snapshot independently
+                # before trusting it as an anchor for either scan or restoration.
+                contents(folder)
+                require(manager.GotoRootFolder() is True, "Cannot verify library root")
+                contents(folder)
                 root = folder
+                moving = False
                 break
             require(moved is True, "Cannot identify parent folder")
+            require(folder != "", "Cannot identify current folder")
+            moving = False
             pending = folder
-            parent = current_folder(manager)
+            parent = current_folder(manager, library)
             trail.append((parent, folder))
             pending = None
             require(parent not in listings, "Ambiguous project folder")
@@ -386,21 +399,25 @@ def inspect_library(manager, uid, name):
             require(folder in children, "Incomplete folder list")
             folder = parent
 
-        require(manager.GotoRootFolder() is True, "Cannot verify library root")
-        verify(root)
         scan(root, set())
         scan(root, set())
     except Exception as failure:
-        if root is not None or trail or pending is not None:
-            try:
+        try:
+            require(not moving, "Unverified navigation")
+            if root is not None or trail or pending is not None:
                 restore(False)
-            except Exception as error:
-                raise CheckError(
-                    f"{library_error(failure)}. Cannot restore project folder"
-                ) from error
+        except Exception as error:
+            raise CheckError(
+                f"{library_error(failure)}. Cannot restore project folder"
+            ) from error
         raise
 
-    restore(True)
+    try:
+        restore(True)
+    except Exception as error:
+        raise CheckError(
+            f"{library_error(error)}. Cannot restore project folder"
+        ) from error
     check_empty_project(check_active(manager, uid))
     contents(start)
 

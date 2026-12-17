@@ -388,7 +388,7 @@ def setup_import(active=None, plan=data, on_append=None):
     return manager, project, settings, pool, timeline, source, clips
 
 
-def library(start):
+def library(start, root_name="Root"):
     active = placeholder()
     manager, *_ = setup_import(active)
     projects = {
@@ -412,7 +412,7 @@ def library(start):
         destinations.append(path)
         return original(name)
 
-    manager.GetCurrentFolder.side_effect = lambda: path[-1] if path else "Root"
+    manager.GetCurrentFolder.side_effect = lambda: path[-1] if path else root_name
     manager.GetFolderListInCurrentFolder.side_effect = lambda: [
         child[-1] for child in projects if child and child[:-1] == path
     ]
@@ -444,8 +444,8 @@ def library_checks():
     manager.GotoRootFolder.assert_not_called()
     manager.OpenFolder.assert_not_called()
 
-    for start in ((), nested):
-        manager, active, projects, moves, destinations = library(start)
+    for start, label in (((), "Root"), (nested, "Root"), ((), ""), (nested, "")):
+        manager, active, projects, moves, destinations = library(start, label)
         name = import_cut(manager, "vertical", consent=True)
         assert destinations == [start]
         assert moves.count(old) == 2
@@ -490,18 +490,11 @@ def library_checks():
     manager, _, _, moves, destinations = library(nested)
     current = manager.GetCurrentFolder.side_effect
     manager.GetCurrentFolder.side_effect = lambda: (
-        "" if current() == "Root" else current()
-    )
-    refused(manager, "Cannot identify current folder")
-    assert not destinations and moves == [("Work",), (), ("Work",), nested]
-
-    manager, _, _, moves, destinations = library(nested)
-    current = manager.GetCurrentFolder.side_effect
-    manager.GetCurrentFolder.side_effect = lambda: (
         "" if current() == "Work" else current()
     )
-    refused(manager, "Cannot identify current folder")
-    assert not destinations and moves == [("Work",), nested]
+    refused(manager, "Cannot identify current folder. Cannot restore")
+    assert not destinations and moves == [("Work",), ()]
+    manager.OpenFolder.assert_not_called()
 
     manager, _, _, moves, destinations = library(nested)
     current = manager.GetCurrentFolder.side_effect
@@ -513,7 +506,7 @@ def library_checks():
         return current()
 
     manager.GetCurrentFolder.side_effect = changed_library
-    refused(manager, "Cannot identify current folder. Cannot restore")
+    refused(manager, "Project library changed. Cannot restore")
     assert not destinations and moves == [("Work",)]
     manager.OpenFolder.assert_not_called()
 
@@ -582,6 +575,112 @@ def check_navigation_failure(fault, reason, nested, old):
 
 
 library_checks()
+
+
+def empty_root_checks():
+    manager, active, projects, moves, destinations = library((), "")
+    projects.clear()
+    projects[()] = []
+    refused(manager, "lose unsaved changes", consent=False)
+    manager.GetCurrentFolder.assert_not_called()
+    manager.GotoParentFolder.assert_not_called()
+    manager.GotoRootFolder.assert_not_called()
+    active.GetMediaPool.assert_not_called()
+    name = import_cut(manager, "vertical", consent=True)
+    assert destinations == [()] and moves == [(), ()]
+    manager.CreateProject.assert_called_once_with(name)
+    manager.GotoParentFolder.assert_called_once_with()
+    manager.OpenFolder.assert_not_called()
+
+    for method, value, reason in (
+        ("GotoParentFolder", True, "Cannot identify current folder"),
+        ("GotoParentFolder", 0, "parent folder"),
+        ("GotoParentFolder", None, "parent folder"),
+        ("GotoRootFolder", 1, "library root"),
+        ("GotoRootFolder", False, "library root"),
+        ("GotoRootFolder", None, "library root"),
+        ("GetFolderListInCurrentFolder", [""], "folder list"),
+        ("GetCurrentDatabase", {"DbType": "Cloud", "DbName": "Test"}, "current folder"),
+    ):
+        manager = workspace(placeholder())
+        manager.GetCurrentFolder.return_value = ""
+        getattr(manager, method).return_value = value
+        refused(manager, reason)
+        manager.CreateProject.assert_not_called()
+        manager.OpenFolder.assert_not_called()
+
+    for motion in ("GotoParentFolder", "GotoRootFolder"):
+        for fault, reason in (
+            ("folder", "folder changed"),
+            ("projects", "library changed"),
+            ("children", "library changed"),
+            ("database", "library changed"),
+            ("uid", "Active project changed"),
+        ):
+            active = placeholder()
+            manager = workspace(active)
+            manager.GetCurrentFolder.return_value = ""
+
+            def change(fault=fault, manager=manager, active=active, motion=motion):
+                if fault == "folder":
+                    manager.GetCurrentFolder.return_value = "Root"
+                elif fault == "projects":
+                    manager.GetProjectListInCurrentFolder.return_value.append("New")
+                elif fault == "children":
+                    manager.GetFolderListInCurrentFolder.return_value.append("New")
+                elif fault == "database":
+                    manager.GetCurrentDatabase.return_value["DbName"] = "Other"
+                else:
+                    active.GetUniqueId.return_value = "changed"
+                return motion == "GotoRootFolder"
+
+            getattr(manager, motion).side_effect = change
+            refused(manager, reason)
+            manager.CreateProject.assert_not_called()
+            manager.OpenFolder.assert_not_called()
+            if motion == "GotoParentFolder":
+                manager.GotoRootFolder.assert_not_called()
+
+    nested = ("Work", "Today")
+    for unreadable in (None, "  "):
+        manager, _, _, moves, destinations = library(nested, "")
+        current = manager.GetCurrentFolder.side_effect
+        manager.GetCurrentFolder.side_effect = lambda read=current, bad=unreadable: (
+            bad if read() == "Work" else read()
+        )
+        refused(manager, "Cannot identify current folder")
+        assert not destinations and moves == [("Work",), nested]
+
+    for location in ((), ("Archive", "Old")):
+        manager, _, projects, moves, destinations = library(nested, "")
+        projects[location] = ["Untitled Project"]
+        refused(manager, "already saved")
+        assert not destinations and moves[-3:] == [(), ("Work",), nested]
+
+    manager, _, _, moves, destinations = library(nested, "")
+    current = manager.GetCurrentFolder.side_effect
+    manager.GetCurrentFolder.side_effect = lambda: (
+        "" if current() == "Old" else current()
+    )
+    refused(manager, "folder changed")
+    assert not destinations and moves[-3:] == [(), ("Work",), nested]
+
+    manager, _, _, moves, destinations = library(nested, "")
+    current = manager.GetCurrentFolder.side_effect
+    manager.GetCurrentFolder.side_effect = lambda: (
+        "" if current() == "Today" and moves.count(nested) == 3 else current()
+    )
+    refused(manager, "folder changed. Cannot restore")
+    assert not destinations and moves[-3:] == [(), ("Work",), nested]
+
+    manager, _, _, moves, destinations = library(("Work",), "")
+    manager.GotoRootFolder.side_effect = lambda: False
+    refused(manager, "Cannot verify library root. Cannot restore")
+    assert not destinations and moves == [()]
+    manager.OpenFolder.assert_not_called()
+
+
+empty_root_checks()
 
 
 def exercise(orientation):
