@@ -531,18 +531,32 @@ python3 /private/finish-v02/resolve.py --create-new vertical --voice-isolation 3
 
 #### Bundled LUTs
 
-For automatic node placement with operator verification, use a terminal.
-Select a trusted root that Resolve already scans. Check **Preferences →
-System → General → LUT Locations** for a separate, private location if
-the default LUT directory is shared. A private child under a writable
-root can be replaced, even if the cube matches. Leave shared permissions
-and preferences alone. If no suitable root exists, use manual grading.
+**If the active master LUT directory is writable by other users, use
+manual grading.** A private child, matching cube or second trusted root
+does not remove the shared master from Resolve's search. Leave existing
+permissions and preferences alone. Import without LUT options and use the
+shot markers to apply each bundled cube before its CDL.
+
+For automatic placement, identify the active master using **Open LUT
+Folder** in Project Settings and check all custom locations in
+**Preferences → System → General → LUT Locations**. Use only a setup
+where all these locations are trusted. Resolve 21.2.2.9 reports a relative
+node name. Its scripting interface cannot enumerate active roots. Neither
+a browser entry nor a log with that name proves which file was selected.
+
+Example with a trusted master and one registered custom location
 
 ```sh
 python3 /private/finish-v02/resolve.py --create-new vertical \
-  --lut-root "/absolute/path/to/private/LUT" --confirm-lut-paths
+  --lut-root "/private/grades" --lut-master "/private/master" \
+  --lut-location "/private/grades" --lut-inventory-complete
 ```
 
+- Supply the master once. Repeat `--lut-location` for **every** active
+  custom location, omitting it only if there are none. Select the master
+  or one listed location with `--lut-root`. The operator attests that the
+  list is complete and current with `--lut-inventory-complete`. The SDK
+  cannot check that assertion. If uncertain, omit the LUT options.
 - By default the bridge only reuses matching files in the private
   `Cinebase` subdirectory. Add `--install-luts` to allow creation of that
   directory (0700) and missing `<full lowercase SHA-256>.cube` files
@@ -551,27 +565,22 @@ python3 /private/finish-v02/resolve.py --create-new vertical \
   that operation, use manual grading. It never replaces files. Installed
   cubes persist across imports, even after failure. Confirm your licence
   permits this copy.
-- Use a physical POSIX path without links or replaceable ancestors.
-  The root must belong to you or root and deny group and other writes.
-  Installation alone does not establish discovery. Resolve 21 can return
-  only `Cinebase/<digest>.cube` and the bridge cannot enumerate registered
-  roots. The same name can identify different cubes.
-- With `--confirm-lut-paths`, the bridge refreshes Resolve's list. For
-  each prompted shot, search all locations in the Color page LUT browser
-  for the displayed filename. In column view read **File Path**. Enter
-  the full absolute path shown by Resolve, without quotes, only for a
-  unique match. Leave the answer blank on duplicates, missing entries,
-  relative-only displays or uncertainty. Never infer it from the command.
-- The bridge assigns node 1 by absolute path. When prompted, right-click
-  that shot's node 1, choose **Reveal Selected LUT** and enter its File
-  Path. Repeat before save. These observations are the independent source
-  check. Keep the project, timeline, LUT list and files unchanged while
-  inspecting them. The bridge also checks the SDK readback and cube bytes
-  before CDL and before save. Photos skip both operations.
-- Without a root or interactive confirmation, or if preparation fails, read
-  the warning and shot marker. Apply the specified grade cube and then
-  recreate the CDL from `handoff.json`. The bridge skips both steps for
-  that shot. Videos without a LUT still receive their CDL.
+- Use physical absolute POSIX paths without links or replaceable
+  ancestors. Each root must belong to you or root and deny group and
+  other writes. The macOS check conservatively rejects extended ACL
+  allow entries, including read-only grants. Keep the locations and
+  project unchanged throughout import.
+- The bridge checks every listed root and rejects a second
+  `Cinebase/<digest>.cube` even with identical bytes. After refresh it
+  rechecks the locations and cube, assigns the absolute path to node 1
+  and checks Resolve's relative readback, file contents and uniqueness
+  before CDL and again before save. The success report identifies the
+  operator-attested inventory. Recheck locations before reopening or
+  rendering if the setup has changed. Photos skip both operations.
+- If preparation fails, read the warning and shot marker. Apply the
+  specified grade cube and then recreate the CDL from `handoff.json`.
+  The bridge skips both steps for that shot. Videos without a LUT still
+  receive their CDL.
 - A rejected assignment or uncertain readback stops import before save.
   Inspect the incomplete project and any installed cubes before retrying.
 

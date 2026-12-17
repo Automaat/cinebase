@@ -1071,7 +1071,12 @@ def lut_checks(lut_root):
         assert bridge["check"](root) == plan
         assert run_bridge("--install-luts").returncode
         assert run_bridge("--create-new", "vertical", "--install-luts").returncode
-        assert run_bridge("--create-new", "vertical", "--confirm-lut-paths").returncode
+        inventory = ("--create-new", "vertical", "--lut-root", str(lut_root))
+        for args in (
+            ("--lut-inventory-complete",),
+            ("--lut-master", "a", "--lut-master", "b"),
+        ):
+            assert "exactly one --lut-master" in run_bridge(*inventory, *args).stderr
         assert run_bridge("--diagnose", "--lut-root", str(lut_root)).returncode
         for invalid in ("../private.cube", str(target), "grade-2.cube", None):
             bad = deepcopy(plan)
@@ -1086,7 +1091,12 @@ def lut_checks(lut_root):
     finally:
         manifest.write_bytes(original)
 
-    def run(*, directory=lut_root, install=False, confirm=True, fault=None, stop=None):
+    master = lut_root / "master"
+    master.mkdir(mode=0o700)
+    conflict = master / relative
+    conflict.parent.mkdir(mode=0o700)
+
+    def run(*, directory=lut_root, install=False, locations=None, fault=None, stop=None):
         def append(clip, number):
             if number not in (1, 3):
                 return
@@ -1102,6 +1112,8 @@ def lut_checks(lut_root):
                     raise RuntimeError("private-path")
                 if fault == "switch":
                     manager.GetCurrentProject.return_value = placeholder()
+                if fault == "selected":
+                    conflict.write_bytes(content)
                 node.GetLUT.return_value = (
                     str(target) if fault == "absolute" else relative
                 )
@@ -1115,6 +1127,8 @@ def lut_checks(lut_root):
                 assert grade["NodeIndex"] == "1"
                 if fault == "late":
                     node.GetLUT.return_value = ""
+                if fault == "later-root" and number == 3:
+                    conflict.write_bytes(content)
                 return True
 
             node.SetLUT.side_effect = assign
@@ -1123,31 +1137,20 @@ def lut_checks(lut_root):
         manager, project, _, _, timeline, _, clips = setup_import(
             plan=plan, on_append=append
         )
-        timeline.GetUniqueId.return_value = "lut-timeline"
-        project.GetCurrentTimeline.return_value = timeline
         project.RefreshLUTList.return_value = fault != "refresh"
         if fault == "unsupported":
             project.RefreshLUTList = None
         sdk = Mock()
         sdk.GetProjectManager.return_value = manager
-        # No SDK root enumeration. Simulate independent File Path observations.
-        answers = [str(target)] * 6
-        if fault == "missing":
-            answers = [""] * 2
-        if fault == "duplicate":
-            answers = [str(shared / relative)] * 2
-        if fault == "selected":
-            answers[1] = str(shared / relative)
-        if fault == "later-root":
-            answers[4] = str(shared / relative)
-        if fault == "eof":
-            answers = [EOFError(), EOFError()]
-        with (
-            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
-            patch.object(sys, "stdin") as terminal,
-            patch("builtins.input", side_effect=answers) as prompt,
-        ):
-            terminal.isatty.return_value = fault != "pipe"
+        if fault == "refresh-duplicate":
+            def duplicate():
+                conflict.write_bytes(content)
+                return True
+
+            project.RefreshLUTList.side_effect = duplicate
+        if locations is None:
+            locations = (master, directory)
+        with patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
             try:
                 bridge["create"](
                     sdk,
@@ -1156,7 +1159,7 @@ def lut_checks(lut_root):
                     "vertical",
                     lut_root=directory,
                     install_luts=install,
-                    confirm_lut_paths=confirm,
+                    lut_locations=locations,
                 )
             except bridge["CheckError"] as error:
                 assert (
@@ -1178,8 +1181,7 @@ def lut_checks(lut_root):
             assert report.count("trusted --lut-root") == 2
             assert "Verified LUT before CDL" not in report
         else:
-            assert prompt.call_count == 6
-            assert report.count("Reveal Selected LUT") == 4
+            assert "operator-attested" in report
         assert "Apply grade-" not in timeline.AddMarker.call_args_list[1].args[3]
         for i in (0, 2):
             note = timeline.AddMarker.call_args_list[i].args[3]
@@ -1211,7 +1213,7 @@ def lut_checks(lut_root):
     plan["shots"][2]["shot"]["look"]["lut"]["sha256"] = second_digest
     (root / "grade-2.cube").write_bytes(second)
     for consent in (False, True):
-        report = run(directory=shared, install=consent, confirm=False)
+        report = run(directory=shared, install=consent, locations=(shared,))
         assert report.count("Unsafe LUT root") == 2
         assert report.count("then CDL manually") == 2
     assert [p.stat() for p in shared_files] == before
@@ -1260,17 +1262,56 @@ def lut_checks(lut_root):
     assert target.read_bytes() == b"concurrent"
     assert list(target.parent.iterdir()) == [target]
     target.unlink()
-    assert "outside the selected root" in run(install=True, fault="duplicate")
-    assert target.read_bytes() == content
-    assert "discovery missing" in run(fault="missing")
-    assert "relative LUT names" in run(confirm=False)
-    assert "needs a terminal" in run(fault="pipe")
-    assert "confirmation unavailable" in run(fault="eof")
-    assert "refresh unavailable" in run(fault="unsupported")
-    run(fault="selected", stop="Cannot verify selected LUT path")
-    run(fault="later-root", stop="Cannot verify selected LUT path")
+    for locations, reason in (
+        ((), "Missing complete LUT inventory"),
+        ((master,), "absent from active locations"),
+        ((shared, lut_root), "Unsafe LUT root"),
+        ((lut_root, shared), "Unsafe LUT root"),
+        ((master, lut_root, master), "Duplicate LUT location"),
+        ((master, lut_root / "missing", lut_root), "inaccessible"),
+    ):
+        assert reason in run(install=True, locations=locations)
+        assert not target.exists()
     assert shadow.read_bytes() == content
-    shadow.unlink()
+    inaccessible = lut_root / "unreadable"
+    inaccessible.mkdir(mode=0o700)
+    if os.getuid() != 0:
+        inaccessible.chmod(0)
+        try:
+            assert "inaccessible" in run(locations=(master, inaccessible, lut_root))
+        finally:
+            inaccessible.chmod(0o700)
+    assert not target.exists()
+    conflict.write_bytes(content)
+    assert "Ambiguous" in run(install=True)
+    assert not target.exists()
+    conflict.unlink()
+    conflict.symlink_to(target)
+    assert "Ambiguous" in run(install=True)
+    conflict.unlink()
+    assert "Ambiguous" in run(install=True, fault="refresh-duplicate")
+    assert target.read_bytes() == content
+    conflict.unlink()
+    assert "refresh unavailable" in run(fault="unsupported")
+    for fault in ("selected", "later-root"):
+        run(fault=fault, stop="Cannot verify")
+        conflict.unlink()
+    if sys.platform == "darwin":
+        ancestor = lut_root / "acl-parent"
+        ancestor.mkdir(mode=0o700)
+        grant = "everyone allow add_file,add_subdirectory,delete_child,file_inherit,directory_inherit"
+        subprocess.run(["chmod", "+a", grant, ancestor], check=True)
+        inherited = ancestor / "inherited"
+        inherited.mkdir(mode=0o700)
+        assert "Unsafe LUT ACL" in run(directory=inherited, install=True, locations=(inherited,))
+        assert not (inherited / "Cinebase").exists()
+        for path in (master, target.parent, target):
+            grant = "everyone allow write" if path == target else "everyone allow add_file,delete_child"
+            subprocess.run(["chmod", "+a", grant, path], check=True)
+            try:
+                assert "Unsafe LUT ACL" in run()
+            finally:
+                subprocess.run(["chmod", "-a", grant, path], check=True)
     target.unlink()
     assert "Verified LUT before CDL on 2" in run(install=True)
     assert "Verified LUT before CDL on 2" in run()
