@@ -20,7 +20,8 @@ test("compare three openings with one keyboard scrubber on a narrow phone", asyn
         contentType: "text/html",
         headers: {"content-security-policy": "default-src 'self'; img-src 'self' data:"},
         body: '<link rel="stylesheet" href="/studio.css"><link rel="stylesheet" href="/workspace.css">' +
-          '<details class="timelineHistory" open><section class="openings"></section></details>',
+          '<details class="timelineHistory" open><section class="openings"></section></details>' +
+          '<button aria-label="Menu"><svg width="32" height="32"></svg></button>',
       });
       const file = {
         "/studio.css": "../src/web/studio.css",
@@ -56,6 +57,19 @@ test("compare three openings with one keyboard scrubber on a narrow phone", asyn
     await range.press("ArrowRight");
     await screens.nth(2).getByText("Łódź").waitFor();
     assert((await screens.allInnerTexts()).every(Boolean));
+    const pin = await screens.nth(2).locator("svg").evaluate(svg => {
+      const panel = getComputedStyle(svg.parentElement);
+      return {
+        width: parseFloat(getComputedStyle(svg).width),
+        height: getComputedStyle(svg).height,
+        available: parseFloat(panel.width) - parseFloat(panel.paddingLeft) - parseFloat(panel.paddingRight),
+      };
+    });
+    assert.equal(pin.height, "54px");
+    assert(Math.abs(pin.width - pin.available) < 1);
+    const icon = await button("Menu").locator("svg").boundingBox();
+    assert.equal(icon.width, 17);
+    assert.equal(icon.height, 17);
     await range.press("ArrowRight");
     assert.equal(await screens.nth(2).innerText(), "");
     await button("Zapisz C").press("Enter");
