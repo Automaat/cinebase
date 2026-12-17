@@ -40,6 +40,14 @@ fn routes(cache: &Path) -> Result<Vec<Route>> {
     Ok(routes)
 }
 
+pub(crate) fn route_path(cache: &Path, name: &str) -> Result<Vec<map::Point>> {
+    routes(cache)?
+        .iter()
+        .find(|r| r.name == name)
+        .context("unknown atlas route")?
+        .path()
+}
+
 pub(super) async fn options(State(app): State<App>) -> Web<Json<Value>> {
     let routes = routes(direction::cache(&app)?).map_err(failed)?;
     Ok(Json(

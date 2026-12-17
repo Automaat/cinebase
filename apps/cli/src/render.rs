@@ -163,6 +163,20 @@ pub(crate) enum Bus {
     Music,
 }
 
+pub(crate) fn still_bytes(db: &Catalog, cache: &Path, shot: &Shot) -> Result<Vec<u8>> {
+    let id = shot.asset;
+    let cached = cache.join(format!("{id}.jpg"));
+    if let Some(digest) = &shot.jpeg_digest {
+        finished_jpeg(&cache.join("finishes"), id, digest)
+            .with_context(|| format!("check the exact Lightroom JPEG at CACHE/finishes/{id}.jpg"))
+    } else if cached.is_file() && db.export_digest(id)?.is_none() {
+        ensure!(cached.symlink_metadata()?.is_file(), "linked still");
+        Ok(fs::read(cached)?)
+    } else {
+        db.studio_image(id)?.context("missing indexed still")
+    }
+}
+
 pub(crate) fn finished_jpeg(root: &Path, id: i64, digest: &str) -> Result<Vec<u8>> {
     let source = root.join(format!("{id}.jpg"));
     let meta = source.symlink_metadata()?;
@@ -675,7 +689,8 @@ impl Render {
             revision.captions = cards;
         }
         if let Some(design) = design {
-            let layer = crate::remotion::Layer::prepare(design, tmp.path(), self.hd)?;
+            let props = design.props(db, &self.cache, &plan, &revision)?;
+            let layer = crate::remotion::Layer::prepare(design, &props, tmp.path(), self.hd)?;
             revision.attach(&plan, layer)?;
         }
         self.mix(&plan, tmp.path(), &schedule)?;

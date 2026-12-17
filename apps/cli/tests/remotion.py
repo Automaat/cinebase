@@ -155,6 +155,10 @@ def exercise(root):
     offline = {**os.environ, "PATH": str(tools)}
     for change in (
         {"composition": "other"},
+        {"composition": "PhotoReveal", "shot": 0},
+        {"composition": "PhotoReveal", "shot": 1},
+        {"composition": "TravelRoute", "route": "Missing"},
+        {"composition": "KineticCaptions"},
         {"url": "https://example.invalid"},
         {"end": 7},
         {"end": 1},
@@ -218,5 +222,164 @@ def exercise(root):
     )
 
 
+def coverage(movie):
+    frames = run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        movie,
+        "-vf",
+        "alphaextract,scale=90:160:flags=area,format=gray",
+        "-f",
+        "rawvideo",
+        "-",
+    )
+    size = 90 * 160
+    assert len(frames) == size * 3
+    visible = []
+    for offset in range(0, len(frames), size):
+        pixels = frames[offset : offset + size]
+        active = [i for i, a in enumerate(pixels) if a > 80]
+        assert all(8 <= i % 90 < 79 and 21 <= i // 90 < 126 for i in active)
+        visible.append(bool(active))
+    return visible
+
+
+def templates(root):
+    cli = [Path(sys.argv[1]).resolve(), "--db", root / "photos.sqlite"]
+    card = root / "photos"
+    card.mkdir()
+    for i, color in enumerate(("red", "green"), 1):
+        jpg = card / f"{i}.jpg"
+        run(
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color={color}:s=160x90",
+            "-frames:v",
+            "1",
+            "-threads",
+            "1",
+            jpg,
+        )
+        shutil.copyfile(jpg, root / jpg.name)
+    scan = json.loads(run(*cli, "scan", "photos", card))
+    assert scan["photos"] == 2, scan
+    run(*cli, "analyze", card, "1", "2")
+    plan = root / "photos.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "name": "Światło",
+                "shots": [{"asset": i, "start_ms": 0, "frames": 3} for i in (1, 2)],
+            }
+        )
+    )
+    plain = root / "source"
+    run(*cli, "render", plan, root, plain)
+    (plain / "captions").mkdir()
+    (plain / "captions/cues.json").write_text(
+        json.dumps(
+            [
+                {"start": 0, "end": 2, "text": "Zażółć gęślą jaźń"},
+                {"start": 3, "end": 6, "text": "Łódź " * 60},
+            ]
+        )
+    )
+    atlas = root / "atlas"
+    atlas.mkdir()
+    (atlas / "land.geojson").write_text('{"features":[]}')
+    (atlas / "routes.json").write_text(
+        json.dumps(
+            [
+                {
+                    "name": "Łuk",
+                    "origin": "A",
+                    "destination": "B",
+                    "points": [[11.12345, 50], [11.5, 50.2], [12, 50]],
+                }
+            ]
+        )
+    )
+    spec = root / "template.json"
+    offline = {**os.environ, "PATH": str(root / "tools")}
+    photo = root / "1.jpg"
+    original = photo.read_bytes()
+    photo.write_bytes(b"not a JPEG")
+    spec.write_text(
+        json.dumps(
+            {
+                "composition": "PhotoReveal",
+                "color": "white",
+                "shot": 0,
+                "start": 0,
+                "end": 1,
+            }
+        )
+    )
+    result = subprocess.run(
+        [*cli, "render", plan, root, root / "invalid", "--remotion", spec],
+        env=offline,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode and b"remotion-setup" not in result.stderr
+    photo.write_bytes(original)
+    for name, fields in [
+        ("PhotoReveal", {"shot": 0}),
+        ("BehindTheShot", {"shot": 1, "note": "Światło " * 15}),
+        ("ExposureSettings", {"shot": 0}),
+        ("TravelRoute", {"route": "Łuk"}),
+        ("ContactSheet", {"shots": [0, 1]}),
+        ("KineticCaptions", {}),
+        ("BeforeAfter", {"before": 0, "after": 1}),
+        ("LocationIntro", {"location": "Ł" * 80}),
+    ]:
+        print("Checking", name, flush=True)
+        design = {"composition": name, "color": "amber", "start": 1, "end": 4, **fields}
+        spec.write_text(json.dumps(design))
+        cut, output = root / name, root / f"{name}-resolve"
+        run(*cli, "render", plain / "edit.json", root, cut, "--remotion", spec)
+        edit = json.loads(run(*cli, "edit-plan", root, "--cut", cut, env=offline))
+        assert edit["overlays"][0]["design"] == design
+        assert edit["schedule"]["frames"] == 6 and edit["fps"] == 30
+        assert "11.12345" not in json.dumps(edit) and "data:image" not in json.dumps(
+            edit
+        )
+        run(
+            *cli,
+            "resolve",
+            cut,
+            root,
+            output,
+            "--source",
+            f"photos={card}",
+            env=offline,
+        )
+        run(sys.executable, output / "resolve.py")
+        handoff = json.loads((output / "handoff.json").read_text())
+        assert handoff["remotion"] == {
+            k: design[k] for k in ("composition", "color", "start", "end")
+        }
+        for directory, target in [(cut, "preview"), (output, "4k")]:
+            mov = directory / f"remotion-vertical-{target}.mov"
+            assert coverage(mov) == [True, name != "KineticCaptions", True], name
+            for orientation in ("vertical", "landscape"):
+                doc = json.loads((directory / f"{orientation}.otio").read_text())
+                gap, clip = doc["tracks"]["children"][1]["children"]
+                assert gap["source_range"]["duration"]["value"] == 1
+                assert clip["source_range"]["duration"]["value"] == 3
+            if name == "BeforeAfter":
+                w, h = (720, 1280) if target == "preview" else (2160, 3840)
+                rgb = pixel(mov, w // 2, h // 2)
+                assert rgb[0] > 180 and rgb[-2] > 80 and rgb[-3] < 30, rgb
+
+
 with tempfile.TemporaryDirectory() as temp:
     exercise(Path(temp))
+    templates(Path(temp))

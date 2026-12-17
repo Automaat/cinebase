@@ -4,6 +4,7 @@ mod direction;
 mod events;
 mod grading;
 mod graphics;
+pub(crate) use graphics::route_path;
 mod ideas;
 mod inbox;
 mod lightroom_sync;
