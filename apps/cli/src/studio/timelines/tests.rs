@@ -292,6 +292,38 @@ fn agent_plan_validates_ranges_scope_and_locks() {
 }
 
 #[test]
+fn locked_speech_detects_a_changed_model_or_proxy() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let cache = tempfile::tempdir().unwrap();
+    let root = cache.path();
+    std::fs::write(root.join("1.mp4"), b"proxy").unwrap();
+    let plan = json!({"version":1,"name":"Voice","shots":[
+        {"asset":1,"start_ms":0,"frames":60}],
+        "audio":[{"asset":1,"start_ms":0,"frames":60,"at_frame":0,"speech":true}],
+        "sound":{"cleanup":"auto"}});
+    write(&db, id, json!({"plan":plan})).unwrap();
+    let current = inspect(&db, id, None).unwrap();
+    let patch = patch_for(&current, json!({"locks":["audio"]}));
+    let doc = apply(&db, id, patch, Some(root)).unwrap();
+    let locked: Plan = serde_json::from_value(doc["plan"].clone()).unwrap();
+    let inputs = || crate::revision::Inputs::preview(&db, root, &locked);
+    assert!(inputs().is_ok());
+    std::fs::create_dir(root.join("models")).unwrap();
+    std::fs::write(root.join("models/dpdfnet2_48khz_hr.onnx"), b"invalid").unwrap();
+    assert!(inputs().is_err());
+    let unlocked = write(&db, id, json!({"locks":[]})).unwrap();
+    let plan: Plan = serde_json::from_value(unlocked["plan"].clone()).unwrap();
+    assert!(crate::revision::Inputs::preview(&db, root, &plan).is_ok());
+    let restored = write(&db, id, json!({"restore":doc["version"]})).unwrap();
+    assert_eq!(restored["locks"], json!([]));
+    let plan: Plan = serde_json::from_value(restored["plan"].clone()).unwrap();
+    assert!(plan.sound.cleanup_lock.is_none());
+    std::fs::write(root.join("1.mp4"), b"replacement").unwrap();
+    assert!(crate::revision::Inputs::preview(&db, root, &plan).is_ok());
+}
+
+#[test]
 fn speed_curves_follow_source_bounds_locks_and_history() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let id = setup(&mut db, "reel");

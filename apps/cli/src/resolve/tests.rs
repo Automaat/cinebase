@@ -301,7 +301,10 @@ fn retimed_handoff(db: &Catalog, export: &Export, source: &Path) -> Result<()> {
     assert_eq!(manifest["shots"][2]["at"], 105);
     render::mix_bus(
         &plan,
-        root,
+        crate::sound::cleanup::Speech {
+            cache: root,
+            profile: None,
+        },
         &root.join("mix.wav"),
         &plan.schedule(db)?,
         Bus::Mix,

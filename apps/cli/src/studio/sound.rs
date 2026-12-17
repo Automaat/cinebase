@@ -91,8 +91,10 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
         let source = super::music::info(file.parent().ok_or(StatusCode::NOT_FOUND)?)
             .map_or(slug, |mix| mix.source);
         let takes = crate::sound::voice::list(cache, &source);
+        let cleanup = crate::revision::optional::<crate::revision::Revision>(&file.with_file_name("revision.json"))
+            .map_err(failed)?.and_then(|r| r.inputs.cleanup);
         Ok(Json(json!({"files":library(cache),"events":events,"hints":suggestions(&cards),
-            "sound":plan.sound,"source":source,"takes":takes,"frames":playback,
+            "sound":plan.sound,"speech_cleanup":cleanup,"source":source,"takes":takes,"frames":playback,
             "timing":timing,"source_frames":total})))
     }).await.map_err(failed)?
 }

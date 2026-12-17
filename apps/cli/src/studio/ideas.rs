@@ -319,6 +319,7 @@ fn assemble(b: &Inspiration, lines: &[Line], look: &Look) -> Plan {
     if let Some(last) = plan.shots.last_mut() {
         last.fade_out = true;
     }
+    plan.default_speech_cleanup();
     plan
 }
 

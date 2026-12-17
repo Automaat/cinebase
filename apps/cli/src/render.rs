@@ -267,10 +267,14 @@ impl Render {
         plan: &Plan,
         dir: &Path,
         schedule: &crate::timing::Schedule,
+        profile: Option<&crate::sound::cleanup::Profile>,
     ) -> Result<()> {
         mix_bus(
             plan,
-            &self.cache,
+            crate::sound::cleanup::Speech {
+                cache: &self.cache,
+                profile,
+            },
             &dir.join("mix.wav"),
             schedule,
             Bus::Mix,
@@ -282,19 +286,30 @@ impl Render {
 
 pub(crate) fn mix_bus(
     plan: &Plan,
-    cache: &Path,
+    speech: crate::sound::cleanup::Speech<'_>,
     dest: &Path,
     schedule: &crate::timing::Schedule,
     bus: Bus,
     music: Option<&Path>,
     source: impl Fn(i64) -> PathBuf,
 ) -> Result<()> {
+    let cache = speech.cache;
+    let mut processed = Vec::new();
+    let mut add_speech = |cmd: &mut Command, event, path: &Path, start, frames| -> Result<bool> {
+        if let Some(file) = speech.prepare(event, path, start, frames)? {
+            cmd.args(["-f", "f32le", "-ar", "48000", "-ac", "1"]);
+            input(cmd, file.path(), 0);
+            processed.push(file);
+            return Ok(true);
+        }
+        Ok(false)
+    };
     let includes = |kind| bus == Bus::Mix || bus == kind;
     let mut cmd = ffmpeg();
     let mut filters = Vec::new();
     let mut pads = String::new();
     let total = schedule.frames;
-    for (s, range) in plan.audio.iter().zip(&schedule.audio) {
+    for (index, (s, range)) in plan.audio.iter().zip(&schedule.audio).enumerate() {
         if !includes(if s.speech {
             Bus::Dialogue
         } else {
@@ -303,7 +318,18 @@ pub(crate) fn mix_bus(
             continue;
         }
         let i = filters.len();
-        input(&mut cmd, &source(s.asset), s.start_ms);
+        let path = source(s.asset);
+        if !s.speech
+            || !add_speech(
+                &mut cmd,
+                Some(index),
+                &path,
+                s.start_ms as u64 * 48,
+                s.frames,
+            )?
+        {
+            input(&mut cmd, &path, s.start_ms);
+        }
         let at = range.start;
         let d = (range.end - at) as f64 / FPS as f64;
         let ramp = (d * 0.15).min(if s.speech { 0.03 } else { 0.24 });
@@ -352,9 +378,14 @@ pub(crate) fn mix_bus(
         .filter(|_| includes(Bus::Dialogue))
     {
         let i = filters.len();
-        cmd.args(["-f", "wav"]);
-        input(&mut cmd, &voice.path(cache), 0);
-        let start = voice.start_frame * SAMPLES;
+        let path = voice.path(cache);
+        let mut start = voice.start_frame * SAMPLES;
+        if add_speech(&mut cmd, None, &path, start.into(), voice.frames)? {
+            start = 0;
+        } else {
+            cmd.args(["-f", "wav"]);
+            input(&mut cmd, &path, 0);
+        }
         let end = start + voice.frames * SAMPLES;
         let delay = voice.at_frame * SAMPLES;
         let gain = voice.gain_db;
@@ -720,7 +751,12 @@ impl Render {
             )?;
             revision.attach(&plan, layer)?;
         }
-        self.mix(&plan, tmp.path(), &schedule)?;
+        self.mix(
+            &plan,
+            tmp.path(),
+            &schedule,
+            revision.inputs.cleanup.as_ref(),
+        )?;
         let resources = Resources {
             overlay: revision.remotion.as_ref().map(|layer| &layer.design),
             font: font.as_ref(),
@@ -739,7 +775,7 @@ impl Render {
         ensure!(!self.output.try_exists()?, "output exists");
         fs::rename(tmp.path(), &self.output)?;
         Ok(
-            serde_json::json!({"frames":total,"fps":FPS,"shots":plan.shots.len(),"output":self.output}),
+            serde_json::json!({"frames":total,"fps":FPS,"shots":plan.shots.len(),"output":self.output,"speech_cleanup":revision.inputs.cleanup}),
         )
     }
 }

@@ -125,6 +125,14 @@ fn assemble(app: &App, request: Request) -> Web<Batch> {
         &request.revision,
         &brief,
         &versions,
+        crate::sound::cleanup::identity(
+            &db,
+            cache(app)?,
+            versions
+                .iter()
+                .flat_map(|v| v.plan.audio.iter().map(|a| a.asset)),
+        )
+        .map_err(failed)?,
         &cfg.caption_font,
         cfg.caption_face,
     ))?;

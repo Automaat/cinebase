@@ -587,7 +587,25 @@ fn prepare(
         }
         Change::Remotion(choice) => doc.remotion = choice,
         Change::Route(route) => doc.route = route,
-        Change::Locks(locks) => doc.locks = locks,
+        Change::Locks(locks) => {
+            if let Some(plan) = &mut doc.plan
+                && locks.contains(&Lock::Audio)
+                && !doc.locks.contains(&Lock::Audio)
+                && !matches!(
+                    plan.sound.cleanup,
+                    None | Some(crate::sound::cleanup::Mode::Off)
+                )
+            {
+                let cache = cache.ok_or(invalid)?;
+                let profile =
+                    crate::sound::cleanup::Profile::read(db, cache, plan).map_err(failed)?;
+                plan.sound.cleanup_lock = Some(
+                    crate::revision::Inputs::speech_lock(cache, plan, profile.as_ref())
+                        .map_err(failed)?,
+                );
+            }
+            doc.locks = locks;
+        }
         Change::Restore(version) => {
             let prior = load(db, id, Some(version))?;
             if prior.source != source {
@@ -610,6 +628,12 @@ fn prepare(
             doc.remotion = None;
             doc.route = None;
         }
+    }
+    // Restore and undo copy historical plans, but keep the current locks.
+    if !doc.locks.contains(&Lock::Audio)
+        && let Some(plan) = &mut doc.plan
+    {
+        plan.sound.cleanup_lock = None;
     }
     if !unlock {
         let new = json!(doc);

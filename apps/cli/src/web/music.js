@@ -111,6 +111,12 @@ async function makeMix(options) {
   }
 }
 let soundSlug, soundFrame, soundOptions;
+$("speechCleanup").onchange = () => {
+  const manual = $("speechCleanup").value === "manual";
+  $("speechAmount").hidden = !manual;
+  $("speechStrength").disabled = !manual;
+  $("speechStrength").required = manual;
+};
 $("soundDesk").ontoggle = () => {
   if ($("soundDesk").open) loadSound($("revision").value);
 };
@@ -124,6 +130,18 @@ async function loadSound(slug) {
     if (slug !== soundSlug) return;
     soundOptions = data;
     narration.load(data);
+    const cleanup = data.sound.cleanup;
+    const speech = data.sound.voice || data.events.some((event) => event.speech);
+    $("speechCleanup").value = cleanup?.strength ? "manual" : (cleanup ?? (speech ? "off" : "auto"));
+    $("speechStrength").value = cleanup?.strength ?? 75;
+    $("speechCleanup").onchange();
+    $("speechResult").textContent = ({
+      ready: "W tej wersji odszumiono mowę lokalnie.",
+      clean: "Mowa była czysta. Pominięto odszumianie.",
+      missing_model: "Brak modelu AI. Zachowano oryginalny dźwięk.",
+      invalid_model: "Błędna suma kontrolna modelu. Zachowano oryginalny dźwięk.",
+      unavailable_runtime: "Nie udało się uruchomić modelu. Zachowano oryginalny dźwięk.",
+    })[data.speech_cleanup?.state] ?? "";
     $("soundStatus").textContent = "";
     $("soundCleanup").hidden = $("soundHandles").hidden = !data.events.length;
     $("isolate").disabled = !data.events.some((event) => event.speech);
@@ -202,6 +220,9 @@ $("soundForm").onsubmit = (e) => {
   const tail = Number($("soundTail").value);
   makeMix({
     sound: {
+      cleanup: $("speechCleanup").value === "manual"
+        ? { strength: Number($("speechStrength").value) }
+        : $("speechCleanup").value,
       wind: $("wind").checked,
       denoise: $("denoise").checked,
       isolate: $("isolate").checked,

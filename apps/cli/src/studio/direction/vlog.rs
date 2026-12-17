@@ -363,12 +363,19 @@ fn prepare(app: &App, input: &Input) -> Web<Job> {
     let tracked = tracking::apply(&mut plan, &app.tracks, None);
     let overrides = crate::finishing::load(cache).map_err(failed)?;
     crate::finishing::attach(&db, cache, &mut plan, &overrides).map_err(failed)?;
+    plan.default_speech_cleanup();
     let frames = plan.validate(&db).map_err(failed)?;
     if frames < 60 * FPS {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let route = crate::studio::timelines::animation(&db, input.scope.project)?;
-    let mut id = digest(&("vlog-v1", &plan, &chapters, &track_stamp, &config))?;
+    let speech = crate::sound::cleanup::identity(
+        &db,
+        cache,
+        plan.audio.iter().filter(|a| a.speech).map(|a| a.asset),
+    )
+    .map_err(failed)?;
+    let mut id = digest(&("vlog-v1", &plan, &chapters, &track_stamp, &config, speech))?;
     if let Some(layer) = &route {
         id = digest(&("route-v1", id, layer))?;
     }

@@ -379,7 +379,12 @@ fn mix(cache: &Path, audio: Value, sound: Value) -> Result<Vec<f32>> {
         finish: false,
         hd: false,
     }
-    .mix(&plan, dir.path(), &crate::timing::Schedule::new(&plan))?;
+    .mix(
+        &plan,
+        dir.path(),
+        &crate::timing::Schedule::new(&plan),
+        None,
+    )?;
     let output = ffmpeg()
         .arg("-i")
         .arg(dir.path().join("mix.wav"))

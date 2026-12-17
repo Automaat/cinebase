@@ -382,6 +382,7 @@ impl Material {
             plan.shots.push(still);
         }
         plan.shots.last_mut().unwrap().fade_out = true;
+        plan.default_speech_cleanup();
         Ok(plan)
     }
 }
@@ -651,6 +652,8 @@ fn prepare(app: App, input: Input) -> Web<Job> {
         .collect::<Vec<_>>();
     let mut id = digest(&(
         "agent-v4",
+        crate::sound::cleanup::identity(&db, cache, material.quotes.iter().map(|q| q.asset))
+            .map_err(failed)?,
         &relevant,
         crate::visuals::model::installed(cache),
         &input.brief,
