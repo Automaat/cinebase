@@ -470,10 +470,16 @@ python3 /private/finish-v02/resolve.py --create-new landscape
    checks every folder twice without opening projects, then returns to the
    starting folder to create the new project. A saved `Untitled Project`
    or a conflicting destination name anywhere in the library blocks import.
-   Keep Project Manager idle. The SDK reports folder names only, so the
-   bridge refuses duplicate names, blank names (even at the root),
-   incomplete results and detected changes.
-   It cannot detect a consistently omitted folder or lock the library.
+   Keep Project Manager idle. Resolve Studio 21.2.2.9 can report the root
+   of a local Disk library as exactly `""`. The bridge accepts this only
+   when moving to the parent returns `False` without changing location,
+   going to the root returns `True`, and both checks preserve the empty
+   name, folder and project lists, database and active project ID.
+   Named roots still work. Blank child names, whitespace-only names,
+   duplicate names, incomplete results and detected changes block import.
+   The SDK reports only the current folder name. The bridge cannot detect
+   a consistently omitted folder, distinguish identical SDK observations
+   or lock the library between the last check and project creation.
 
    If verification fails, check your location in Project Manager. The bridge
    attempts to retrace verified steps, but navigation can fail or stop when
