@@ -310,6 +310,10 @@ ordinary timeline and clean render still work without this setup.
    both formats. Use **Usuń szablon** for a clean revision, or restore
    an earlier version. Review movies remain clean comparison backgrounds.
    If the renderer is offline, saved choices stay available for later.
+   Remove a linked template before changing its photos or speech cues,
+   then preview it again. Studio rejects edits that invalidate the saved
+   inputs. For a CLI snapshot of a template using a full Lightroom reveal,
+   provide the matching `CACHE/finishes/ID.jpg`.
 
 #### Lightdesk entry point v1
 

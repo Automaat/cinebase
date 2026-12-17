@@ -499,7 +499,9 @@ function openTimeline(project, desk, data) {
       } catch (e) {
         conflict = e.status === 409;
         status.textContent = conflict
-          ? "Konflikt · zamknij i otwórz projekt ponownie"
+          ? timeline.draft.remotion
+            ? "Konflikt · otwórz projekt ponownie. Przed zmianą ujęć lub napisów usuń powiązany szablon."
+            : "Konflikt · zamknij i otwórz projekt ponownie"
           : "Nie zapisano · sprawdź materiały i połączenie";
         if (!bar.isConnected) toast(status.textContent);
       } finally {

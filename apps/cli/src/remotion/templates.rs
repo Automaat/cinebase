@@ -76,6 +76,19 @@ fn pixels(mut image: DynamicImage, edge: u32) -> Result<String> {
 }
 
 impl Design {
+    pub fn label(&self) -> Option<&str> {
+        match &self.template {
+            Template::BehindTheShot { note, .. } => Some(note),
+            Template::LocationIntro { location, .. } => Some(location),
+            Template::TravelRoute { route } => Some(route),
+            _ => None,
+        }
+    }
+
+    pub fn burns_captions(&self) -> bool {
+        matches!(self.template, Template::KineticCaptions {})
+    }
+
     pub fn placement(&self) -> Value {
         let mut data = json!(self);
         data.as_object_mut()

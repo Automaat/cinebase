@@ -208,6 +208,19 @@ impl EditPlan {
         } else {
             let cards = captions::timeline(db, &plan)?;
             captions::validate(&cards, frames)?;
+            if let Some(choice) = &doc.remotion {
+                let props = choice.design.props(
+                    db,
+                    &self.cache,
+                    &plan,
+                    &self.cache.join("finishes"),
+                    &cards,
+                )?;
+                ensure!(
+                    digest((&choice.design, props))? == choice.fingerprint,
+                    "stale template"
+                );
+            }
             (Inputs::preview(db, &self.cache, &plan)?, cards, false)
         };
         let mut overlays = overlays(&doc, frames)?;

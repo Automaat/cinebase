@@ -125,21 +125,24 @@ fn current(db: &Catalog, id: i64, revision: &Preview) -> Check<(Document, u32)> 
     Ok((doc, frames))
 }
 
-fn private_opening(plan: &Plan, opening: &[String]) -> bool {
+fn private_overlay(plan: &Plan, labels: &[impl AsRef<str>], range: std::ops::Range<u32>) -> bool {
     let mut start = 0;
     for shot in &plan.shots {
-        if start >= crate::studio::graphics::LENGTH {
+        if start >= range.end {
             break;
         }
-        let labels: Vec<_> = opening
+        start += shot.play_frames();
+        if start <= range.start {
+            continue;
+        }
+        let visible: Vec<_> = labels
             .iter()
-            .map(String::as_str)
+            .map(AsRef::as_ref)
             .chain([shot.title.as_str(), shot.subtitle.as_str()])
             .collect();
-        if privacy::private_frame(&labels) {
+        if privacy::private_frame(&visible) {
             return true;
         }
-        start += shot.play_frames();
     }
     false
 }
@@ -153,16 +156,39 @@ pub(super) fn seal(
     fonts: &[Typeface],
 ) -> Result<()> {
     let (doc, frames) = current(db, project, revision).map_err(anyhow::Error::msg)?;
+    let plan = doc
+        .plan
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("missing plan"))?;
     let mut private_scene = false;
+    if let Some(choice) = &doc.remotion {
+        let design = &choice.design;
+        if let Some(label) = design.label() {
+            private_scene = private_overlay(plan, &[label], design.start..design.end);
+        }
+        // Later subtitle edits cannot redact speech already burned into the film.
+        if design.burns_captions() {
+            let cues = crate::captions::timeline(db, plan)?;
+            let visible: Vec<_> = cues
+                .iter()
+                .filter(|c| c.start < design.end && design.start < c.end)
+                .collect();
+            private_scene |= privacy::private_cues(visible.iter().map(|c| c.text.as_str()))
+                || visible.iter().any(|c| {
+                    private_overlay(
+                        plan,
+                        &[&c.text],
+                        c.start.max(design.start)..c.end.min(design.end),
+                    )
+                });
+        }
+    }
     if let Some(design) = &doc.opening {
-        let plan = doc
-            .plan
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("missing plan"))?;
         fs::write(dir.join("opening.json"), serde_json::to_vec(&design)?)?;
         for name in ["vertical.mp4", "landscape.mp4"] {
             let scene = design.timeline_scene(cache, fonts, name == "vertical.mp4")?;
-            private_scene |= private_opening(plan, &scene.labels);
+            private_scene |=
+                private_overlay(plan, &scene.labels, 0..crate::studio::graphics::LENGTH);
             let out = dir.join("opening.mp4");
             scene.overlay_span(&dir.join(name), &out, frames, None)?;
             fs::rename(out, dir.join(name))?;
@@ -334,6 +360,11 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
                 .flat_map(|s| [s.title.as_str(), s.subtitle.as_str()]),
         )
         .chain(tracks.pl.iter().chain(&tracks.en).map(|c| c.text.as_str()))
+        .chain(
+            doc.remotion
+                .as_ref()
+                .and_then(|choice| choice.design.label()),
+        )
         .any(privacy::ambiguous)
     {
         warnings.push("checkText");

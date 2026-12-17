@@ -64,6 +64,11 @@ pub(super) fn setup(db: &mut Catalog, kind: &str) -> i64 {
     .unwrap()
 }
 
+fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
+    let (scope, doc) = prepare(db, id, patch, cache)?;
+    append(db, &scope, &doc)
+}
+
 fn patch_for(state: &Value, change: Value) -> Patch {
     serde_json::from_value(
         json!({"version":state["version"],"source":state["source"],"change":change}),

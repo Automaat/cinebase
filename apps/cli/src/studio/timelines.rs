@@ -729,9 +729,8 @@ fn prepare(
     Ok((scope, doc))
 }
 
-fn apply(db: &Catalog, id: i64, patch: Patch, cache: Option<&FsPath>) -> Web<Value> {
-    let (scope, doc) = prepare(db, id, patch, cache)?;
-    db.append_timeline(&scope, &serde_json::to_string(&doc).map_err(failed)?)
+fn append(db: &Catalog, scope: &TimelineScope, doc: &Document) -> Web<Value> {
+    db.append_timeline(scope, &serde_json::to_string(doc).map_err(failed)?)
         .map_err(|_| StatusCode::CONFLICT)?;
     Ok(json!(doc))
 }
@@ -756,19 +755,15 @@ pub(super) async fn patch(
 ) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         review::validate_opening(&app, &data)?;
-        if let Change::Remotion(Some(choice)) = &data.change {
-            let db = Catalog::read_view(&app.path).map_err(failed)?;
-            let revision = Preview {
-                version: data.version,
-                source: data.source.clone(),
-            };
-            let preview = variants::project(&app, &db, id, &revision, &choice.design)?;
-            if choice.fingerprint != preview.fingerprint {
-                return Err(StatusCode::CONFLICT);
-            }
+        let db = Catalog::read_view(&app.path).map_err(failed)?;
+        let locks_only = matches!(data.change, Change::Locks(_));
+        let (scope, doc) = prepare(&db, id, data, app.options.cache.as_deref())?;
+        if !locks_only {
+            variants::verify(&app, &db, &doc)?;
         }
+        drop(db);
         let db = app.db.lock().map_err(failed)?;
-        apply(&db, id, data, app.options.cache.as_deref()).map(Json)
+        append(&db, &scope, &doc).map(Json)
     })
     .await
     .map_err(failed)?

@@ -70,6 +70,7 @@ async fn preview(
         validate_opening(&app, &patch)?;
         let db = Catalog::read_view(&app.path).map_err(failed)?;
         let (_, doc) = prepare(&db, id, patch, app.options.cache.as_deref())?;
+        super::variants::verify(&app, &db, &doc)?;
         Ok(Json(json!(doc)))
     })
     .await
