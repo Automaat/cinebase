@@ -70,6 +70,9 @@ def check_bridge(output, orientation):
         clip = Mock()
         clip.GetStart.return_value = request["recordFrame"]
         clip.GetDuration.return_value = request["endFrame"] - request["startFrame"]
+        clip.GetEnd.return_value = (
+            request["recordFrame"] + clip.GetDuration.return_value
+        )
         return [clip]
 
     pool.ImportMedia.side_effect = ingest

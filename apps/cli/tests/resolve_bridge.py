@@ -322,8 +322,7 @@ preflight_failures()
 creation_failures()
 
 
-def exercise(orientation):
-    active = placeholder() if orientation == "landscape" else None
+def setup_import(active=None, plan=data, on_append=None):
     manager = workspace(active)
     project = Mock()
     project.GetUniqueId.return_value = "new"
@@ -341,7 +340,7 @@ def exercise(orientation):
     pool = project.GetMediaPool.return_value
     timeline = pool.CreateEmptyTimeline.return_value
     timeline.GetStartFrame.return_value = 108000
-    timeline.GetEndFrame.return_value = 108000 + data["frames"]
+    timeline.GetEndFrame.return_value = 108000 + plan["frames"]
     timeline.GetTrackCount.return_value = 1
     source = Mock()
     source.GetClipProperty.return_value = "160 x 90"
@@ -353,10 +352,21 @@ def exercise(orientation):
         clip = Mock()
         clip.GetStart.return_value = request["recordFrame"]
         clip.GetDuration.return_value = request["endFrame"] - request["startFrame"]
+        clip.GetEnd.return_value = (
+            request["recordFrame"] + clip.GetDuration.return_value
+        )
         clips.append(clip)
+        if on_append:
+            on_append(clip, len(clips))
         return [clip]
 
     pool.AppendToTimeline.side_effect = append
+    return manager, project, settings, pool, timeline, source, clips
+
+
+def exercise(orientation):
+    active = placeholder() if orientation == "landscape" else None
+    manager, project, settings, pool, timeline, source, clips = setup_import(active)
     sdk = Mock()
     sdk.scriptapp.return_value.GetProjectManager.return_value = manager
     args = ["resolve.py", "--create-new", orientation]
@@ -380,6 +390,8 @@ def exercise(orientation):
     assert settings["timelineFrameRate"] == "30"
     assert int(settings["timelineResolutionWidth"]) == data["formats"][orientation][0]
     assert len(clips) == 7
+    for clip in clips:
+        clip.SetEnd.assert_not_called()
     assert clips[0].SetCDL.call_args.args[0]["Slope"] == "2.0 2.0 2.0"
     assert clips[1].SetProperty.call_args == call("Scaling", 2)
     assert source.LinkProxyMedia.call_count == 1
@@ -424,3 +436,114 @@ def exercise(orientation):
 
 for orientation in ("vertical", "landscape"):
     exercise(orientation)
+
+
+def set_duration(clip, frames):
+    clip.GetDuration.return_value = frames
+    clip.GetEnd.return_value = clip.GetStart.return_value + frames
+
+
+def consecutive_photos():
+    photo, video = data["shots"][1:]
+    plan = dict(
+        data,
+        frames=135,
+        shots=[
+            dict(photo, at=0, shot=dict(photo["shot"], frames=45)),
+            dict(photo, at=45, shot=dict(photo["shot"], frames=60)),
+            dict(video, at=105),
+        ],
+    )
+
+    def append(clip, number):
+        if number in (2, 3):
+            assert clips[-2].GetEnd() == clip.GetStart()
+            assert clips[-2].GetDuration() == (45 if number == 2 else 60)
+        if number <= 2:
+            set_duration(clip, 150)
+
+            def trim(end):
+                set_duration(clip, end - clip.GetStart())
+                return True
+
+            clip.SetEnd.side_effect = trim
+
+    manager, _, _, pool, timeline, _, clips = setup_import(plan=plan, on_append=append)
+    resolve = Mock()
+    resolve.GetProjectManager.return_value = manager
+    bridge["create"](resolve, root, plan, "vertical")
+    clips[0].SetEnd.assert_called_once_with(108045)
+    clips[1].SetEnd.assert_called_once_with(108105)
+    for clip in clips[2:]:
+        clip.SetEnd.assert_not_called()
+    assert clips[2].GetEnd() == 108135
+    assert pool.AppendToTimeline.call_args_list[2].args[0][0]["startFrame"] == 31.5
+    assert [marker.args[0] for marker in timeline.AddMarker.call_args_list] == [
+        0,
+        45,
+        105,
+    ]
+    assert all(clip.GetDuration() == 135 for clip in clips[3:])
+    manager.SaveProject.assert_called_once()
+
+
+def timing_failures():
+    def append(clip, number):
+        if number == 1 and fault == "video":
+            set_duration(clip, 150)
+        if number == 3 and fault == "adjacent":
+            set_duration(clips[1], 29)
+        if number != 2 or fault in ("adjacent", "timeline"):
+            return
+        set_duration(clip, 150)
+        if fault == "unsupported":
+            del clip.SetEnd
+        elif fault == "rejected":
+            clip.SetEnd.return_value = False
+        elif fault == "exception":
+            clip.SetEnd.side_effect = RuntimeError("private path")
+        elif fault == "unchanged":
+            clip.SetEnd.return_value = True
+        elif fault == "shifted":
+            clip.GetStart.return_value += 1
+        elif fault == "switched":
+            manager.GetCurrentProject.return_value = placeholder()
+        else:
+
+            def trim(end):
+                set_duration(clip, 30)
+                if fault == "unreadable":
+                    clip.GetEnd.return_value = None
+                elif fault == "off by one":
+                    clip.GetEnd.return_value = end - 1
+                else:
+                    clip.GetStart.return_value += 1
+                return True
+
+            clip.SetEnd.side_effect = trim
+
+    for fault, reason, count in (
+        ("video", "duration mismatch", 1),
+        ("unsupported", "SetEnd", 2),
+        ("rejected", "SetEnd", 2),
+        ("exception", "SetEnd", 2),
+        ("unchanged", "duration mismatch", 2),
+        ("shifted", "start mismatch", 2),
+        ("switched", "Active project changed", 2),
+        ("unreadable", "GetEnd", 2),
+        ("off by one", "Inconsistent clip timing", 2),
+        ("moved", "start mismatch", 2),
+        ("adjacent", "duration mismatch", 7),
+        ("timeline", "Timeline drift", 7),
+    ):
+        manager, _, _, _, timeline, _, clips = setup_import(on_append=append)
+        if fault == "timeline":
+            timeline.GetEndFrame.return_value += 1
+        refused(manager, reason)
+        assert len(clips) == count
+        if fault in ("video", "shifted", "switched"):
+            clips[-1].SetEnd.assert_not_called()
+
+
+consecutive_photos()
+timing_failures()

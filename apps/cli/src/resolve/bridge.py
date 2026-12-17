@@ -278,6 +278,36 @@ def check_workspace(manager, name, discard_empty_untitled):
     return uid
 
 
+def read_frame(item, method):
+    message = "Cannot verify Resolve timing with " + method
+    try:
+        value = getattr(item, method)()
+    except Exception as error:
+        raise CheckError(message) from error
+    require(
+        type(value) is int or (type(value) is float and value.is_integer()), message
+    )
+    return int(value)
+
+
+def clip_duration(clip, expected_start):
+    start = read_frame(clip, "GetStart")
+    end = read_frame(clip, "GetEnd")
+    duration = read_frame(clip, "GetDuration")
+    require(start == expected_start, "Clip start mismatch")
+    require(duration > 0 and end == start + duration, "Inconsistent clip timing")
+    return duration
+
+
+def set_still_end(clip, end):
+    message = "Cannot adjust still duration with SetEnd"
+    try:
+        accepted = clip.SetEnd(end)
+    except Exception as error:
+        raise CheckError(message) from error
+    return require(accepted is True, message)
+
+
 def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
     manager = require(resolve.GetProjectManager(), "Project manager unavailable")
     name = "Cinebase-" + uuid.uuid4().hex
@@ -348,36 +378,44 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
     change(pool.SetCurrentFolder, base)
     timeline = change(pool.CreateEmptyTimeline, orientation)
     change(project.SetCurrentTimeline, timeline)
-    start = timeline.GetStartFrame()
+    start = read_frame(timeline, "GetStartFrame")
+    placements = []
 
-    def append(item, kind, track, at, frames, first=0, rate=30):
+    def append(item, kind, track, at, frames, first=0, rate=30, *, still=False):
+        record = start + at
         request = {
             "mediaPoolItem": item,
             "mediaType": kind,
             "trackIndex": track,
-            "recordFrame": start + at,
+            "recordFrame": record,
             "startFrame": float(first),
             "endFrame": float(first + frames * rate / 30),
         }
         added = change(pool.AppendToTimeline, [request])
         require(len(added) == 1, "Unexpected clip count")
         clip = added[0]
-        require(
-            clip.GetStart() == start + at and clip.GetDuration() == frames,
-            "Clip timing mismatch",
-        )
+        duration = clip_duration(clip, record)
+        if still and duration != frames:
+            # Resolve can ignore endFrame for PNGs. SetEnd uses timeline coordinates.
+            change(set_still_end, clip, record + frames)
+            duration = clip_duration(clip, record)
+        require(duration == frames, "Clip duration mismatch")
+        placements.append((clip, record, frames))
         return clip
 
     for index, entry in enumerate(data["shots"]):
         shot = entry["shot"]
         item = media[entry["media"]]
-        rate = Fraction(data["media"][entry["media"]]["fps"] or "30")
+        fps = data["media"][entry["media"]]["fps"]
+        rate = Fraction(fps or "30")
         first = 0 if shot.get("speed") else shot["start_ms"] * rate / 1000
-        clip = append(item, 1, 1, entry["at"], play_frames(shot), first, rate)
+        clip = append(
+            item, 1, 1, entry["at"], play_frames(shot), first, rate, still=fps is None
+        )
         size = item.GetClipProperty("Resolution")
         for key, value in framing(shot, size, (width, height)).items():
             change(clip.SetProperty, key, value)
-        if data["media"][entry["media"]]["fps"]:
+        if fps:
             change(clip.SetCDL, grade(shot))
         notes = [shot["subtitle"]]
         if shot.get("speed"):
@@ -414,7 +452,14 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
             change(timeline.AddTrack, "audio", "stereo")
         change(timeline.SetTrackName, "audio", track, data["tracks"][track - 1])
         append(item, 2, track, 0, data["frames"])
-    require(timeline.GetEndFrame() - start == data["frames"], "Timeline drift")
+    # A later append can move an earlier cut without changing the total length.
+    for clip, record, frames in placements:
+        require(clip_duration(clip, record) == frames, "Clip duration mismatch")
+    require(
+        read_frame(timeline, "GetStartFrame") == start
+        and read_frame(timeline, "GetEndFrame") == start + data["frames"],
+        "Timeline drift",
+    )
     change(manager.SaveProject)
     return name
 
