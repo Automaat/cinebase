@@ -10,6 +10,15 @@ CREATE TABLE IF NOT EXISTS links(
 );
 CREATE INDEX IF NOT EXISTS by_stem ON links(collection,stem);
 CREATE INDEX IF NOT EXISTS by_owner ON links(owner);
+CREATE TABLE IF NOT EXISTS audio_quality(
+    file INTEGER PRIMARY KEY REFERENCES assets(id),
+    version INTEGER NOT NULL, identity TEXT, report TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_audio_input ON audio_quality(identity,version);
+CREATE TRIGGER IF NOT EXISTS invalidate_audio AFTER UPDATE OF bytes ON assets
+WHEN old.bytes != new.bytes BEGIN
+    DELETE FROM audio_quality WHERE file=new.id;
+END;
 CREATE TABLE IF NOT EXISTS preferences(owner INTEGER PRIMARY KEY, target INTEGER NOT NULL);
 CREATE VIEW IF NOT EXISTS captures AS
     SELECT o.id, o.collection, a.path, a.kind, a.bytes, o.tags

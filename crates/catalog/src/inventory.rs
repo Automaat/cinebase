@@ -9,6 +9,7 @@ pub struct Entry {
     pub(crate) kind: &'static str,
     pub(crate) bytes: i64,
     pub metadata: Option<crate::Metadata>,
+    pub(crate) audio: Option<crate::audio::Measurement>,
 }
 
 impl Entry {
@@ -50,6 +51,7 @@ pub(crate) fn entry(path: &Path, size: u64) -> Result<Option<Entry>> {
         kind,
         bytes: size.try_into()?,
         metadata: None,
+        audio: None,
     }))
 }
 

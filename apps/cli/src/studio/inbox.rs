@@ -421,7 +421,12 @@ fn prepare(
         );
     }
     let metadata = probe_arrival(&input, kind)?;
-    if !photo && db.publish_arrival(job, size, metadata.clone(), None, |_| Ok(()))? {
+    let audio = if photo {
+        None
+    } else {
+        Some(db.arrival_audio(&input, &job.digest, !metadata.audio.is_empty())?)
+    };
+    if !photo && db.publish_arrival(job, size, metadata.clone(), audio.clone(), None, |_| Ok(()))? {
         return Ok(());
     }
     db.arrival_stage(job.id, "proxy")?;
@@ -468,7 +473,7 @@ fn prepare(
         },
         speech: speech.as_deref(),
     };
-    db.publish_arrival(job, size, metadata, Some(analysis), |id| {
+    db.publish_arrival(job, size, metadata, audio, Some(analysis), |id| {
         if !photo {
             fs::rename(dir.join("0.mp4"), cache.join(format!("{id}.mp4")))?;
         }
