@@ -504,13 +504,46 @@ def set_still_end(clip, end):
     return require(accepted is True, message)
 
 
-def check_lut_acl(fd):
-    # Darwin extended ACLs can grant writes beyond the POSIX mode bits.
+def darwin_volume_flags(libc, fd):
+    import ctypes
+
+    # Darwin sys/mount.h, 64-bit inode ABI. Python's fstatvfs omits these flags.
+    class StatFS(ctypes.Structure):
+        _fields_ = [
+            ("block_sizes", ctypes.c_uint32 * 2),
+            ("counts", ctypes.c_uint64 * 5),
+            ("fsid", ctypes.c_int32 * 2),
+            ("owner", ctypes.c_uint32),
+            ("type", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("subtype", ctypes.c_uint32),
+            ("names", ctypes.c_char * (16 + 1024 + 1024)),
+            ("extended_and_reserved", ctypes.c_uint32 * 8),
+        ]
+
+    symbol = {"arm64": "fstatfs", "x86_64": "fstatfs$INODE64"}.get(os.uname().machine)
+    inspect = getattr(libc, symbol, None) if symbol else None
+    volume = StatFS()
+    require(
+        inspect and inspect(fd, ctypes.byref(volume)) == 0,
+        "Cannot verify LUT volume ownership",
+    )
+    return volume.flags
+
+
+def check_lut_access(fd):
     if sys.platform != "darwin":
         return
     import ctypes
 
     libc = ctypes.CDLL(None, use_errno=True)
+    flags = darwin_volume_flags(libc, fd)
+    # MNT_LOCAL and MNT_IGNORE_OWNERSHIP respectively.
+    require(
+        flags & 0x1000 and not flags & 0x200000,
+        "LUTs require a local volume enforcing ownership",
+    )
+    # Darwin extended ACLs can grant writes beyond the POSIX mode bits.
     libc.acl_get_fd.restype = ctypes.c_void_p
     ctypes.set_errno(0)
     acl = ctypes.c_void_p(libc.acl_get_fd(fd))
@@ -545,7 +578,7 @@ def trusted_lut_root(root):
     try:
         for part in root.parts[1:]:
             # A private directory can still be renamed by its parent's writers.
-            check_lut_acl(directory)
+            check_lut_access(directory)
             parent = os.fstat(directory)
             require(
                 parent.st_uid in (0, os.getuid())
@@ -560,7 +593,7 @@ def trusted_lut_root(root):
             info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022,
             "Unsafe LUT root",
         )
-        check_lut_acl(directory)
+        check_lut_access(directory)
         yield directory
     finally:
         os.close(directory)
@@ -577,7 +610,7 @@ def lut_directory(root, install):
                 pass
         child = os.open("Cinebase", flags, dir_fd=directory)
     try:
-        check_lut_acl(child)
+        check_lut_access(child)
         info = os.fstat(child)
         require(
             info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700,
@@ -594,7 +627,7 @@ def read_cube(path, digest, directory=None):
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unsafe LUT file")
         if directory is not None:
-            check_lut_acl(fd)
+            check_lut_access(fd)
             require(
                 info.st_uid == os.getuid() and not info.st_mode & 0o022,
                 "Unsafe LUT file",

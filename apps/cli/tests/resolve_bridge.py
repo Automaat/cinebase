@@ -1114,6 +1114,8 @@ def lut_checks(lut_root):
                     manager.GetCurrentProject.return_value = placeholder()
                 if fault == "selected":
                     conflict.write_bytes(content)
+                if fault == "volume-after-write":
+                    volume_flags.return_value = 0x201000
                 node.GetLUT.return_value = (
                     str(target) if fault == "absolute" else relative
                 )
@@ -1129,6 +1131,8 @@ def lut_checks(lut_root):
                     node.GetLUT.return_value = ""
                 if fault == "later-root" and number == 3:
                     conflict.write_bytes(content)
+                if fault == "volume-before-save" and number == 3:
+                    volume_flags.return_value = 0
                 return True
 
             node.SetLUT.side_effect = assign
@@ -1167,7 +1171,7 @@ def lut_checks(lut_root):
                 ), error
                 manager.SaveProject.assert_not_called()
                 assert "Verified LUT before CDL" not in stderr.getvalue()
-                if fault not in ("late", "later-root"):
+                if fault not in ("late", "later-root", "volume-before-save"):
                     clips[0].SetCDL.assert_not_called()
                 return
         assert not stop
@@ -1297,6 +1301,24 @@ def lut_checks(lut_root):
         run(fault=fault, stop="Cannot verify")
         conflict.unlink()
     if sys.platform == "darwin":
+        volume_flags = Mock(return_value=0x1000)
+        with patch.dict(
+            bridge["check_lut_access"].__globals__, darwin_volume_flags=volume_flags
+        ):
+            assert "Verified LUT before CDL on 2" in run()
+            for flags in (0, 0x201000):
+                volume_flags.return_value = flags
+                assert "local volume enforcing ownership" in run(install=True)
+            for fault in ("volume-after-write", "volume-before-save"):
+                volume_flags.return_value = 0x1000
+                run(fault=fault, stop="Cannot verify")
+
+        # Fail closed when the volume lookup itself fails.
+        with patch("ctypes.CDLL") as libc:
+            libc.return_value.fstatfs.return_value = -1
+            getattr(libc.return_value, "fstatfs$INODE64").return_value = -1
+            assert "Cannot verify LUT volume ownership" in run()
+
         ancestor = lut_root / "acl-parent"
         ancestor.mkdir(mode=0o700)
         grant = "everyone allow add_file,add_subdirectory,delete_child,file_inherit,directory_inherit"

@@ -567,9 +567,12 @@ python3 /private/finish-v02/resolve.py --create-new vertical \
   permits this copy.
 - Use physical absolute POSIX paths without links or replaceable
   ancestors. Each root must belong to you or root and deny group and
-  other writes. The macOS check conservatively rejects extended ACL
-  allow entries, including read-only grants. Keep the locations and
-  project unchanged throughout import.
+  other writes. On macOS every component must be on a local volume
+  enforcing ownership. Use manual grading for network volumes, ignored
+  ownership or unknown volume status. Leave volume settings unchanged.
+  The macOS check also rejects extended ACL allow entries, including
+  read-only grants. Keep the locations and project unchanged throughout
+  import.
 - The bridge checks every listed root and rejects a second
   `Cinebase/<digest>.cube` even with identical bytes. After refresh it
   rechecks the locations and cube, assigns the absolute path to node 1
