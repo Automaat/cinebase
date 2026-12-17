@@ -238,6 +238,36 @@ Studio lists the most recently rendered cuts first. It opens cuts of at least on
 
 Preserve the entire output folder. Each OTIO file links to individual rendered shots by relative path and one stereo `mix.wav`. Reorder or trim these shots in an editor. Their crop, text, motion and look are baked in. For new source handles or separate sound changes, edit the plan and render another revision.
 
+### Local speech cleanup
+
+Generated spoken edits use `"sound":{"cleanup":"auto"}`. Studio's **Odszumianie mowy AI** control also offers **Wyłączone** (`"off"`) and **Ręczne** (`{"strength":75}`, 1–100 percent processed signal). Save a new mix to change the setting. Omitted cleanup keeps the legacy signal path. Wind reduction, FFmpeg denoising, isolation and loudness remain separate controls.
+
+Auto uses import measurements overlapping each event marked `speech:true`. Wind, noise or hum select 75% even when speech detection is uncertain. Clean speech passes through. Without clear evidence, including new narration, Auto mixes in 25%. Dialogue is decoded to mono at 48 kHz before the existing filters, timing and mix. Camera ambience, music, beds and effects skip the model. Review, render and Resolve dialogue stems use the same path.
+
+Install once on the render machine. Set `CACHE` to the private proxy cache used by the command or Studio. Use a fresh virtual environment outside the cache.
+
+```sh
+uv venv --python 3.12 "$HOME/.venvs/cinebase-speech"
+export CINEBASE_SPEECH_PYTHON="$HOME/.venvs/cinebase-speech/bin/python"
+uv pip install --python "$CINEBASE_SPEECH_PYTHON" sherpa-onnx==2.0.4 sherpa-onnx-core==2.0.4 numpy==2.2.6
+mkdir -p "${CACHE:?}/models"
+model="$CACHE/models/dpdfnet2_48khz_hr.onnx"
+curl --fail --location --output "$model.part" https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/dpdfnet2_48khz_hr.onnx &&
+  printf '%s  %s\n' '0b399f8a58dc4d70d8cd97541f5c39869406145193b957d00a03b66070944928' "$model.part" | shasum -a 256 -c - &&
+  mv "$model.part" "$model"
+```
+
+Keep `CINEBASE_SPEECH_PYTHON` exported when starting Cinebase (default `python3`). Rust launches the embedded local CPU adapter in isolated mode. The adapter verifies the checksum before loading DPDFNet2 HR with a 17 dB attenuation limit. No downloads or remote inference occur during playback or rendering.
+
+Check `speech_cleanup` in render output, `inputs.cleanup` in the revision, or the Studio sound panel. Missing or invalid weights and an unavailable runtime retain original audio and report the fallback. An inference failure during processing stops the render. Restore the pinned setup or explicitly disable cleanup on a new edit. Model, source or decision changes invalidate saved inputs. Unlock timeline audio and review again before relocking.
+
+Run the local smoke test from the repository with FFmpeg on PATH. It creates synthetic tones, noise and an impulse, runs real inference, checks a retimed cut and compares ambience samples.
+
+```sh
+export CINEBASE_TEST_DPDFNET="$model"
+cargo test --locked -p cinebase dpdfnet_synthetic_smoke -- --ignored
+```
+
 Validate a Resolve import in an isolated 30 fps project at the chosen dimensions. Check media links, first and last frame, clip count, grades and sync against the matching MP4. Relink to the orientation subdirectory and the mix if needed. OTIO parsing alone does not confirm Resolve compatibility.
 
 ### Optional Remotion layer

@@ -154,6 +154,14 @@ fn check_range(db: &Catalog, asset: i64, start: i64, frames: u32) -> Result<bool
 }
 
 impl Plan {
+    pub fn default_speech_cleanup(&mut self) {
+        if self.audio.iter().any(|a| a.speech) || self.sound.voice.is_some() {
+            self.sound
+                .cleanup
+                .get_or_insert(crate::sound::cleanup::Mode::Auto);
+        }
+    }
+
     pub fn validate(&self, db: &Catalog) -> Result<u32> {
         Ok(self.schedule(db)?.frames)
     }

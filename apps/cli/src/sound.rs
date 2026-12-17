@@ -4,11 +4,16 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, time::SystemTime};
 
 pub const SAMPLES: u32 = 48000 / FPS;
+pub mod cleanup;
 pub mod voice;
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Finish {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<cleanup::Mode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup_lock: Option<String>,
     wind: bool,
     denoise: bool,
     isolate: bool,
@@ -63,6 +68,12 @@ impl Finish {
     }
 
     pub fn validate(&self, total: u32, playback: u32) -> Result<()> {
+        if let Some(cleanup::Mode::Strength(percent)) = self.cleanup {
+            ensure!(
+                (1..=100).contains(&percent),
+                "speech cleanup strength must be 1–100"
+            );
+        }
         if let Some(voice) = &self.voice {
             // Narration is recorded against the rendered cut, after retiming.
             voice.validate(playback)?;

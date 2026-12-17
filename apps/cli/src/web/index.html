@@ -846,6 +846,15 @@
                   </div>
                 </div>
               </details>
+              <label>Odszumianie mowy AI
+                <select id="speechCleanup">
+                  <option value="auto">Automatyczne</option>
+                  <option value="off">Wyłączone</option>
+                  <option value="manual">Ręczne</option>
+                </select>
+              </label>
+              <label id="speechAmount" hidden>Siła (%)<input type="number" id="speechStrength" min="1" max="100" value="75" /></label>
+              <p id="speechResult" role="status"></p>
               <div id="soundCleanup">
                 <label><input id="wind" type="checkbox" /> Ogranicz wiatr</label>
                 <label><input id="denoise" type="checkbox" /> Redukuj szum</label>

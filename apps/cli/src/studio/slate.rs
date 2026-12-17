@@ -441,6 +441,7 @@ fn create(db: &Catalog, trip: i64, approval: Approval) -> Result<i64> {
                 at_frame += b.frames;
                 plan.shots.push(segment);
             }
+            plan.default_speech_cleanup();
             timelines::initial_story(db, scope, plan)
         },
     )

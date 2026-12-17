@@ -370,6 +370,10 @@ impl Export {
         };
         verify(&media)?;
         let mut tracks = Vec::new();
+        let cleanup = crate::sound::cleanup::Profile::read(db, &self.cache, &plan)?;
+        if let Some(saved) = &revision {
+            ensure!(saved.inputs.cleanup == cleanup, "speech cleanup changed");
+        }
         let stamps = plan.sound.stamps(&self.cache)?;
         for (bus, name) in [
             (Bus::Dialogue, "Dialogue"),
@@ -380,7 +384,10 @@ impl Export {
             let file = format!("{name}.wav");
             render::mix_bus(
                 &plan,
-                &self.cache,
+                crate::sound::cleanup::Speech {
+                    cache: &self.cache,
+                    profile: cleanup.as_ref(),
+                },
                 &dir.join(&file),
                 &schedule,
                 bus,

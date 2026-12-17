@@ -152,6 +152,7 @@ pub(super) fn make(
         &schedule.clock,
         audio_inputs,
         &inputs.layers,
+        &inputs.cleanup,
         total,
         shutters,
     ))?;
@@ -208,7 +209,7 @@ pub(super) fn make(
     let sound = if cached(&track)? {
         track
     } else {
-        render.mix(plan, tmp, &schedule)?;
+        render.mix(plan, tmp, &schedule, inputs.cleanup.as_ref())?;
         let encoded = tmp.join("audio.m4a");
         run(ffmpeg()
             .arg("-i")

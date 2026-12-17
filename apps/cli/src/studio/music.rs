@@ -320,7 +320,12 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
                     .map_err(|_| StatusCode::BAD_REQUEST)?;
             }
             if let Some(sound) = data.sound {
+                let added_voice = plan.sound.voice.is_none() && sound.voice.is_some();
                 plan.sound = sound;
+                plan.sound.cleanup_lock = None;
+                if added_voice {
+                    plan.default_speech_cleanup();
+                }
             }
             if plan
                 .sound
@@ -373,6 +378,18 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
                     &cues,
                 ))?
             };
+            if !matches!(
+                plan.sound.cleanup,
+                None | Some(crate::sound::cleanup::Mode::Off)
+            ) {
+                let speech = crate::sound::cleanup::identity(
+                    &db,
+                    &cache,
+                    plan.audio.iter().filter(|a| a.speech).map(|a| a.asset),
+                )
+                .map_err(failed)?;
+                hash = direction::digest(&(hash, speech))?;
+            }
             if let Some(layer) = &route {
                 hash = direction::digest(&("route-v1", hash, layer))?;
             }

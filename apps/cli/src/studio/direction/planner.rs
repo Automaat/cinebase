@@ -449,6 +449,7 @@ pub(super) fn variants(p: &Pitch, b: &Brief, look: &Look) -> Result<Vec<Version>
             plan.shots.push(still);
             frames += 3 * FPS;
         }
+        plan.default_speech_cleanup();
         plan.shots.last_mut().unwrap().fade_out = true;
         if seen.insert(serde_json::to_vec(&(&plan.audio, &plan.shots))?) {
             versions.push(Version {

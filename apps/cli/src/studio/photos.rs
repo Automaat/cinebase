@@ -280,6 +280,7 @@ fn story_plan(db: &Catalog, items: &[StudioItem], s: &Story, look: Look) -> Resu
         finale.jpeg_digest = s.photo.revision.clone();
     }
     plan.shots.push(finale);
+    plan.default_speech_cleanup();
     plan.validate(db)?;
     Ok(plan)
 }

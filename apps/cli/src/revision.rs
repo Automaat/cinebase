@@ -97,6 +97,8 @@ pub struct Inputs {
     namespace: String,
     pub media: BTreeMap<i64, Source>,
     pub layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<crate::sound::cleanup::Profile>,
     pub music: Option<String>,
 }
 
@@ -168,12 +170,34 @@ impl Inputs {
             .iter()
             .map(|l| hash(&cache.join("sounds").join(&l.file)))
             .collect::<Result<_>>()?;
+        let cleanup = crate::sound::cleanup::Profile::read(db, cache, plan)?;
+        if let Some(expected) = &plan.sound.cleanup_lock {
+            ensure!(
+                *expected == Self::speech_lock(cache, plan, cleanup.as_ref())?,
+                "locked speech inputs changed, restore them or unlock audio"
+            );
+        }
         Ok(Self {
+            cleanup,
             namespace: db.studio_namespace()?,
             media,
             layers,
             music: music.map(hash).transpose()?,
         })
+    }
+
+    pub fn speech_lock(
+        cache: &Path,
+        plan: &Plan,
+        profile: Option<&crate::sound::cleanup::Profile>,
+    ) -> Result<String> {
+        let sources = plan
+            .audio
+            .iter()
+            .filter(|a| a.speech)
+            .map(|a| hash(&cache.join(format!("{}.mp4", a.asset))))
+            .collect::<Result<Vec<_>>>()?;
+        digest((profile, sources, &plan.sound.voice))
     }
 
     pub fn preview(db: &Catalog, cache: &Path, plan: &Plan) -> Result<Self> {

@@ -319,6 +319,7 @@ impl Director<'_> {
         if let Some(last) = plan.shots.last_mut() {
             last.fade_out = true;
         }
+        plan.default_speech_cleanup();
         plan.validate(self.db)?;
         Ok(plan)
     }
