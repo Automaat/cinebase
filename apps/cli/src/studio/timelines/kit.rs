@@ -351,7 +351,7 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
     let clean = tmp.join("film.mp4");
     let silent = media::clean(&source, &clean, frames, req.landscape)?;
     let mix_quality =
-        crate::sound::quality::inspect(&clean, &plan, false).map_err(|_| "soundTiming")?;
+        crate::sound::quality::inspect(&clean, &plan, false, cache).map_err(|_| "soundTiming")?;
     let cover = media::cover(&clean, req.frame)?;
     let mut warnings = vec![];
     if req

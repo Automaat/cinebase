@@ -108,6 +108,56 @@ async fn fallback_reports_encoded_silence_and_guards_local_media() -> Result<()>
 }
 
 #[test]
+fn warnings_follow_real_effect_duration_and_dialogue_overlap() -> Result<()> {
+    use cinebase_catalog::audio::Reason;
+    if ffmpeg().arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let cache = dir.path();
+    fs::create_dir(cache.join("sounds"))?;
+    let effect = cache.join("sounds/ping.wav");
+    run(ffmpeg()
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=0.1"])
+        .arg(&effect))?;
+    let movie = cache.join("mix.mp4");
+    run(ffmpeg()
+        .arg("-i")
+        .arg(effect)
+        .args(["-af", "apad=whole_dur=2", "-c:a", "aac"])
+        .arg(&movie))?;
+    let mut plan: crate::edit::Plan = serde_json::from_value(json!({
+        "version":1,"name":"Effect","shots":[{"asset":1,"start_ms":0,"frames":60}],
+        "sound":{"layers":[{"file":"ping.wav","at_frame":0,"frames":60,"gain_db":0}]},
+        "audio":[{"asset":1,"start_ms":0,"at_frame":29,"frames":30,"speech":true}]
+    }))?;
+    let check = |plan: &crate::edit::Plan| quality::inspect(&movie, plan, false, cache);
+    let report = check(&plan)?;
+    let ambiguous: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|w| w.reason == Reason::Ambiguous)
+        .map(|w| (w.start, w.end))
+        .collect();
+    assert_eq!(ambiguous, [(30, 59)]);
+    plan.audio.clear();
+    assert!(
+        !check(&plan)?
+            .warnings
+            .iter()
+            .any(|w| w.reason == Reason::Silence)
+    );
+    plan.sound.layers[0].ambient = true;
+    assert!(
+        check(&plan)?
+            .warnings
+            .iter()
+            .any(|w| w.reason == Reason::Silence)
+    );
+    Ok(())
+}
+
+#[test]
 fn matched_excerpt_has_equal_levels_and_identical_sample_positions() -> Result<()> {
     if ffmpeg().arg("-version").output().is_err() {
         return Ok(());

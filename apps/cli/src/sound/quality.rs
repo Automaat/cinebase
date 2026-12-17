@@ -55,7 +55,29 @@ fn meter(log: &str) -> Result<(Option<f32>, Option<f32>)> {
     ))
 }
 
-pub fn inspect(movie: &Path, plan: &Plan, music: bool) -> Result<Quality> {
+fn effect_frames(path: &Path) -> Result<u32> {
+    let output = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "wav",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+            "-i",
+        ])
+        .arg(path)
+        .output()?;
+    ensure!(output.status.success(), "effect probe failed");
+    let seconds = std::str::from_utf8(&output.stdout)?.trim().parse::<f64>()?;
+    Ok((seconds * f64::from(FPS)).ceil() as u32)
+}
+
+pub fn inspect(movie: &Path, plan: &Plan, music: bool, cache: &Path) -> Result<Quality> {
     let schedule = Schedule::new(plan);
     let voice = plan.sound.voice.as_ref();
     let mut expected = Vec::new();
@@ -68,8 +90,14 @@ pub fn inspect(movie: &Path, plan: &Plan, music: bool) -> Result<Quality> {
     if let Some(v) = voice {
         expected.push((v.at_frame, v.at_frame + v.frames, true));
     }
-    for range in &schedule.layers {
-        expected.push((range.start, range.end, false));
+    for (layer, range) in plan.sound.layers.iter().zip(&schedule.layers) {
+        let length = range.end - range.start;
+        let frames = if layer.ambient {
+            length
+        } else {
+            length.min(effect_frames(&cache.join("sounds").join(&layer.file))?)
+        };
+        expected.push((range.start, range.start + frames, false));
     }
     for (shot, range) in plan.shots.iter().zip(&schedule.cuts) {
         if shot.reveal.as_ref().is_some_and(|r| r.shutter) {
@@ -188,7 +216,11 @@ pub fn inspect(movie: &Path, plan: &Plan, music: bool) -> Result<Quality> {
                     add(reason);
                 }
             }
-            if assessment.speech != Speech::Likely || assessment.uncertain {
+            // A sliver of dialogue cannot explain the whole analysis window.
+            let overlap = end.min(b) - start.max(a);
+            if overlap * 2 >= end - start
+                && (assessment.speech != Speech::Likely || assessment.uncertain)
+            {
                 add(Reason::Ambiguous);
             }
         }
@@ -297,13 +329,19 @@ pub fn excerpt(dir: &Path, start: u32, frames: u32) -> Result<Vec<u8>> {
     Ok(pcm)
 }
 
-pub fn save(dir: &Path, plan: &Plan, revision: &Revision, comparison: bool) -> Result<Quality> {
+pub fn save(
+    dir: &Path,
+    plan: &Plan,
+    revision: &Revision,
+    comparison: bool,
+    cache: &Path,
+) -> Result<Quality> {
     let movie = dir.join("vertical.mp4");
     let saved = Saved {
         revision: digest((plan, revision))?,
         audio: audio_hash(&movie)?,
         pair: comparison.then(|| pair(dir)).transpose()?,
-        quality: inspect(&movie, plan, revision.inputs.music.is_some())?,
+        quality: inspect(&movie, plan, revision.inputs.music.is_some(), cache)?,
     };
     fs::write(
         dir.join("mix-quality.json"),

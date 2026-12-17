@@ -785,7 +785,8 @@ impl Render {
                 |id| self.source(id),
             )?;
         }
-        let quality = crate::sound::quality::save(tmp.path(), &plan, &revision, comparison)?;
+        let quality =
+            crate::sound::quality::save(tmp.path(), &plan, &revision, comparison, &self.cache)?;
         ensure!(inputs()? == revision.inputs, "render inputs changed");
         revision.save(tmp.path())?;
         fs::write(
