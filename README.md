@@ -56,7 +56,7 @@ mise run cinebase audio-quality 11
 
 The second command reads the last catalog snapshot without opening the source. It returns `null` for an unmeasured rendition or older analyzer version. Back up existing catalogs before upgrading. The new table stores measurements only. Cache keys include analyzer version and either the verified NAS SHA-256 or the local path hash, size and modification time plus device, inode and change time on Unix. Rescan after replacing media. Missing files, decode failures and changed sizes yield uncertain reports and can be retried. Originals, tags and transcripts stay intact.
 
-Version 1 reports a `summary` and one-second `windows` with inclusive start and exclusive end in milliseconds. It measures the first audio track at 16 kHz, using the louder of its first two channels per 100 ms frame. Processing stops after ten minutes (`truncated`) with a 60-second timeout per tool. Treat uncovered ranges, unavailable inputs and `no_audio` as unknown.
+Version 2 reports a `summary` and one-second `windows` with inclusive start and exclusive end in milliseconds. It measures the first audio track at 16 kHz, checking all channels for clipping and using the loudest channel per 100 ms frame for spectral analysis. Tracks with more than eight channels return `unavailable`. Processing stops after ten minutes (`truncated`) with a 60-second timeout per tool. Treat uncovered ranges, unavailable inputs and `no_audio` as unknown.
 
 | Signal | Heuristic |
 | --- | --- |

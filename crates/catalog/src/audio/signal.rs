@@ -26,7 +26,7 @@ impl Analyzer {
         }
     }
 
-    pub fn window(&mut self, start_ms: i64, samples: &[[f32; 2]]) -> Window {
+    pub fn window(&mut self, start_ms: i64, samples: &[f32], channels: usize) -> Window {
         let mut reasons = Vec::new();
         let mut active = 0;
         let mut voiced = 0;
@@ -36,25 +36,36 @@ impl Analyzer {
         let mut quietest = f32::INFINITY;
         let mut loudest = 0_f32;
         let mut clipped = 0;
-        for frame in samples.chunks(FRAME) {
-            let energy =
-                |ch: usize| frame.iter().map(|s| s[ch].powi(2)).sum::<f32>() / frame.len() as f32;
-            let powers = [energy(0), energy(1)];
-            let ch = usize::from(powers[1] > powers[0]);
-            clipped += frame
-                .iter()
-                .filter(|s| s[0].abs().max(s[1].abs()) >= 0.995)
-                .count();
-            loudest = loudest.max(powers[ch]);
-            if frame.len() < FRAME {
+        let sample_count = samples.len() / channels;
+        for frame in samples.chunks(FRAME * channels) {
+            let mut energy = [0_f32; 8];
+            for sample in frame.chunks_exact(channels) {
+                for (sum, s) in energy.iter_mut().zip(sample) {
+                    *sum += s * s;
+                }
+                if sample.iter().any(|s| s.abs() >= 0.995) {
+                    clipped += 1;
+                }
+            }
+            let ch = (0..channels)
+                .max_by(|&a, &b| energy[a].total_cmp(&energy[b]))
+                .unwrap();
+            let power = energy[ch] / (frame.len() / channels) as f32;
+            loudest = loudest.max(power);
+            if frame.len() < FRAME * channels {
                 continue;
             }
-            if powers[ch] < SILENCE {
+            if power < SILENCE {
                 continue;
             }
-            quietest = quietest.min(powers[ch]);
+            quietest = quietest.min(power);
             active += 1;
-            for ((bin, s), weight) in self.bins.iter_mut().zip(frame).zip(&self.hann) {
+            for ((bin, s), weight) in self
+                .bins
+                .iter_mut()
+                .zip(frame.chunks_exact(channels))
+                .zip(&self.hann)
+            {
                 *bin = Complex32::new(s[ch] * weight, 0.);
             }
             self.fft
@@ -100,7 +111,7 @@ impl Analyzer {
                 voiced += 1;
             }
         }
-        let frames = samples.len() / FRAME;
+        let frames = sample_count / FRAME;
         if loudest < SILENCE {
             reasons.push(Reason::Silence);
         } else {
@@ -139,7 +150,7 @@ impl Analyzer {
         });
         Window {
             start_ms,
-            end_ms: start_ms + (samples.len() * 1000).div_ceil(RATE) as i64,
+            end_ms: start_ms + (sample_count * 1000).div_ceil(RATE) as i64,
             assessment: Assessment {
                 speech,
                 clarity,

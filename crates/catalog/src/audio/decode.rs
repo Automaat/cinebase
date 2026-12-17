@@ -46,88 +46,85 @@ fn run<T>(cmd: &mut Command, read: impl FnOnce(&mut dyn Read) -> Result<T>) -> R
 }
 
 pub(super) fn analyze(path: &Path, mov: bool) -> Result<Report> {
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args([
-        "-nostdin",
-        "-v",
-        "error",
-        "-xerror",
-        "-protocol_whitelist",
-        "file",
-        "-format_whitelist",
-        CONTAINERS,
-    ]);
-    if mov {
-        cmd.args(["-f", "mov"]);
+    let input = |tool: &str| {
+        let mut cmd = Command::new(tool);
+        cmd.args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            CONTAINERS,
+        ]);
+        if mov {
+            cmd.args(["-f", "mov"]);
+        }
+        cmd
+    };
+    let mut probe = input("ffprobe");
+    probe
+        .args([
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=channels",
+            "-of",
+            "default=nw=1:nk=1",
+            "-i",
+        ])
+        .arg(path);
+    let channels = run(&mut probe, |reader| {
+        let mut value = String::new();
+        reader.take(32).read_to_string(&mut value)?;
+        Ok(value)
+    })?;
+    if channels.is_empty() {
+        return Ok(Report::unknown(Reason::NoAudio));
     }
-    cmd.arg("-i").arg(path).args([
+    let channels = channels.trim().parse::<usize>()?;
+    ensure!((1..=8).contains(&channels), "unsupported channel count");
+    let mut cmd = input("ffmpeg");
+    cmd.args(["-nostdin", "-xerror", "-i"]).arg(path).args([
         "-map",
         "0:a:0",
+        "-ac",
+        &channels.to_string(),
         "-af",
-        "pan=stereo|c0=c0|c1=c1,aresample=16000:async=1:first_pts=0",
+        "aresample=16000:async=1:first_pts=0",
         "-t",
         "601",
         "-f",
         "f32le",
         "pipe:1",
     ]);
-    match run(&mut cmd, stream) {
-        Ok(report) => Ok(report),
-        Err(e) if !mov => {
-            let mut probe = Command::new("ffprobe");
-            probe
-                .args([
-                    "-v",
-                    "error",
-                    "-protocol_whitelist",
-                    "file",
-                    "-format_whitelist",
-                    CONTAINERS,
-                    "-select_streams",
-                    "a:0",
-                    "-show_entries",
-                    "stream=index",
-                    "-of",
-                    "csv=p=0",
-                    "-i",
-                ])
-                .arg(path);
-            if run(&mut probe, |r| Ok(r.read(&mut [0])? == 0))? {
-                Ok(Report::unknown(Reason::NoAudio))
-            } else {
-                Err(e)
-            }
-        }
-        Err(e) => Err(e),
-    }
+    run(&mut cmd, |reader| stream(reader, channels))
 }
 
-fn stream(reader: &mut dyn Read) -> Result<Report> {
+fn stream(reader: &mut dyn Read, channels: usize) -> Result<Report> {
     let mut analyzer = Analyzer::new();
     let mut windows = Vec::new();
-    let mut buf = Vec::with_capacity(RATE * 8);
-    let mut samples = Vec::with_capacity(RATE);
+    let bytes_per_sample = channels * 4;
+    let mut buf = Vec::with_capacity(RATE * bytes_per_sample);
+    let mut samples = Vec::with_capacity(RATE * channels);
     for second in 0..=MAX_SECONDS {
         buf.clear();
-        reader.take((RATE * 8) as u64).read_to_end(&mut buf)?;
+        reader
+            .take((RATE * bytes_per_sample) as u64)
+            .read_to_end(&mut buf)?;
         if buf.is_empty() {
             break;
         }
-        ensure!(buf.len().is_multiple_of(8), "partial sample");
+        ensure!(buf.len().is_multiple_of(bytes_per_sample), "partial sample");
         if second == MAX_SECONDS {
             return Ok(Report::summarize(windows, Some(Reason::Truncated)));
         }
         samples.clear();
-        for pair in buf.as_chunks::<8>().0 {
-            let (left, right) = pair.split_at(4);
-            let pair = [
-                f32::from_le_bytes(left.try_into()?),
-                f32::from_le_bytes(right.try_into()?),
-            ];
-            ensure!(pair.iter().all(|s| s.abs() <= 16.), "invalid PCM");
-            samples.push(pair);
+        for bytes in buf.as_chunks::<4>().0 {
+            let sample = f32::from_le_bytes(*bytes);
+            ensure!(sample.abs() <= 16., "invalid PCM");
+            samples.push(sample);
         }
-        windows.push(analyzer.window(second as i64 * 1000, &samples));
+        windows.push(analyzer.window(second as i64 * 1000, &samples, channels));
     }
     ensure!(!windows.is_empty(), "empty audio");
     Ok(Report::summarize(windows, None))
@@ -135,7 +132,7 @@ fn stream(reader: &mut dyn Read) -> Result<Report> {
 
 #[test]
 fn caps_coverage_and_rejects_bad_pcm() {
-    let report = stream(&mut std::io::repeat(0)).unwrap();
+    let report = stream(&mut std::io::repeat(0), 2).unwrap();
     assert_eq!(report.windows.len(), MAX_SECONDS);
     assert_eq!(report.summary.end_ms, 600_000);
     assert!(report.summary.assessment.uncertain);
@@ -147,6 +144,6 @@ fn caps_coverage_and_rejects_bad_pcm() {
             .contains(&Reason::Truncated)
     );
     for data in [&[][..], &[1, 2, 3], &[255; 8]] {
-        assert!(stream(&mut &data[..]).is_err());
+        assert!(stream(&mut &data[..], 2).is_err());
     }
 }

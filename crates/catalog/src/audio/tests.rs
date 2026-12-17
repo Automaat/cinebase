@@ -8,7 +8,9 @@ fn assess(mut signal: impl FnMut(f32) -> f32) -> Assessment {
     let samples: Vec<_> = (0..RATE)
         .map(|i| [signal(i as f32 / RATE as f32), 0.])
         .collect();
-    Analyzer::new().window(0, &samples).assessment
+    Analyzer::new()
+        .window(0, samples.as_flattened(), 2)
+        .assessment
 }
 
 fn tone(t: f32, hz: f32) -> f32 {
@@ -36,8 +38,8 @@ fn leading_silence_is_not_voice_modulation() {
 fn silent_subframe_tail_preserves_absence_of_speech() {
     let mut analyzer = Analyzer::new();
     let windows = vec![
-        analyzer.window(0, &vec![[0.; 2]; RATE]),
-        analyzer.window(1000, &vec![[0.; 2]; RATE / 20]),
+        analyzer.window(0, &vec![0.; RATE], 1),
+        analyzer.window(1000, &vec![0.; RATE / 20], 1),
     ];
     let report = Report::summarize(windows, None);
     assert_eq!(report.summary.end_ms, 1050);
@@ -100,6 +102,47 @@ fn legacy_catalog_and_unavailable_sources_stay_unknown() -> Result<()> {
         [Reason::Changed]
     );
     assert_eq!(db.get(1)?.tags, "manual");
+    Ok(())
+}
+
+#[test]
+fn center_only_audio_survives_decoding() -> Result<()> {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    for layout in ["4.0", "5.1"] {
+        let path = dir.path().join(format!("{layout}.mov"));
+        assert!(
+            Command::new("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=black:s=32x32:d=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=50:duration=1",
+                    "-af",
+                    &format!("pan={layout}|c2=c0"),
+                    "-c:v",
+                    "mpeg4",
+                    "-c:a",
+                    "pcm_s16le",
+                ])
+                .arg(&path)
+                .status()?
+                .success()
+        );
+        let report = decode::analyze(&path, false)?;
+        assert_eq!(report.summary.end_ms, 1000);
+        assert!(report.summary.assessment.reasons.contains(&Reason::Hum));
+        assert_ne!(report.windows[0].assessment.speech, Speech::Absent);
+    }
     Ok(())
 }
 
