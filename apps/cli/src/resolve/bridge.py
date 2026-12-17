@@ -244,37 +244,195 @@ def check_empty_project(active):
         require(type(stills) is list and not stills, "Cannot verify empty gallery")
 
 
+def names(values, kind):
+    message = f"Cannot verify {kind} list"
+    require(type(values) is list, message)
+    require(all(type(v) is str and v.strip() for v in values), message)
+    if kind == "folder":
+        require(
+            all(
+                v not in (".", "..") and not re.search(r"[/\\\x00]", v) for v in values
+            ),
+            message,
+        )
+    require(len({v.strip().casefold() for v in values}) == len(values), message)
+    return sorted(values)
+
+
+def project_names(manager, name, placeholder):
+    projects = names(manager.GetProjectListInCurrentFolder(), "project")
+    existing = {n.strip().casefold() for n in projects}
+    require(name.casefold() not in existing, "Project name already in use")
+    if placeholder:
+        require(
+            UNTITLED.casefold() not in existing, "Untitled Project is already saved"
+        )
+    return projects
+
+
+def database(manager):
+    info = manager.GetCurrentDatabase()
+    require(
+        type(info) is dict
+        and {"DbType", "DbName"} <= info.keys()
+        and all(type(v) is str and v.strip() for v in info.values()),
+        "Cannot verify project library",
+    )
+    return info.copy()
+
+
+def current_folder(manager):
+    folder = manager.GetCurrentFolder()
+    require(type(folder) is str and folder.strip(), "Cannot identify current folder")
+    return folder
+
+
+def check_active(manager, uid):
+    active = manager.GetCurrentProject()
+    require(
+        (active is None and uid is None)
+        or (active and active.GetName() == UNTITLED and project_id(active) == uid),
+        "Active project changed",
+    )
+    return active
+
+
+def inspect_library(manager, uid, name):
+    library = database(manager)
+    start = current_folder(manager)
+    trail = []
+    root = None
+    listings = {}
+
+    def verify(folder):
+        require(database(manager) == library, "Project library changed")
+        require(current_folder(manager) == folder, "Project folder changed")
+        check_active(manager, uid)
+
+    def contents(folder):
+        verify(folder)
+        children = names(manager.GetFolderListInCurrentFolder(), "folder")
+        projects = project_names(manager, name, True)
+        verify(folder)
+        listing = children, projects
+        require(
+            listings.setdefault(folder, listing) == listing, "Project library changed"
+        )
+        return children
+
+    def open_child(parent, child):
+        verify(parent)
+        require(manager.OpenFolder(child) is True, "Cannot open project folder")
+        verify(child)
+
+    def restore(complete):
+        require(database(manager) == library, "Project library changed")
+        check_active(manager, uid)
+        if root is not None:
+            require(manager.GotoRootFolder() is True, "Cannot verify library root")
+            verify(root)
+        elif pending is not None:
+            # The ascent succeeded but the parent name is unreadable. Undo only
+            # that step, after independently confirming the child is listed.
+            children = names(manager.GetFolderListInCurrentFolder(), "folder")
+            require(pending in children, "Cannot restore project folder")
+            require(database(manager) == library, "Project library changed")
+            check_active(manager, uid)
+            require(manager.OpenFolder(pending) is True, "Cannot reopen project folder")
+            verify(pending)
+        for parent, child in reversed(trail):
+            verify(parent)
+            children = (
+                contents(parent)
+                if complete
+                else names(manager.GetFolderListInCurrentFolder(), "folder")
+            )
+            require(child in children, "Cannot restore project folder")
+            open_child(parent, child)
+        verify(start)
+
+    def scan(folder, seen):
+        key = folder.strip().casefold()
+        require(key not in seen, "Ambiguous project folder")
+        seen.add(key)
+        for child in contents(folder):
+            open_child(folder, child)
+            scan(child, seen)
+            require(
+                manager.GotoParentFolder() is True, "Cannot return to parent folder"
+            )
+            verify(folder)
+        contents(folder)
+
+    # GetCurrentFolder only identifies a leaf. Record actual parent edges before
+    # visiting other branches, so even an aborted scan has a return route.
+    folder = start
+    pending = None
+    try:
+        contents(folder)
+        while True:
+            moved = manager.GotoParentFolder()
+            if moved is False:
+                verify(folder)
+                root = folder
+                break
+            require(moved is True, "Cannot identify parent folder")
+            pending = folder
+            parent = current_folder(manager)
+            trail.append((parent, folder))
+            pending = None
+            require(parent not in listings, "Ambiguous project folder")
+            children = contents(parent)
+            require(folder in children, "Incomplete folder list")
+            folder = parent
+
+        require(manager.GotoRootFolder() is True, "Cannot verify library root")
+        verify(root)
+        scan(root, set())
+        scan(root, set())
+    except Exception as failure:
+        if root is not None or trail or pending is not None:
+            try:
+                restore(False)
+            except Exception as error:
+                raise CheckError(
+                    f"{library_error(failure)}. Cannot restore project folder"
+                ) from error
+        raise
+
+    restore(True)
+    check_empty_project(check_active(manager, uid))
+    contents(start)
+
+
+def library_error(error):
+    return str(error) if isinstance(error, CheckError) else "Cannot inspect library"
+
+
 def check_workspace(manager, name, discard_empty_untitled):
     active = manager.GetCurrentProject()
-    uid = None
-    if active is not None:
-        require(
-            active and active.GetName() == UNTITLED, "Close the active project first"
-        )
-        require(
-            discard_empty_untitled is True,
-            "Switching projects can lose unsaved changes. Save your work first. "
-            "Only for a disposable empty Untitled Project, use --discard-empty-untitled.",
-        )
+    if active is None:
+        project_names(manager, name, False)
+        check_active(manager, None)
+        project_names(manager, name, False)
+        return None
+
+    require(active and active.GetName() == UNTITLED, "Close the active project first")
+    require(
+        discard_empty_untitled is True,
+        "Switching projects can lose unsaved changes. Save your work first. "
+        "Only for a disposable empty Untitled Project, use --discard-empty-untitled.",
+    )
+    try:
         uid = project_id(active)
         check_empty_project(active)
-        # A folder-local project list proves absence only in a flat library.
-        require(manager.GotoRootFolder() is True, "Cannot verify library root")
-        folders = manager.GetFolderListInCurrentFolder()
-        require(
-            type(folders) is list and not folders,
-            "Use a disposable project library without subfolders",
-        )
-
-    names = manager.GetProjectListInCurrentFolder()
-    require(
-        type(names) is list and all(type(n) is str and n.strip() for n in names),
-        "Cannot verify project list",
-    )
-    existing = {n.strip().casefold() for n in names}
-    require(name.casefold() not in existing, "Project name already in use")
-    if active is not None:
-        require(UNTITLED.casefold() not in existing, "Untitled Project is already saved")
+        inspect_library(manager, uid, name)
+    except Exception as error:
+        raise CheckError(
+            f"{library_error(error)}. Check your Project Manager location. "
+            "Use a separate disposable library with no subfolders and retry "
+            "from its root with no project open."
+        ) from error
     return uid
 
 
@@ -312,17 +470,8 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
     manager = require(resolve.GetProjectManager(), "Project manager unavailable")
     name = "Cinebase-" + uuid.uuid4().hex
     previous = check_workspace(manager, name, discard_empty_untitled)
-    require(
-        check_workspace(manager, name, discard_empty_untitled) == previous,
-        "Active project changed",
-    )
-    # The SDK has no atomic check-and-create. Re-read after inspecting the bins.
-    active = manager.GetCurrentProject()
-    require(
-        (active is None and previous is None)
-        or (active and active.GetName() == UNTITLED and project_id(active) == previous),
-        "Active project changed",
-    )
+    # The SDK has no atomic check-and-create.
+    active = check_active(manager, previous)
     project = require(manager.CreateProject(name), "Cannot create isolated project")
     require(project is not active and project.GetName() == name, "Unexpected project")
     uid = project_id(project)
@@ -475,8 +624,8 @@ def main():
         "--discard-empty-untitled",
         action="store_true",
         help="Allow switching away from an empty Untitled Project. "
-        "Unsaved changes can be lost. Opens the library root and requires "
-        "a library without project subfolders.",
+        "Unsaved changes can be lost. Navigates project folders to verify "
+        "the library and returns to the starting folder before creation.",
     )
     args = parser.parse_args()
     if args.discard_empty_untitled and not args.create_new:
