@@ -7,6 +7,7 @@ import runpy
 import subprocess
 import sys
 import wave
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
@@ -895,3 +896,156 @@ def timing_failures():
 
 consecutive_photos()
 timing_failures()
+
+
+def lut_checks(lut_root):
+    content = b"LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+    digest = hashlib.sha256(content).hexdigest()
+    relative = f"Cinebase/{digest}.cube"
+    target = lut_root / relative
+    plan = deepcopy(data)
+    manifest = root / "handoff.json"
+    original = manifest.read_bytes()
+    for i in (0, 2):
+        cube = f"grade-{i}.cube"
+        (root / cube).write_bytes(content)
+        plan["sha256"][cube] = digest
+        entry = plan["shots"][i]
+        entry["lut"] = cube
+        entry["shot"]["look"] = {"lut": {"name": "sample", "sha256": digest}}
+    try:
+        manifest.write_text(json.dumps(plan), encoding="utf-8")
+        assert bridge["check"](root) == plan
+        assert run_bridge("--install-luts").returncode
+        assert run_bridge("--create-new", "vertical", "--install-luts").returncode
+        assert run_bridge("--diagnose", "--lut-root", str(lut_root)).returncode
+        for invalid in ("../private.cube", str(target), "grade-2.cube", None):
+            bad = deepcopy(plan)
+            bad["shots"][0]["lut"] = invalid
+            manifest.write_text(json.dumps(bad), encoding="utf-8")
+            assert "Bad packaged LUT identity" in run_bridge().stderr
+        bad = deepcopy(plan)
+        bad["shots"][0]["shot"]["look"]["lut"]["sha256"] = "0" * 64
+        manifest.write_text(json.dumps(bad), encoding="utf-8")
+        assert "Bad packaged LUT identity" in run_bridge().stderr
+        assert not target.parent.exists()
+    finally:
+        manifest.write_bytes(original)
+
+    def run(*, directory=lut_root, install=False, fault=None, stop=None):
+        def append(clip, number):
+            if number not in (1, 3):
+                return
+            node = clip.GetNodeGraph.return_value
+            node.GetLUT.return_value = "other.cube" if fault == "busy" else ""
+
+            def assign(index, path):
+                assert index == 1 and path == str(target)
+                assert target.read_bytes() == content
+                assert project.RefreshLUTList.called
+                clip.SetCDL.assert_not_called()
+                if fault == "exception":
+                    raise RuntimeError("private-path")
+                if fault == "switch":
+                    manager.GetCurrentProject.return_value = placeholder()
+                node.GetLUT.return_value = (
+                    str(target) if fault == "absolute" else relative
+                )
+                if fault == "wrong":
+                    node.GetLUT.return_value = f"Other/{target.name}"
+                return fault != "rejected"
+
+            def cdl(grade):
+                node.SetLUT.assert_called_once_with(1, str(target))
+                assert node.method_calls[-1] == call.GetLUT(1)
+                assert grade["NodeIndex"] == "1"
+                if fault == "late":
+                    node.GetLUT.return_value = ""
+                return True
+
+            node.SetLUT.side_effect = assign
+            clip.SetCDL.side_effect = cdl
+
+        manager, project, _, _, timeline, _, clips = setup_import(
+            plan=plan, on_append=append
+        )
+        project.RefreshLUTList.return_value = fault != "refresh"
+        sdk = Mock()
+        sdk.GetProjectManager.return_value = manager
+        with patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+            try:
+                bridge["create"](
+                    sdk,
+                    root,
+                    plan,
+                    "vertical",
+                    lut_root=directory,
+                    install_luts=install,
+                )
+            except bridge["CheckError"] as error:
+                assert (
+                    stop and stop in str(error) and "private-path" not in str(error)
+                ), error
+                manager.SaveProject.assert_not_called()
+                if fault != "late":
+                    clips[0].SetCDL.assert_not_called()
+                return
+        assert not stop
+        manager.SaveProject.assert_called_once()
+        clips[1].GetNodeGraph.assert_not_called()
+        clips[1].SetCDL.assert_not_called()
+        report = stderr.getvalue()
+        assert str(lut_root) not in report
+        for i in (0, 2):
+            note = timeline.AddMarker.call_args_list[i].args[3]
+            if "CDL skipped" in report:
+                clips[i].SetCDL.assert_not_called()
+                clips[i].GetNodeGraph.return_value.SetLUT.assert_not_called()
+                assert f"Apply grade-{i}.cube then CDL manually" in note
+            else:
+                clips[i].SetCDL.assert_called_once()
+                assert "Apply grade-" not in note
+                project.RefreshLUTList.assert_called_once_with()
+        return report
+
+    assert "no --lut-root" in run(directory=None)
+    assert "missing" in run()
+    assert "already graded" in run(install=True, fault="busy")
+    assert "Unsafe" in run(directory=Path("relative"), install=True)
+    assert not target.parent.exists()
+    outside = lut_root / "outside"
+    outside.mkdir(mode=0o700)
+    target.parent.symlink_to(outside)
+    assert "CDL skipped" in run(install=True)
+    assert not list(outside.iterdir())
+    target.parent.unlink()
+    assert "Verified LUT before CDL on 2" in run(install=True)
+    assert target.parent.stat().st_mode & 0o777 == 0o700
+    assert list(target.parent.iterdir()) == [target]
+    stamp = target.stat().st_mtime_ns
+    assert "Verified LUT" in run() and "Verified LUT" in run(install=True)
+    assert target.stat().st_mtime_ns == stamp
+    assert "refresh rejected" in run(fault="refresh")
+    for fault, reason in (
+        ("wrong", "Cannot verify"),
+        ("absolute", "Cannot verify"),
+        ("exception", "SetLUT failed"),
+        ("rejected", "SetLUT rejected"),
+        ("switch", "Active project changed"),
+        ("late", "Cannot verify"),
+    ):
+        run(fault=fault, stop=reason)
+    target.write_bytes(b"collision")
+    assert "content mismatch" in run(install=True)
+    assert target.read_bytes() == b"collision"
+    target.unlink()
+    target.symlink_to(root / "grade-0.cube")
+    assert "CDL skipped" in run(install=True)
+    assert target.is_symlink()
+    target.parent.chmod(0o755)
+    assert "Unsafe Cinebase" in run(install=True)
+    assert target.parent.stat().st_mode & 0o777 == 0o755
+
+
+with TemporaryDirectory(dir=root) as temporary:
+    lut_checks(Path(temporary).resolve())

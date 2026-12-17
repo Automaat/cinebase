@@ -498,8 +498,35 @@ python3 /private/finish-v02/resolve.py --create-new landscape
 - The bridge rechecks the workspace, creates a uniquely named project directly and checks the active name and ID before each change and save. Leave Resolve idle throughout import. The checks and writes are separate SDK calls. A rejected operation can leave an incomplete new project. The bridge never calls `CloseProject`, loads an existing project or deletes one.
 - Photos remain editable stills. If Resolve inserts one at its default duration, the bridge uses `TimelineItem.SetEnd` before the next cut. Import stops if Resolve cannot apply or verify the requested timing. The bridge checks every clip and the timeline boundaries again before saving.
 - Compare the 3840 × 2160 or 2160 × 3840 timeline with the corresponding preview. Check frame zero, every cut, final frame, source handles, proxy links, audio sync and visible crop. Disable proxies for 4K output and confirm Resolve uses the NAS originals. Source and still resolution limit detail.
-- The bridge sets editable fit or fill, initial focus and a first-node CDL approximation of exposure and RGB gains. Use the markers and `handoff.json` to recreate animated pans, zooms, stabilization, titles, fades, viewfinder and Log preview. Apply the verified grade cubes manually before the CDL. Place imported `speech.srt` at the timeline start on a subtitle track. Compare the grade on a calibrated display.
+- The bridge sets editable fit or fill, initial focus and a first-node CDL approximation of exposure and RGB gains. Use the markers and `handoff.json` to recreate animated pans, zooms, stabilization, titles, fades, viewfinder and Log preview. Place imported `speech.srt` at the timeline start on a subtitle track. Compare the grade on a calibrated display.
 - `cargo test --locked -p cinebase resolve::tests` with FFmpeg and Python exercises synthetic timings, missing media, both orientations and a simulated Resolve API. A live import still requires Resolve Studio. The offline checks do not certify SDK behavior.
+
+#### Bundled LUTs
+
+For automatic placement, pass the absolute path of an existing, trusted
+Resolve LUT root to the generated bridge. Keep Resolve and this directory
+idle during import. The bridge never changes LUT preferences.
+
+```sh
+python3 /private/finish-v02/resolve.py --create-new vertical --lut-root "/absolute/path/to/LUT"
+```
+
+- By default the bridge only reuses matching files in the private
+  `Cinebase` subdirectory. Add `--install-luts` to allow creation of that
+  directory (0700) and missing `<full lowercase SHA-256>.cube` files
+  (0600). It never replaces files. Installed cubes persist across imports,
+  even after failure. Confirm your licence permits this copy.
+- Use a physical POSIX path without links. The root must belong to you or
+  root and deny group and other writes. The bridge verifies content,
+  refreshes Resolve's list and assigns the absolute path on node 1. It
+  checks the returned relative `Cinebase/<digest>.cube` before applying
+  CDL and again before save. Photos skip both operations.
+- Without a root, on unsupported platforms or if preparation fails, read
+  the warning and shot marker. Apply the specified grade cube and then
+  recreate the CDL from `handoff.json`. The bridge skips both steps for
+  that shot. Videos without a LUT still receive their CDL.
+- A rejected assignment or uncertain readback stops import before save.
+  Inspect the incomplete project and any installed cubes before retrying.
 
 ## Trip story slate
 
