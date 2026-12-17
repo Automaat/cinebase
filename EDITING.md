@@ -514,8 +514,11 @@ python3 /private/finish-v02/resolve.py --create-new vertical --lut-root "/absolu
 - By default the bridge only reuses matching files in the private
   `Cinebase` subdirectory. Add `--install-luts` to allow creation of that
   directory (0700) and missing `<full lowercase SHA-256>.cube` files
-  (0600). It never replaces files. Installed cubes persist across imports,
-  even after failure. Confirm your licence permits this copy.
+  (0600). The bridge stages and verifies each cube before publishing it
+  with an exclusive rename on macOS or Linux. If the filesystem lacks
+  that operation, use manual grading. It never replaces files. Installed
+  cubes persist across imports, even after failure. Confirm your licence
+  permits this copy.
 - Use a physical POSIX path without links. The root must belong to you or
   root and deny group and other writes. The bridge verifies content,
   refreshes Resolve's list and assigns the absolute path on node 1. It

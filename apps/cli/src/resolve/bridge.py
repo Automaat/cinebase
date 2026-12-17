@@ -557,6 +557,28 @@ def read_cube(path, digest, directory=None):
     return content
 
 
+def publish_cube(directory, staging, name):
+    # A link followed by unlink can leave a second name after a crash.
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        rename, exclusive = libc.renameatx_np, 0x4  # RENAME_EXCL
+    elif sys.platform.startswith("linux"):
+        rename, exclusive = libc.renameat2, 0x1  # RENAME_NOREPLACE
+    else:
+        raise CheckError("Exclusive LUT installation unavailable")
+    rename.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    if rename(directory, os.fsencode(staging), directory, os.fsencode(name), exclusive):
+        raise OSError(ctypes.get_errno(), "Cannot publish LUT")
+
+
 def prepare_lut(root, digest, source=None):
     require(re.fullmatch(r"[a-f0-9]{64}", digest), "Invalid LUT checksum")
     name = digest + ".cube"
@@ -575,16 +597,13 @@ def prepare_lut(root, digest, source=None):
             with os.fdopen(fd, "wb") as stream:
                 stream.write(content)
             read_cube(staging, digest, directory)
-            # Publish only a complete cube, without replacing a concurrent install.
-            os.link(
-                staging,
-                name,
-                src_dir_fd=directory,
-                dst_dir_fd=directory,
-                follow_symlinks=False,
-            )
-        finally:
-            os.unlink(staging, dir_fd=directory)
+            publish_cube(directory, staging, name)
+        except BaseException:
+            try:
+                os.unlink(staging, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+            raise
         read_cube(name, digest, directory)
         return "installed"
 
@@ -741,7 +760,7 @@ def create(
             )
         except CheckError as error:
             return str(error)
-        except (OSError, ValueError, AttributeError, NotImplementedError):
+        except (OSError, ValueError, AttributeError, ImportError, NotImplementedError):
             return "LUT missing or inaccessible, or installation failed"
         if status == "installed":
             print(f"Installed verified LUT for {cube}.", file=sys.stderr)

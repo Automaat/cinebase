@@ -1037,21 +1037,52 @@ def lut_checks(lut_root):
         assert "CDL skipped" in run(install=True)
     assert not list(target.parent.iterdir())
 
-    def concurrent_install(*args, **kwargs):
+    def concurrent_install(directory, staging, name):
         target.write_bytes(b"concurrent")
-        return link(*args, **kwargs)
+        return bridge["publish_cube"](directory, staging, name)
 
-    link = os.link
-    with patch("os.link", side_effect=concurrent_install):
+    with patch.dict(bridge["prepare_lut"].__globals__, publish_cube=concurrent_install):
         assert "CDL skipped" in run(install=True)
     assert target.read_bytes() == b"concurrent"
     assert list(target.parent.iterdir()) == [target]
     target.unlink()
     assert "Verified LUT before CDL on 2" in run(install=True)
+    target.unlink()
+    interrupted = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            """
+import os, runpy, sys
+from pathlib import Path
+
+bridge = runpy.run_path(sys.argv[1])
+prepare = bridge["prepare_lut"]
+publish = bridge["publish_cube"]
+
+def interrupt(*args):
+    publish(*args)
+    os._exit(42)
+
+prepare.__globals__["publish_cube"] = interrupt
+prepare(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
+""",
+            root / "resolve.py",
+            lut_root,
+            digest,
+            root / "grade-0.cube",
+        ],
+        check=False,
+    )
+    assert interrupted.returncode == 42
+    assert target.stat().st_nlink == 1 and target.read_bytes() == content
     assert target.parent.stat().st_mode & 0o777 == 0o700
     assert list(target.parent.iterdir()) == [target]
     stamp = target.stat().st_mtime_ns
-    assert "Verified LUT" in run() and "Verified LUT" in run(install=True)
+    assert "Verified LUT before CDL on 2" in run()
+    assert "Verified LUT before CDL on 2" in run(install=True)
     assert target.stat().st_mtime_ns == stamp
     target.chmod(0o620)
     assert "Unsafe LUT file" in run(install=True)
