@@ -1,6 +1,7 @@
 """Offline preflight and opt-in Resolve Studio import for one private handoff."""
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -503,8 +504,70 @@ def set_still_end(clip, end):
     return require(accepted is True, message)
 
 
+def darwin_volume_flags(libc, fd):
+    import ctypes
+
+    # Darwin sys/mount.h, 64-bit inode ABI. Python's fstatvfs omits these flags.
+    class StatFS(ctypes.Structure):
+        _fields_ = [
+            ("block_sizes", ctypes.c_uint32 * 2),
+            ("counts", ctypes.c_uint64 * 5),
+            ("fsid", ctypes.c_int32 * 2),
+            ("owner", ctypes.c_uint32),
+            ("type", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("subtype", ctypes.c_uint32),
+            ("names", ctypes.c_char * (16 + 1024 + 1024)),
+            ("extended_and_reserved", ctypes.c_uint32 * 8),
+        ]
+
+    symbol = {"arm64": "fstatfs", "x86_64": "fstatfs$INODE64"}.get(os.uname().machine)
+    inspect = getattr(libc, symbol, None) if symbol else None
+    volume = StatFS()
+    require(
+        inspect and inspect(fd, ctypes.byref(volume)) == 0,
+        "Cannot verify LUT volume ownership",
+    )
+    return volume.flags
+
+
+def check_lut_access(fd):
+    if sys.platform != "darwin":
+        return
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    flags = darwin_volume_flags(libc, fd)
+    # MNT_LOCAL and MNT_IGNORE_OWNERSHIP respectively.
+    require(
+        flags & 0x1000 and not flags & 0x200000,
+        "LUTs require a local volume enforcing ownership",
+    )
+    # Darwin extended ACLs can grant writes beyond the POSIX mode bits.
+    libc.acl_get_fd.restype = ctypes.c_void_p
+    ctypes.set_errno(0)
+    acl = ctypes.c_void_p(libc.acl_get_fd(fd))
+    if not acl:
+        require(ctypes.get_errno() == errno.ENOENT, "Cannot inspect LUT ACL")
+        return
+    try:
+        # Darwin sys/acl.h: FIRST_ENTRY=0, NEXT_ENTRY=-1, EXTENDED_DENY=2.
+        entry = ctypes.c_void_p()
+        tag = ctypes.c_int()
+        index = 0
+        while libc.acl_get_entry(acl, index, ctypes.byref(entry)) == 0:
+            require(
+                libc.acl_get_tag_type(entry, ctypes.byref(tag)) == 0 and tag.value == 2,
+                "Unsafe LUT ACL",
+            )
+            index = -1
+        require(ctypes.get_errno() == errno.EINVAL, "Cannot inspect LUT ACL")
+    finally:
+        libc.acl_free(acl)
+
+
 @contextmanager
-def lut_directory(root, install):
+def trusted_lut_root(root):
     # Pin each path component. Never follow a link or chmod an existing directory.
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
     require(
@@ -514,6 +577,14 @@ def lut_directory(root, install):
     directory = os.open("/", flags)
     try:
         for part in root.parts[1:]:
+            # A private directory can still be renamed by its parent's writers.
+            check_lut_access(directory)
+            parent = os.fstat(directory)
+            require(
+                parent.st_uid in (0, os.getuid())
+                and (not parent.st_mode & 0o022 or parent.st_mode & stat.S_ISVTX),
+                "Unsafe LUT root ancestor",
+            )
             child = os.open(part, flags, dir_fd=directory)
             os.close(directory)
             directory = child
@@ -522,22 +593,32 @@ def lut_directory(root, install):
             info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022,
             "Unsafe LUT root",
         )
+        check_lut_access(directory)
+        yield directory
+    finally:
+        os.close(directory)
+
+
+@contextmanager
+def lut_directory(root, install):
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    with trusted_lut_root(root) as directory:
         if install:
             try:
                 os.mkdir("Cinebase", 0o700, dir_fd=directory)
             except FileExistsError:
                 pass
         child = os.open("Cinebase", flags, dir_fd=directory)
-        os.close(directory)
-        directory = child
-        info = os.fstat(directory)
+    try:
+        check_lut_access(child)
+        info = os.fstat(child)
         require(
             info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700,
             "Unsafe Cinebase LUT directory",
         )
-        yield directory
+        yield child
     finally:
-        os.close(directory)
+        os.close(child)
 
 
 def read_cube(path, digest, directory=None):
@@ -546,6 +627,7 @@ def read_cube(path, digest, directory=None):
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unsafe LUT file")
         if directory is not None:
+            check_lut_access(fd)
             require(
                 info.st_uid == os.getuid() and not info.st_mode & 0o022,
                 "Unsafe LUT file",
@@ -632,16 +714,45 @@ def refresh_luts(project):
     require(accepted is True, "LUT refresh rejected")
 
 
-def verify_lut(node, root, digest):
+def lut_inventory(root, locations, digest):
+    # The operator attests the master and all custom roots. Resolve exposes
+    # only a relative node name, so every other candidate must be ruled out.
+    require(re.fullmatch(r"[a-f0-9]{64}", digest), "Invalid LUT checksum")
+    require(locations, "Missing complete LUT inventory including the master")
+    require(root in locations, "Selected LUT root absent from active locations")
+    identities = []
+    for location in locations:
+        with trusted_lut_root(location) as directory:
+            info = os.fstat(directory)
+            identity = (info.st_dev, info.st_ino)
+            require(identity not in identities, "Duplicate LUT location")
+            identities.append(identity)
+            if location == root:
+                continue
+            try:
+                os.stat("Cinebase", dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+        with trusted_lut_root(location / "Cinebase") as other:
+            try:
+                os.stat(digest + ".cube", dir_fd=other, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise CheckError("Ambiguous LUT name across active locations")
+    return identities
+
+
+def verify_lut(node, root, digest, locations, identities):
     relative = f"Cinebase/{digest}.cube"
     try:
         value = node.GetLUT(1)
         require(type(value) is str and value == relative, "Unexpected LUT")
+        require(lut_inventory(root, locations, digest) == identities, "LUT roots changed")
         prepare_lut(root, digest)
     except Exception as error:
         raise CheckError(
             "Cannot verify node 1 LUT. Import stopped before save. "
-            "Inspect the incomplete project before grading manually."
+            "Inspect the incomplete project and the selected LUT path before retrying."
         ) from error
 
 
@@ -739,6 +850,7 @@ def create(
     discard_empty_untitled=False,
     lut_root=None,
     install_luts=False,
+    lut_locations=(),
     voice_isolation=None,
 ):
     if voice_isolation is not None:
@@ -847,15 +959,16 @@ def create(
             return str(error)
         check_project()
         try:
+            identities = lut_inventory(lut_root, lut_locations, digest)
             status = prepare_lut(
                 lut_root, digest, root / cube if install_luts else None
             )
         except CheckError as error:
             return str(error)
         except (OSError, ValueError, AttributeError, ImportError, NotImplementedError):
-            return "LUT missing or inaccessible, or installation failed"
+            return "LUT or active location missing or inaccessible, or installation failed"
         if status == "installed":
-            print(f"Installed verified LUT for {cube}.", file=sys.stderr)
+            print(f"Installed cube for {cube}. Discovery pending.", file=sys.stderr)
         if digest not in refreshed or status == "installed":
             check_project()
             try:
@@ -863,15 +976,21 @@ def create(
             except CheckError as error:
                 return str(error)
             refreshed.add(digest)
-        check_project()
+        target = lut_root / "Cinebase" / (digest + ".cube")
         try:
+            require(
+                lut_inventory(lut_root, lut_locations, digest) == identities,
+                "LUT roots changed",
+            )
             prepare_lut(lut_root, digest)
             node = inspect_node(clip)
-        except (CheckError, OSError, ValueError):
-            return "cannot recheck LUT or node 1"
+        except CheckError as error:
+            return str(error)
+        except (OSError, ValueError, AttributeError):
+            return "cannot recheck LUT or active locations"
         check_project()
         try:
-            accepted = node.SetLUT(1, str(lut_root / "Cinebase" / (digest + ".cube")))
+            accepted = node.SetLUT(1, str(target))
         except Exception as error:
             raise CheckError(
                 "SetLUT failed. Inspect the incomplete project before grading."
@@ -880,8 +999,8 @@ def create(
             accepted is True,
             "SetLUT rejected. Inspect the incomplete project before grading.",
         )
-        verify_lut(node, lut_root, digest)
-        graded.append((node, digest))
+        verify_lut(node, lut_root, digest, lut_locations, identities)
+        graded.append((node, digest, identities))
         return None
 
     for index, entry in enumerate(data["shots"]):
@@ -901,7 +1020,12 @@ def create(
             cube = entry["lut"]
             reason = apply_lut(clip, cube) if cube else None
             if reason:
-                note = f"Apply {cube} then CDL manually ({reason}). CDL skipped."
+                note = (
+                    f"Apply {cube} then CDL manually ({reason}). CDL skipped. "
+                    "Use the bundled cube and handoff.json. Automatic grading requires "
+                    "a trusted --lut-root and --lut-master, every --lut-location and "
+                    "--lut-inventory-complete. A shared writable master rules it out."
+                )
                 notes.append(note)
                 print(f"Shot {index + 1}. {note}", file=sys.stderr)
             else:
@@ -946,13 +1070,17 @@ def create(
         and read_frame(timeline, "GetEndFrame") == start + data["frames"],
         "Timeline drift",
     )
-    for node, digest in graded:
-        verify_lut(node, lut_root, digest)
+    for node, digest, identities in graded:
+        verify_lut(node, lut_root, digest, lut_locations, identities)
     if voice_isolation is not None:
         isolate_dialogue(timeline, timeline_uid, check_project, voice_isolation)
     change(manager.SaveProject)
     if graded:
-        print(f"Verified LUT before CDL on {len(graded)} shot(s).", file=sys.stderr)
+        print(
+            f"Verified LUT before CDL on {len(graded)} shot(s) "
+            "using the operator-attested active LUT inventory.",
+            file=sys.stderr,
+        )
     return name
 
 
@@ -969,6 +1097,18 @@ def main():
         help="Set Dialogue track Voice Isolation (1–100, 0 for bypass) in a new project",
     )
     parser.add_argument("--lut-root", type=Path, help="Absolute Resolve LUT directory")
+    parser.add_argument(
+        "--lut-master", type=Path, action="append", help="Active master LUT directory"
+    )
+    parser.add_argument(
+        "--lut-location", type=Path, action="append", default=[],
+        help="Repeat for every active custom LUT location, including the selected one",
+    )
+    parser.add_argument(
+        "--lut-inventory-complete",
+        action="store_true",
+        help="Attest the supplied master and custom locations are complete and active",
+    )
     parser.add_argument(
         "--install-luts",
         action="store_true",
@@ -992,6 +1132,12 @@ def main():
         parser.error("--lut-root requires --create-new")
     if args.install_luts and args.lut_root is None:
         parser.error("--install-luts requires --lut-root")
+    locations = ()
+    if args.lut_master or args.lut_location or args.lut_inventory_complete:
+        if args.lut_root is None or len(args.lut_master or []) != 1:
+            parser.error("LUT inventory requires --lut-root and exactly one --lut-master")
+        if args.lut_inventory_complete:
+            locations = (*args.lut_master, *args.lut_location)
     if args.discard_empty_untitled and not args.create_new:
         parser.error("--discard-empty-untitled requires --create-new")
     try:
@@ -1039,6 +1185,7 @@ def main():
                 discard_empty_untitled=args.discard_empty_untitled,
                 lut_root=args.lut_root,
                 install_luts=args.install_luts,
+                lut_locations=locations,
                 voice_isolation=args.voice_isolation,
             )
         )
