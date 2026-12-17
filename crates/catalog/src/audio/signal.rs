@@ -49,10 +49,10 @@ impl Analyzer {
             if frame.len() < FRAME {
                 continue;
             }
-            quietest = quietest.min(powers[ch]);
             if powers[ch] < SILENCE {
                 continue;
             }
+            quietest = quietest.min(powers[ch]);
             active += 1;
             for ((bin, s), weight) in self.bins.iter_mut().zip(frame).zip(&self.hann) {
                 *bin = Complex32::new(s[ch] * weight, 0.);
@@ -117,7 +117,7 @@ impl Analyzer {
                 reasons.push(Reason::Noise);
             }
         }
-        let speech = if loudest < SILENCE && frames > 0 {
+        let speech = if loudest < SILENCE {
             Speech::Absent
         } else if voiced >= 3 && voiced * 2 >= active && loudest > 1.8 * quietest {
             Speech::Likely

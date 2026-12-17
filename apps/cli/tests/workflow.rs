@@ -5,6 +5,57 @@ use std::{
 };
 
 #[test]
+fn proxy_indexing_preserves_the_offline_originals_audio() -> anyhow::Result<()> {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let original = tmp.path().join("clip.MP4");
+    assert!(
+        Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=32x32:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=50:duration=2",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(&original)
+            .status()?
+            .success()
+    );
+    fs::copy(&original, tmp.path().join("clip.LRF"))?;
+    let run = |args: &[&str]| -> anyhow::Result<serde_json::Value> {
+        let out = Command::new(env!("CARGO_BIN_EXE_cinebase"))
+            .current_dir(tmp.path())
+            .args(["--db", "test.sqlite"])
+            .args(args)
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    run(&["scan", "trip", "."])?;
+    let report = run(&["audio-quality", "1"])?;
+    assert!(report["summary"]["end_ms"].as_i64().unwrap() >= 1900);
+    fs::remove_file(original)?;
+    run(&["analyze", ".", "1", "--proxy"])?;
+    assert_eq!(run(&["audio-quality", "1"])?, report);
+    Ok(())
+}
+
+#[test]
 fn failed_import_keeps_previous_results_and_review_is_safe() {
     let tmp = tempfile::tempdir().unwrap();
     let run = || {

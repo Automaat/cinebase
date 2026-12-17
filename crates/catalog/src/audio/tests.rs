@@ -20,6 +20,32 @@ fn speech(t: f32) -> f32 {
 }
 
 #[test]
+fn leading_silence_is_not_voice_modulation() {
+    let steady = assess(|t| {
+        if t < 0.5 {
+            0.
+        } else {
+            0.3 * (tone(t, 350.) + tone(t, 440.))
+        }
+    });
+    assert_eq!(steady.speech, Speech::Unknown);
+    assert_eq!(steady.clarity, None);
+}
+
+#[test]
+fn silent_subframe_tail_preserves_absence_of_speech() {
+    let mut analyzer = Analyzer::new();
+    let windows = vec![
+        analyzer.window(0, &vec![[0.; 2]; RATE]),
+        analyzer.window(1000, &vec![[0.; 2]; RATE / 20]),
+    ];
+    let report = Report::summarize(windows, None);
+    assert_eq!(report.summary.end_ms, 1050);
+    assert_eq!(report.summary.assessment.speech, Speech::Absent);
+    assert_eq!(report.summary.assessment.reasons, [Reason::Silence]);
+}
+
+#[test]
 fn separates_speech_ambience_and_interference() {
     let clean = assess(speech);
     assert_eq!(clean.speech, Speech::Likely);

@@ -47,7 +47,7 @@ Open [Vlog](EDITING.md#travel-vlogs) to turn several days of recordings and fini
 
 ## Recording quality
 
-`scan`, verified manifest jobs and the background NAS worker analyze each video locally before publication. `analyze` refreshes the selected source's report even when visual indexing uses a proxy. Text inventories have no media root. To analyze an existing capture or refresh after reconnecting a drive, supply its collection root.
+`scan`, verified manifest jobs and the background NAS worker analyze each video locally before publication. `analyze` refreshes the selected source's report. Visual indexing with `--proxy` leaves that snapshot intact when originals are offline. Text inventories have no media root. To analyze an existing capture or refresh after reconnecting a drive, supply its collection root.
 
 ```sh
 mise run cinebase audio-quality 11 --root /path/to/card
@@ -66,7 +66,7 @@ Version 1 reports a `summary` and one-second `windows` with inclusive start and 
 | Hum | Narrow 50, 60, 100 or 120 Hz peak above 8% of power in 70% of frames |
 | Clipping | At least three samples at or above 99.5% of full scale in either channel |
 
-Speech is `likely` when at least half the active frames (minimum three) show multiple peaks in the 160–4000 Hz band and frame power varies by more than 1.8× across the window. Silence indicates `absent`. Ambiguous ambience or a steady tone yields `unknown`. Short windows and weak evidence set `uncertain`. Music can resemble speech and bass can resemble wind. Listen before choosing a take.
+Speech is `likely` when at least half the active frames (minimum three) show multiple peaks in the 160–4000 Hz band and power varies by more than 1.8× above the silence floor. Silence indicates `absent`. Ambiguous ambience or a steady tone yields `unknown`. Short windows and weak evidence set `uncertain`. Music can resemble speech and bass can resemble wind. Listen before choosing a take.
 
 Clarity estimates interference in likely speech. Each window starts at 1 and loses 0.4 each for noise and clipping, 0.3 for wind and 0.2 for hum, down to 0. The summary averages by measured speech-window duration and combines reasons. Clarity stays `null` without likely speech. Use the individual windows for edits.
 
