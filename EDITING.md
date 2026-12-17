@@ -501,6 +501,34 @@ python3 /private/finish-v02/resolve.py --create-new landscape
 - The bridge sets editable fit or fill, initial focus and a first-node CDL approximation of exposure and RGB gains. Use the markers and `handoff.json` to recreate animated pans, zooms, stabilization, titles, fades, viewfinder and Log preview. Place imported `speech.srt` at the timeline start on a subtitle track. Compare the grade on a calibrated display.
 - `cargo test --locked -p cinebase resolve::tests` with FFmpeg and Python exercises synthetic timings, missing media, both orientations and a simulated Resolve API. A live import still requires Resolve Studio. The offline checks do not certify SDK behavior.
 
+#### Fairlight Voice Isolation on Dialogue
+
+The bridge leaves Fairlight untouched by default. To try Voice Isolation,
+export a new cut with speech cleanup off, denoise off and isolate off.
+The bridge refuses to add a second pass even when automatic cleanup was
+configured but the model was unavailable. Check externally processed
+recordings yourself. The handoff only records Cinebase settings.
+
+```sh
+python3 /private/finish-v02/resolve.py --create-new vertical --voice-isolation 35
+```
+
+- Use an integer from 1 to 100. Use `0` for verified bypass, which leaves
+  the amount unchanged. Both require a new project. Only audio track 1,
+  named Dialogue, is eligible. Clips, Ambience, FX and Music stay unchanged.
+- `--diagnose` reports `voice_isolation` as `unverified` offline. During
+  import, check stderr for the verified enabled state and amount. Keep
+  Resolve idle. The SDK can use the active timeline regardless of the
+  receiver. Project and timeline ID checks cannot lock the UI. A missing
+  API, changed target, rejected write or readback mismatch stops import
+  before the bridge saves. Inspect the incomplete project before retrying.
+- For a listening comparison, loop a short section with speech and pauses
+  in the new project. Start at low monitor volume. Toggle only the A1
+  Voice Isolation switch between bypass (A) and 35 (B). Match perceived
+  loudness with the monitor control, keeping faders fixed. Listen for lost
+  consonants and pumping, then check in the full mix. Leave it bypassed if
+  speech sounds worse. Never stack clip isolation on top.
+
 #### Bundled LUTs
 
 For automatic placement, pass the absolute path of an existing, trusted

@@ -48,6 +48,7 @@ def diagnose():
         "scripting_module": "found" if module else "not found",
         "native_mcp": executable(mcp),
         "live_connection": "unverified",
+        "voice_isolation": "unverified",
     }
 
 
@@ -644,6 +645,91 @@ def verify_lut(node, root, digest):
         ) from error
 
 
+def check_isolation_request(data, amount):
+    require(type(amount) is int and 0 <= amount <= 100, "Invalid Voice Isolation amount")
+    if amount == 0:
+        return
+    sound = data.get("sound")
+    require(
+        isinstance(sound, dict)
+        and sound.get("cleanup", "off") == "off"
+        and "cleanup_lock" not in sound
+        and sound.get("denoise") is False
+        and sound.get("isolate") is False,
+        "Cannot verify untreated Dialogue. Re-export with speech cleanup, "
+        "denoise and isolation off or omit --voice-isolation.",
+    )
+
+
+def timeline_id(timeline):
+    try:
+        uid = timeline.GetUniqueId()
+    except Exception as error:
+        raise CheckError("Cannot verify timeline identity") from error
+    require(type(uid) is str and uid.strip(), "Missing timeline identity")
+    return uid
+
+
+def isolate_dialogue(timeline, uid, check_project, amount):
+    def active_timeline():
+        # Resolve can use the active timeline even on another receiver.
+        active = check_project().GetCurrentTimeline()
+        require(timeline_id(active) == uid, "Active timeline changed")
+        return active
+
+    def check_target():
+        try:
+            require(
+                active_timeline().GetTrackName("audio", 1) == "Dialogue",
+                "Expected Dialogue on audio track 1",
+            )
+            active_timeline()
+        except CheckError:
+            raise
+        except Exception as error:
+            raise CheckError("Cannot verify active Voice Isolation target") from error
+
+    def read():
+        check_target()
+        try:
+            state = get(1)
+        except Exception as error:
+            raise CheckError("Dialogue Voice Isolation read failed") from error
+        require(
+            isinstance(state, dict)
+            and type(state.get("isEnabled")) is bool
+            and type(state.get("amount")) is int
+            and 0 <= state["amount"] <= 100,
+            "Invalid Dialogue Voice Isolation state",
+        )
+        return state["isEnabled"], state["amount"]
+
+    try:
+        get = timeline.GetVoiceIsolationState
+        set_state = timeline.SetVoiceIsolationState
+    except Exception as error:
+        raise CheckError("Track Voice Isolation API unavailable") from error
+    require(
+        callable(get) and callable(set_state), "Track Voice Isolation API unavailable"
+    )
+    before = read()
+    target = (amount > 0, amount or before[1])
+    if before != target:
+        state = {"isEnabled": target[0], "amount": target[1]}
+        check_target()
+        try:
+            accepted = set_state(1, state)
+        except Exception as error:
+            raise CheckError("Dialogue Voice Isolation write failed") from error
+        require(accepted is True, "Dialogue Voice Isolation rejected")
+    require(read() == target, "Dialogue Voice Isolation verification failed")
+    check_target()
+    print(
+        f"Dialogue A1 Voice Isolation verified. Enabled={target[0]}, amount={target[1]}.",
+        file=sys.stderr,
+    )
+
+
 def create(
     resolve,
     root,
@@ -653,7 +739,10 @@ def create(
     discard_empty_untitled=False,
     lut_root=None,
     install_luts=False,
+    voice_isolation=None,
 ):
+    if voice_isolation is not None:
+        check_isolation_request(data, voice_isolation)
     manager = require(resolve.GetProjectManager(), "Project manager unavailable")
     name = "Cinebase-" + uuid.uuid4().hex
     previous = check_workspace(manager, name, discard_empty_untitled)
@@ -670,6 +759,7 @@ def create(
             current and current.GetName() == name and project_id(current) == uid,
             "Active project changed",
         )
+        return current
 
     def change(method, *args, operation="operation"):
         check_project()
@@ -716,6 +806,8 @@ def create(
         ingest(("Subtitles",), "speech.srt")
     change(pool.SetCurrentFolder, base)
     timeline = change(pool.CreateEmptyTimeline, orientation)
+    if voice_isolation is not None:
+        timeline_uid = timeline_id(timeline)
     change(project.SetCurrentTimeline, timeline)
     start = read_frame(timeline, "GetStartFrame")
     placements = []
@@ -856,6 +948,8 @@ def create(
     )
     for node, digest in graded:
         verify_lut(node, lut_root, digest)
+    if voice_isolation is not None:
+        isolate_dialogue(timeline, timeline_uid, check_project, voice_isolation)
     change(manager.SaveProject)
     if graded:
         print(f"Verified LUT before CDL on {len(graded)} shot(s).", file=sys.stderr)
@@ -869,6 +963,11 @@ def main():
         "--diagnose", action="store_true", help="Inspect local files only"
     )
     mode.add_argument("--create-new", choices=["vertical", "landscape"])
+    parser.add_argument(
+        "--voice-isolation",
+        metavar="AMOUNT",
+        help="Set Dialogue track Voice Isolation (1–100, 0 for bypass) in a new project",
+    )
     parser.add_argument("--lut-root", type=Path, help="Absolute Resolve LUT directory")
     parser.add_argument(
         "--install-luts",
@@ -883,6 +982,12 @@ def main():
         "the library and returns to the starting folder before creation.",
     )
     args = parser.parse_args()
+    if args.voice_isolation is not None:
+        if not args.create_new:
+            parser.error("--voice-isolation requires --create-new")
+        if not re.fullmatch(r"0|[1-9][0-9]?|100", args.voice_isolation):
+            parser.error("--voice-isolation requires an integer from 0 to 100")
+        args.voice_isolation = int(args.voice_isolation)
     if args.lut_root is not None and not args.create_new:
         parser.error("--lut-root requires --create-new")
     if args.install_luts and args.lut_root is None:
@@ -894,6 +999,8 @@ def main():
             print(json.dumps(diagnose()))
             return
         data = check(ROOT)
+        if args.voice_isolation is not None:
+            check_isolation_request(data, args.voice_isolation)
     except CheckError as error:
         raise SystemExit(f"Offline check failed. {error}") from None
     except (
@@ -932,6 +1039,7 @@ def main():
                 discard_empty_untitled=args.discard_empty_untitled,
                 lut_root=args.lut_root,
                 install_luts=args.install_luts,
+                voice_isolation=args.voice_isolation,
             )
         )
     except CheckError as error:

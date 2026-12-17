@@ -153,6 +153,7 @@ with (
         "scripting_module": "not found",
         "native_mcp": "not found",
         "live_connection": "unverified",
+        "voice_isolation": "unverified",
     }
     installed.side_effect = lambda path: path.name == "ResolveMCP"
     assert bridge["diagnose"]()["native_mcp"] == "found"
@@ -388,6 +389,155 @@ def setup_import(active=None, plan=data, on_append=None):
 
     pool.AppendToTimeline.side_effect = append
     return manager, project, settings, pool, timeline, source, clips
+
+
+def isolation_preflight():
+    args = ("--create-new", "vertical", "--voice-isolation")
+    for value in ("-1", "101", "35.0", "nan", "true"):
+        assert "integer from 0 to 100" in run_bridge(*args, value).stderr
+    for mode in ([], ["--diagnose"]):
+        result = run_bridge(*mode, "--voice-isolation", "35")
+        assert "requires --create-new" in result.stderr
+
+    manifest = root / "handoff.json"
+    original = manifest.read_bytes()
+    sdk = root / "DaVinciResolveScript.py"
+    sdk.write_text("raise AssertionError('SDK imported')", encoding="utf-8")
+    try:
+        for sound in (
+            None,
+            {},
+            {"cleanup": "auto"},
+            {"cleanup": {"strength": 35}},
+            {"cleanup_lock": "unknown"},
+            {"denoise": True},
+            {"isolate": True},
+            {"isolate": 0},
+        ):
+            settings = data["sound"] | sound if sound else sound
+            manifest.write_text(json.dumps(data | {"sound": settings}), encoding="utf-8")
+            result = run_bridge(*args, "35")
+            assert result.returncode and "untreated Dialogue" in result.stderr
+    finally:
+        manifest.write_bytes(original)
+        sdk.unlink()
+
+
+def isolation_trial(amount, *, initial=False, fault=None, failure=None, calls="rwr"):
+    manager, project, _, _, timeline, _, clips = setup_import()
+    sdk = Mock()
+    sdk.scriptapp.return_value.GetProjectManager.return_value = manager
+    other = Mock()
+    other.GetUniqueId.return_value = "other"
+    other.GetTrackName.return_value = "Dialogue"
+    timeline.GetUniqueId.return_value = " " if fault == "missing" else "planned"
+    timeline.GetTrackName.return_value = "Music" if fault == "track" else "Dialogue"
+    project.GetCurrentTimeline.return_value = timeline
+    states = {
+        timeline: {"isEnabled": initial, "amount": 50},
+        other: {"isEnabled": False, "amount": 99},
+    }
+    observed = []
+
+    def switch(stage):
+        if fault == "timeline-" + stage:
+            project.GetCurrentTimeline.return_value = other
+        if fault == "project-" + stage:
+            switched = placeholder()
+            switched.GetName.return_value = project.GetName.return_value
+            switched.GetCurrentTimeline.return_value = timeline
+            manager.GetCurrentProject.return_value = switched
+        if fault == "rename-" + stage:
+            timeline.GetTrackName.return_value = "FX"
+
+    def end():
+        switch("before")
+        return 108000 + data["frames"]
+
+    # Emulate Resolve reading the active timeline regardless of the receiver.
+    def read(track):
+        assert track == 1
+        observed.append("r")
+        state = states[project.GetCurrentTimeline.return_value]
+        switch("read" if len(observed) == 1 else "verify")
+        if fault == "exception":
+            raise RuntimeError("private-media")
+        if fault == "invalid":
+            return {"isEnabled": 0, "amount": 50}
+        if fault == "bad-amount":
+            return {"isEnabled": True, "amount": True}
+        return state.copy()
+
+    def write(track, state):
+        assert track == 1
+        observed.append("w")
+        assert state == {"isEnabled": bool(amount), "amount": amount or 50}
+        if fault == "rejected":
+            return False
+        if fault == "write-error":
+            raise RuntimeError("private-media")
+        states[project.GetCurrentTimeline.return_value] = state.copy()
+        if fault == "wrong-amount":
+            states[timeline]["amount"] = amount + 1
+        if fault == "wrong-state":
+            states[timeline]["isEnabled"] = False
+        switch("write")
+        return True
+
+    timeline.GetEndFrame.side_effect = end
+    timeline.GetVoiceIsolationState.side_effect = read
+    timeline.SetVoiceIsolationState.side_effect = write
+    if fault == "unsupported":
+        timeline.SetVoiceIsolationState = None
+    args = ["resolve.py", "--create-new", "vertical", "--voice-isolation", str(amount)]
+    with (
+        patch.dict(sys.modules, DaVinciResolveScript=sdk),
+        patch.object(sys, "argv", args),
+        patch.object(sys, "stdout", new_callable=io.StringIO) as stdout,
+        patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+    ):
+        try:
+            bridge["main"]()
+        except SystemExit as error:
+            assert failure and failure in str(error), (fault, error)
+            assert "private" not in str(error) and not stdout.getvalue()
+            manager.SaveProject.assert_not_called()
+        else:
+            assert not failure and stdout.getvalue().startswith("Cinebase-")
+            assert f"Enabled={bool(amount)}, amount={amount or 50}" in stderr.getvalue()
+            manager.SaveProject.assert_called_once()
+    assert "".join(observed) == calls, (fault, observed)
+    assert states[other] == {"isEnabled": False, "amount": 99}
+    for clip in clips:
+        clip.GetVoiceIsolationState.assert_not_called()
+        clip.SetVoiceIsolationState.assert_not_called()
+
+
+isolation_preflight()
+for strength in (1, 35, 100):
+    isolation_trial(strength)
+isolation_trial(0, calls="rr")
+isolation_trial(0, initial=True)
+for stage, expected in (("before", ""), ("read", "r"), ("write", "rw"), ("verify", "rwr")):
+    for target, reason in (
+        ("timeline", "Active timeline"),
+        ("project", "Active project"),
+        ("rename", "Dialogue"),
+    ):
+        isolation_trial(35, fault=f"{target}-{stage}", failure=reason, calls=expected)
+for problem, reason, expected in (
+    ("missing", "timeline identity", ""),
+    ("track", "Expected Dialogue", ""),
+    ("unsupported", "API unavailable", ""),
+    ("exception", "read failed", "r"),
+    ("invalid", "Invalid Dialogue", "r"),
+    ("bad-amount", "Invalid Dialogue", "r"),
+    ("rejected", "rejected", "rw"),
+    ("write-error", "write failed", "rw"),
+    ("wrong-amount", "verification failed", "rwr"),
+    ("wrong-state", "verification failed", "rwr"),
+):
+    isolation_trial(35, fault=problem, failure=reason, calls=expected)
 
 
 def library(start, root_name="Root"):
@@ -735,6 +885,8 @@ def exercise(orientation):
     assert settings["timelineFrameRate"] == "30"
     assert int(settings["timelineResolutionWidth"]) == data["formats"][orientation][0]
     assert len(clips) == 7
+    timeline.GetVoiceIsolationState.assert_not_called()
+    timeline.SetVoiceIsolationState.assert_not_called()
     for clip in clips:
         clip.SetEnd.assert_not_called()
     assert clips[0].SetCDL.call_args.args[0]["Slope"] == "2.0 2.0 2.0"
