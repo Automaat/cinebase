@@ -833,10 +833,16 @@ def isolate_dialogue(timeline, uid, check_project, amount):
         except Exception as error:
             raise CheckError("Dialogue Voice Isolation write failed") from error
         require(accepted is True, "Dialogue Voice Isolation rejected")
-    require(read() == target, "Dialogue Voice Isolation verification failed")
+    actual = read()
+    # Resolve can reset the amount to zero when bypassing an active effect.
+    require(
+        actual == target or (amount == 0 and actual == (False, 0)),
+        "Dialogue Voice Isolation verification failed",
+    )
     check_target()
     print(
-        f"Dialogue A1 Voice Isolation verified. Enabled={target[0]}, amount={target[1]}.",
+        f"Dialogue A1 Voice Isolation. Requested enabled={target[0]}, amount={target[1]}. "
+        f"Verified enabled={actual[0]}, amount={actual[1]}.",
         file=sys.stderr,
     )
 
@@ -1094,7 +1100,8 @@ def main():
     parser.add_argument(
         "--voice-isolation",
         metavar="AMOUNT",
-        help="Set Dialogue track Voice Isolation (1–100, 0 for bypass) in a new project",
+        help="Set Dialogue track Voice Isolation in a new project "
+        "(1–100 to enable, 0 to bypass). Resolve may reset the amount on bypass.",
     )
     parser.add_argument("--lut-root", type=Path, help="Absolute Resolve LUT directory")
     parser.add_argument(

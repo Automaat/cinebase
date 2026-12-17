@@ -513,11 +513,13 @@ recordings yourself. The handoff only records Cinebase settings.
 python3 /private/finish-v02/resolve.py --create-new vertical --voice-isolation 35
 ```
 
-- Use an integer from 1 to 100. Use `0` for verified bypass, which leaves
-  the amount unchanged. Both require a new project. Only audio track 1,
+- Use an integer from 1 to 100 to enable isolation. Use `0` for bypass.
+  The bridge requests the previous amount when disabling isolation and
+  verifies that Resolve reports it disabled with that amount or zero.
+  Both modes require a new project. Only audio track 1,
   named Dialogue, is eligible. Clips, Ambience, FX and Music stay unchanged.
 - `--diagnose` reports `voice_isolation` as `unverified` offline. During
-  import, check stderr for the verified enabled state and amount. Keep
+  import, check stderr for the requested and verified states and amounts. Keep
   Resolve idle. The SDK can use the active timeline regardless of the
   receiver. Project and timeline ID checks cannot lock the UI. A missing
   API, changed target, rejected write or readback mismatch stops import

@@ -423,7 +423,9 @@ def isolation_preflight():
         sdk.unlink()
 
 
-def isolation_trial(amount, *, initial=False, fault=None, failure=None, calls="rwr"):
+def isolation_trial(
+    amount, *, initial=(False, 50), readback=None, fault=None, failure=None, calls="rwr"
+):
     manager, project, _, _, timeline, _, clips = setup_import()
     sdk = Mock()
     sdk.scriptapp.return_value.GetProjectManager.return_value = manager
@@ -434,7 +436,7 @@ def isolation_trial(amount, *, initial=False, fault=None, failure=None, calls="r
     timeline.GetTrackName.return_value = "Music" if fault == "track" else "Dialogue"
     project.GetCurrentTimeline.return_value = timeline
     states = {
-        timeline: {"isEnabled": initial, "amount": 50},
+        timeline: {"isEnabled": initial[0], "amount": initial[1]},
         other: {"isEnabled": False, "amount": 99},
     }
     observed = []
@@ -466,12 +468,14 @@ def isolation_trial(amount, *, initial=False, fault=None, failure=None, calls="r
             return {"isEnabled": 0, "amount": 50}
         if fault == "bad-amount":
             return {"isEnabled": True, "amount": True}
+        if len(observed) > 1 and readback is not None:
+            return readback
         return state.copy()
 
     def write(track, state):
         assert track == 1
         observed.append("w")
-        assert state == {"isEnabled": bool(amount), "amount": amount or 50}
+        assert state == {"isEnabled": bool(amount), "amount": amount or initial[1]}
         if fault == "rejected":
             return False
         if fault == "write-error":
@@ -501,10 +505,15 @@ def isolation_trial(amount, *, initial=False, fault=None, failure=None, calls="r
         except SystemExit as error:
             assert failure and failure in str(error), (fault, error)
             assert "private" not in str(error) and not stdout.getvalue()
+            assert "Verified enabled=" not in stderr.getvalue()
             manager.SaveProject.assert_not_called()
         else:
             assert not failure and stdout.getvalue().startswith("Cinebase-")
-            assert f"Enabled={bool(amount)}, amount={amount or 50}" in stderr.getvalue()
+            actual = readback if readback is not None else states[timeline]
+            assert (
+                f"Requested enabled={bool(amount)}, amount={amount or initial[1]}. "
+                f"Verified enabled={actual['isEnabled']}, amount={actual['amount']}."
+            ) in stderr.getvalue()
             manager.SaveProject.assert_called_once()
     assert "".join(observed) == calls, (fault, observed)
     assert states[other] == {"isEnabled": False, "amount": 99}
@@ -516,8 +525,34 @@ def isolation_trial(amount, *, initial=False, fault=None, failure=None, calls="r
 isolation_preflight()
 for strength in (1, 35, 100):
     isolation_trial(strength)
-isolation_trial(0, calls="rr")
-isolation_trial(0, initial=True)
+for value in (0, 35):
+    isolation_trial(0, initial=(False, value), calls="rr")
+    isolation_trial(0, initial=(True, 35), readback={"isEnabled": False, "amount": value})
+for invalid in (
+    {},
+    {"amount": 0},
+    {"isEnabled": False},
+    {"isEnabled": 0, "amount": 0},
+):
+    isolation_trial(0, initial=(True, 35), readback=invalid, failure="Invalid Dialogue")
+for value in (False, True, 0.0, "0", -1, 101):
+    isolation_trial(
+        0,
+        initial=(True, 35),
+        readback={"isEnabled": False, "amount": value},
+        failure="Invalid Dialogue",
+    )
+for enabled, value in ((False, 34), (True, 0), (True, 35)):
+    isolation_trial(
+        0,
+        initial=(True, 35),
+        readback={"isEnabled": enabled, "amount": value},
+        failure="verification failed",
+    )
+isolation_trial(0, initial=(True, 35), fault="rejected", failure="rejected", calls="rw")
+isolation_trial(
+    35, readback={"isEnabled": True, "amount": 0}, failure="verification failed"
+)
 for stage, expected in (("before", ""), ("read", "r"), ("write", "rw"), ("verify", "rwr")):
     for target, reason in (
         ("timeline", "Active timeline"),
@@ -525,6 +560,13 @@ for stage, expected in (("before", ""), ("read", "r"), ("write", "rw"), ("verify
         ("rename", "Dialogue"),
     ):
         isolation_trial(35, fault=f"{target}-{stage}", failure=reason, calls=expected)
+        isolation_trial(
+            0,
+            initial=(True, 35),
+            fault=f"{target}-{stage}",
+            failure=reason,
+            calls=expected,
+        )
 for problem, reason, expected in (
     ("missing", "timeline identity", ""),
     ("track", "Expected Dialogue", ""),
