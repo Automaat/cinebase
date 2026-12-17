@@ -63,7 +63,7 @@ fn source_origin(timecode: &str, fps: &str) -> Result<f64> {
     let rate = f64::from(num) / f64::from(den);
     let nominal = rate.round() as u64;
     ensure!(
-        timecode.len() == 11
+        (timecode.len() == 11 || (nominal > 100 && timecode.len() == 12))
             && timecode.bytes().enumerate().all(|(i, b)| match i {
                 2 | 5 => b == b':',
                 8 => matches!(b, b':' | b';'),

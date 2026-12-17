@@ -23,6 +23,14 @@ fn drop_frame_clock_skips_numbers_only() -> Result<()> {
     assert!(source_origin("00:00:00;00", "24000/1001").is_err());
     assert!(source_origin("0:00:00:00", "24/1").is_err());
     assert!(source_origin("00:00:00:+1", "24/1").is_err());
+    assert_eq!(source_origin("00:00:00:099", "120/1")?, 24.75);
+    assert_eq!(
+        source_origin("00:00:00:119", "120000/1001")?,
+        119. * 30. / (120000. / 1001.)
+    );
+    assert!(source_origin("00:00:00:120", "120/1").is_err());
+    assert!(source_origin("00:00:00:001", "24/1").is_err());
+    assert!(source_origin("00:00:00:0001", "120/1").is_err());
     assert_eq!(source_origin("01:00:00:12", "24/1")?, 108015.);
     Ok(())
 }
