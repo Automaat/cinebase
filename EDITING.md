@@ -449,18 +449,31 @@ Run `python3 /private/finish-v02/resolve.py --diagnose` to check local prerequis
 #### Isolated Studio trial (deferred to #91)
 
 1. Use Python 3.11 or newer and a disposable local project library with no private media. Prepare two synthetic camera clips with distinct framing and a visible sync mark paired with a tone. Put a finished JPEG between them. Export this cut and keep both matching preview MP4s and the mix for comparison. Record the expected shot boundaries, tone frame and final frame.
-2. Enable local external scripting only. Close every project and stay in Project Manager. Run the vertical command first. Inspect the new project, close it, then repeat with landscape.
+2. Enable local external scripting only. Save your work and return to Project Manager with no active project. Run the vertical command first. Inspect the new project, close it, then repeat with landscape.
 
 ```sh
 python3 /private/finish-v02/resolve.py --create-new vertical
 python3 /private/finish-v02/resolve.py --create-new landscape
 ```
 
+   Resolve can open another empty `Untitled Project` when you close one.
+   The bridge refuses all active projects by default. If you have checked
+   that the placeholder is disposable, add `--discard-empty-untitled` to
+   that one command. **Switching can lose unsaved changes**, including
+   settings the bridge cannot detect. Leave the flag out of unattended runs.
+
+   The exception requires the exact default name, a readable project ID
+   and no clips, bins, timelines, render jobs, photo albums or gallery
+   stills. Use a disposable library without project subfolders. The bridge
+   opens the library root to rule out a saved project with the same name.
+   Project Manager can stay there even if the check fails. Save and close
+   any real project yourself. Never rename it to bypass the check.
+
 3. Verify 30 fps, upright 2160 × 3840 portrait and 3840 × 2160 landscape. Step across both cuts and the final frame. Compare the camera crops, focus and full still against each preview. Solo all four stems in turn and check the tone against the visible mark and reference mix.
 4. With a known synthetic Log chart and its matching transform, compare the scopes and preview before and after the transform. Check for a missing or doubled transform and confirm the finished JPEG stays ungraded.
 5. In the disposable project only, configure a local MCP client with the installed vendor ResolveMCP executable per its documentation. Initialize and list tools. Use an advertised read-only query to confirm the active test timeline and dimensions. Skip script execution and write tools. If unavailable, record MCP as unverified. Disconnect and restore the original scripting preference. Record only build, orientation and pass/fail or unverified per check on #91. Keep paths, project names, media and logs local.
 
-- Each invocation creates a uniquely named project and checks its identity before changes. Avoid switching projects during import. A rejected operation stops the script and can leave an incomplete new project. It never loads, deletes or retries an existing project.
+- The bridge rechecks the workspace, creates a uniquely named project directly and checks the active name and ID before each change and save. Leave Resolve idle throughout import. The checks and writes are separate SDK calls. A rejected operation can leave an incomplete new project. The bridge never calls `CloseProject`, loads an existing project or deletes one.
 - Compare the 3840 × 2160 or 2160 × 3840 timeline with the corresponding preview. Check frame zero, every cut, final frame, source handles, proxy links, audio sync and visible crop. Disable proxies for 4K output and confirm Resolve uses the NAS originals. Source and still resolution limit detail.
 - The bridge sets editable fit or fill, initial focus and a first-node CDL approximation of exposure and RGB gains. Use the markers and `handoff.json` to recreate animated pans, zooms, stabilization, titles, fades, viewfinder and Log preview. Apply the verified grade cubes manually before the CDL. Place imported `speech.srt` at the timeline start on a subtitle track. Compare the grade on a calibrated display.
 - `cargo test --locked -p cinebase resolve::tests` with FFmpeg and Python exercises synthetic timings, missing media, both orientations and a simulated Resolve API. A live import still requires Resolve Studio. The offline checks do not certify SDK behavior.

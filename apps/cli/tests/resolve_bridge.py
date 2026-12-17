@@ -1,6 +1,7 @@
 """Exercise the generated bridge with synthetic media and an in-memory SDK."""
 
 import hashlib
+import io
 import json
 import runpy
 import subprocess
@@ -66,17 +67,25 @@ def offline_checks():
 
         manifest.unlink()
         assert run_bridge().returncode
-        result = run_bridge("--diagnose")
-        result.check_returncode()
-        report = json.loads(result.stdout)
+        with (
+            patch.object(sys, "platform", "offline"),
+            patch.object(sys, "path", [str(root)]),
+            patch.object(sys, "argv", ["resolve.py", "--diagnose"]),
+            patch.object(sys, "stdout", new_callable=io.StringIO) as stdout,
+        ):
+            bridge["main"]()
+        report = json.loads(stdout.getvalue())
         assert report["scripting_module"] == "found"
         assert report["live_connection"] == "unverified"
-        assert not result.stderr and str(root) not in result.stdout
+        assert str(root) not in stdout.getvalue()
         with TemporaryDirectory(dir=root) as directory:
             blocked = Path(directory)
             blocked.chmod(0)
             try:
-                with patch.object(sys, "path", [directory, str(root)]):
+                with (
+                    patch.object(sys, "platform", "offline"),
+                    patch.object(sys, "path", [directory, str(root)]),
+                ):
                     assert bridge["diagnose"]()["scripting_module"] == "found"
             finally:
                 blocked.chmod(0o700)
@@ -95,6 +104,15 @@ def import_failures():
             ("def scriptapp(name): raise RuntimeError('private-media')", unavailable),
             ("raise ImportError('private-library')", unavailable),
             ("def scriptapp(name): return object()", "Resolve project import failed"),
+            (
+                """class App:
+    def GetProjectManager(self): return self
+    def GetCurrentProject(self): return None
+    def GetProjectListInCurrentFolder(self): raise RuntimeError('private-media')
+def scriptapp(name): return App()
+""",
+                "Resolve project import failed",
+            ),
             (
                 """class App:
     def GetProjectManager(self): return None
@@ -134,33 +152,184 @@ with (
     assert bridge["diagnose"]()["resolve"] == "not found"
 
 
-def import_cut(manager, orientation):
+def import_cut(manager, orientation, consent=False):
     sdk = Mock()
     sdk.GetProjectManager.return_value = manager
-    return bridge["create"](sdk, root, data, orientation)
+    return bridge["create"](
+        sdk, root, data, orientation, discard_empty_untitled=consent
+    )
 
 
-def refused(manager, reason):
+def refused(manager, reason, consent=True):
     try:
-        import_cut(manager, "vertical")
-    except RuntimeError as error:
-        assert reason in str(error)
-        return
-    raise AssertionError("Expected refusal")
+        import_cut(manager, "vertical", consent)
+    except bridge["CheckError"] as error:
+        assert reason in str(error), error
+    else:
+        raise AssertionError("Expected refusal")
+    manager.CloseProject.assert_not_called()
+    manager.SaveProject.assert_not_called()
+    manager.LoadProject.assert_not_called()
 
 
-active = Mock()
-refused(active, "Close the active project")
-active.CreateProject.assert_not_called()
-active.SaveProject.assert_not_called()
+def placeholder():
+    project = Mock()
+    project.GetName.return_value = "Untitled Project"
+    project.GetUniqueId.return_value = "placeholder"
+    project.GetTimelineCount.return_value = 0
+    project.GetCurrentTimeline.return_value = None
+    project.GetRenderJobList.return_value = []
+    project.GetPhotoAlbumCount.return_value = 0
+    project.GetCurrentPhotoAlbum.return_value = None
+    album = Mock()
+    album.GetStills.return_value = []
+    project.GetGallery.return_value.GetGalleryStillAlbums.return_value = [album]
+    base = project.GetMediaPool.return_value.GetRootFolder.return_value
+    base.GetClipList.return_value = []
+    base.GetSubFolderList.return_value = []
+    return project
+
+
+def workspace(active=None):
+    manager = Mock()
+    manager.GetCurrentProject.return_value = active
+    manager.GotoRootFolder.return_value = True
+    manager.GetFolderListInCurrentFolder.return_value = []
+    manager.GetProjectListInCurrentFolder.return_value = ["Other"]
+    return manager
+
+
+def preflight_failures():
+    active = placeholder()
+    manager = workspace(active)
+    refused(manager, "lose unsaved changes", consent=False)
+    manager.CreateProject.assert_not_called()
+    for args in ([], ["--diagnose"]):
+        result = run_bridge(*args, "--discard-empty-untitled")
+        assert result.returncode and "requires --create-new" in result.stderr
+
+    for method, value, reason in (
+        ("GetName", "Other", "Close the active project"),
+        ("GetName", None, "Close the active project"),
+        ("GetUniqueId", " ", "identity"),
+        ("GetTimelineCount", 1, "timeline"),
+        ("GetTimelineCount", False, "timeline"),
+        ("GetCurrentTimeline", Mock(), "timeline"),
+        ("GetRenderJobList", [Mock()], "empty project"),
+        ("GetRenderJobList", None, "empty project"),
+        ("GetPhotoAlbumCount", 1, "photo albums"),
+        ("GetCurrentPhotoAlbum", Mock(), "photo albums"),
+        ("GetGallery", None, "inspect gallery"),
+    ):
+        active = placeholder()
+        getattr(active, method).return_value = value
+        manager = workspace(active)
+        refused(manager, reason)
+        manager.CreateProject.assert_not_called()
+        active.SetSetting.assert_not_called()
+
+    for stills in ([Mock()], None, {}):
+        active = placeholder()
+        album = Mock()
+        album.GetStills.side_effect = [[], stills]
+        active.GetGallery.return_value.GetGalleryStillAlbums.return_value.append(album)
+        manager = workspace(active)
+        refused(manager, "empty gallery")
+        manager.CreateProject.assert_not_called()
+    active = placeholder()
+    active.GetGallery.return_value.GetGalleryStillAlbums.return_value = None
+    manager = workspace(active)
+    refused(manager, "inspect gallery")
+    manager.CreateProject.assert_not_called()
+
+    for method, value, reason in (
+        ("GotoRootFolder", False, "library root"),
+        ("GetFolderListInCurrentFolder", ["Other folder"], "without subfolders"),
+        ("GetFolderListInCurrentFolder", None, "without subfolders"),
+    ):
+        manager = workspace(placeholder())
+        getattr(manager, method).return_value = value
+        refused(manager, reason)
+        manager.CreateProject.assert_not_called()
+
+    nested = Mock()
+    nested.GetClipList.return_value = [Mock()]
+    for method, value in (
+        ("GetClipList", [Mock()]),
+        ("GetClipList", None),
+        ("GetSubFolderList", [nested]),
+        ("GetSubFolderList", {}),
+    ):
+        active = placeholder()
+        base = active.GetMediaPool.return_value.GetRootFolder.return_value
+        getattr(base, method).return_value = value
+        manager = workspace(active)
+        refused(manager, "empty project")
+        manager.CreateProject.assert_not_called()
+
+    with patch("uuid.uuid4") as uuid:
+        uuid.return_value.hex = "abcd"
+        for names, reason in (
+            (["Untitled Project"], "already saved"),
+            (["Cinebase-abcd"], "already in use"),
+            (None, "project list"),
+            ([None], "project list"),
+        ):
+            manager = workspace(placeholder())
+            manager.GetProjectListInCurrentFolder.side_effect = [[], names]
+            refused(manager, reason)
+            manager.CreateProject.assert_not_called()
+
+    active = placeholder()
+    other = placeholder()
+    other.GetUniqueId.return_value = "other"
+    for states in (
+        [None, active],
+        [active, None],
+        [active, other],
+        [active, active, other],
+    ):
+        manager = workspace()
+        manager.GetCurrentProject.side_effect = states
+        refused(manager, "Active project changed")
+        manager.CreateProject.assert_not_called()
+    active.GetRenderJobList.side_effect = [[], [Mock()]]
+    manager = workspace(active)
+    refused(manager, "empty project")
+    manager.CreateProject.assert_not_called()
+
+
+def creation_failures():
+    for uid, reason in (
+        (None, "identity"),
+        ("placeholder", "Unexpected project identity"),
+        ("new", "Active project changed"),
+    ):
+        manager = workspace(placeholder())
+        project = manager.CreateProject.return_value
+        project.GetName.side_effect = lambda m=manager: m.CreateProject.call_args.args[
+            0
+        ]
+        project.GetUniqueId.return_value = uid
+        refused(manager, reason)
+        project.SetSetting.assert_not_called()
+    manager = workspace()
+    manager.CreateProject.return_value = None
+    refused(manager, "Cannot create isolated project")
+
+
+preflight_failures()
+creation_failures()
 
 
 def exercise(orientation):
-    manager = Mock()
+    active = placeholder() if orientation == "landscape" else None
+    manager = workspace(active)
     project = Mock()
-    manager.GetCurrentProject.return_value = None
+    project.GetUniqueId.return_value = "new"
 
     def create(name):
+        settings.clear()
         project.GetName.return_value = name
         manager.GetCurrentProject.return_value = project
         return project
@@ -188,7 +357,26 @@ def exercise(orientation):
         return [clip]
 
     pool.AppendToTimeline.side_effect = append
-    assert import_cut(manager, orientation).startswith("Cinebase-")
+    sdk = Mock()
+    sdk.scriptapp.return_value.GetProjectManager.return_value = manager
+    args = ["resolve.py", "--create-new", orientation]
+    if active:
+        args.append("--discard-empty-untitled")
+    with (
+        patch.dict(sys.modules, DaVinciResolveScript=sdk),
+        patch.object(sys, "argv", args),
+        patch.object(sys, "stdout", new_callable=io.StringIO) as stdout,
+    ):
+        bridge["main"]()
+    name = stdout.getvalue().strip()
+    assert name.startswith("Cinebase-")
+    manager.CreateProject.assert_called_once_with(name)
+    manager.CloseProject.assert_not_called()
+    if active:
+        active.SetSetting.assert_not_called()
+        manager.GotoRootFolder.assert_called()
+    else:
+        manager.GotoRootFolder.assert_not_called()
     assert settings["timelineFrameRate"] == "30"
     assert int(settings["timelineResolutionWidth"]) == data["formats"][orientation][0]
     assert len(clips) == 7
@@ -210,12 +398,28 @@ def exercise(orientation):
     if orientation == "vertical":
         assert clips[0].SetProperty.call_args_list[1].args[1] < 0
 
-    manager.GetCurrentProject.side_effect = [None, Mock()]
-    project.SetSetting.reset_mock()
-    manager.SaveProject.reset_mock()
+    for changed in ("name", "uid"):
+        switched = Mock()
+        if changed == "name":
+            switched.GetName.return_value = "Renamed"
+        else:
+            switched.GetName.side_effect = project.GetName
+        switched.GetUniqueId.return_value = "new" if changed == "name" else "other"
+        manager.GetCurrentProject.side_effect = [None, None, None, project, switched]
+        project.SetSetting.reset_mock()
+        manager.SaveProject.reset_mock()
+        refused(manager, "Active project changed")
+        project.SetSetting.assert_called_once()
+
+    manager.GetCurrentProject.side_effect = None
+    manager.GetCurrentProject.return_value = None
+
+    def switch_before_save():
+        manager.GetCurrentProject.return_value = placeholder()
+        return 108000 + data["frames"]
+
+    timeline.GetEndFrame.side_effect = switch_before_save
     refused(manager, "Active project changed")
-    project.SetSetting.assert_not_called()
-    manager.SaveProject.assert_not_called()
 
 
 for orientation in ("vertical", "landscape"):

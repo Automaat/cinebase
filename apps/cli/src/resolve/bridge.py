@@ -207,17 +207,103 @@ def grade(shot):
     }
 
 
-def create(resolve, root, data, orientation):
+UNTITLED = "Untitled Project"
+
+
+def project_id(project):
+    uid = project.GetUniqueId()
+    require(type(uid) is str and uid.strip(), "Missing project identity")
+    return uid
+
+
+def check_empty_project(active):
+    count = active.GetTimelineCount()
+    require(
+        type(count) is int and count == 0 and active.GetCurrentTimeline() is None,
+        "Cannot verify empty timeline list",
+    )
+    pool = require(active.GetMediaPool(), "Cannot inspect media pool")
+    root = require(pool.GetRootFolder(), "Cannot inspect media pool")
+    # Even an empty child bin is user-created state.
+    for items in (
+        root.GetClipList(),
+        root.GetSubFolderList(),
+        active.GetRenderJobList(),
+    ):
+        require(type(items) is list and not items, "Cannot verify empty project")
+    photos = active.GetPhotoAlbumCount()
+    require(
+        type(photos) is int and photos == 0 and active.GetCurrentPhotoAlbum() is None,
+        "Cannot verify empty photo albums",
+    )
+    gallery = require(active.GetGallery(), "Cannot inspect gallery")
+    albums = gallery.GetGalleryStillAlbums()
+    require(type(albums) is list, "Cannot inspect gallery albums")
+    for album in albums:
+        stills = require(album, "Cannot inspect gallery album").GetStills()
+        require(type(stills) is list and not stills, "Cannot verify empty gallery")
+
+
+def check_workspace(manager, name, discard_empty_untitled):
+    active = manager.GetCurrentProject()
+    uid = None
+    if active is not None:
+        require(
+            active and active.GetName() == UNTITLED, "Close the active project first"
+        )
+        require(
+            discard_empty_untitled is True,
+            "Switching projects can lose unsaved changes. Save your work first. "
+            "Only for a disposable empty Untitled Project, use --discard-empty-untitled.",
+        )
+        uid = project_id(active)
+        check_empty_project(active)
+        # A folder-local project list proves absence only in a flat library.
+        require(manager.GotoRootFolder() is True, "Cannot verify library root")
+        folders = manager.GetFolderListInCurrentFolder()
+        require(
+            type(folders) is list and not folders,
+            "Use a disposable project library without subfolders",
+        )
+
+    names = manager.GetProjectListInCurrentFolder()
+    require(
+        type(names) is list and all(type(n) is str and n.strip() for n in names),
+        "Cannot verify project list",
+    )
+    existing = {n.strip().casefold() for n in names}
+    require(name.casefold() not in existing, "Project name already in use")
+    if active is not None:
+        require(UNTITLED.casefold() not in existing, "Untitled Project is already saved")
+    return uid
+
+
+def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
     manager = require(resolve.GetProjectManager(), "Project manager unavailable")
-    require(manager.GetCurrentProject() is None, "Close the active project first")
     name = "Cinebase-" + uuid.uuid4().hex
+    previous = check_workspace(manager, name, discard_empty_untitled)
+    require(
+        check_workspace(manager, name, discard_empty_untitled) == previous,
+        "Active project changed",
+    )
+    # The SDK has no atomic check-and-create. Re-read after inspecting the bins.
+    active = manager.GetCurrentProject()
+    require(
+        (active is None and previous is None)
+        or (active and active.GetName() == UNTITLED and project_id(active) == previous),
+        "Active project changed",
+    )
     project = require(manager.CreateProject(name), "Cannot create isolated project")
-    require(project.GetName() == name, "Unexpected project")
-    uid = require(project.GetUniqueId(), "Missing project identity")
+    require(project is not active and project.GetName() == name, "Unexpected project")
+    uid = project_id(project)
+    require(uid != previous, "Unexpected project identity")
 
     def change(method, *args):
         current = manager.GetCurrentProject()
-        require(current and current.GetUniqueId() == uid, "Active project changed")
+        require(
+            current and current.GetName() == name and project_id(current) == uid,
+            "Active project changed",
+        )
         return require(method(*args), "Resolve rejected operation in " + name)
 
     width, height = data["formats"][orientation]
@@ -340,7 +426,16 @@ def main():
         "--diagnose", action="store_true", help="Inspect local files only"
     )
     mode.add_argument("--create-new", choices=["vertical", "landscape"])
+    parser.add_argument(
+        "--discard-empty-untitled",
+        action="store_true",
+        help="Allow switching away from an empty Untitled Project. "
+        "Unsaved changes can be lost. Opens the library root and requires "
+        "a library without project subfolders.",
+    )
     args = parser.parse_args()
+    if args.discard_empty_untitled and not args.create_new:
+        parser.error("--discard-empty-untitled requires --create-new")
     try:
         if args.diagnose:
             print(json.dumps(diagnose()))
@@ -375,7 +470,15 @@ def main():
 
     try:
         require(resolve, "Resolve scripting unavailable")
-        print(create(resolve, ROOT, data, args.create_new))
+        print(
+            create(
+                resolve,
+                ROOT,
+                data,
+                args.create_new,
+                discard_empty_untitled=args.discard_empty_untitled,
+            )
+        )
     except CheckError as error:
         raise SystemExit(str(error)) from None
     except Exception as error:
