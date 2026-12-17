@@ -106,6 +106,10 @@ fn checked_video(path: &Path, duration: u64) -> Result<Metadata> {
     );
     let fps = info.fps.as_deref().context("unknown frame rate")?;
     ensure!(info.possible_vfr != Some(true), "variable frame rate");
+    ensure!(
+        !info.unreadable_timecode,
+        "unreadable timecode track (tmcd)"
+    );
     ensure!(!info.timecode_conflict, "conflicting timecode tags");
     if let Some(tc) = &info.timecode {
         source_origin(tc, fps)?;
