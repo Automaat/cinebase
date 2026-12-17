@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -1012,6 +1013,9 @@ def lut_checks(lut_root):
     assert "missing" in run()
     assert "already graded" in run(install=True, fault="busy")
     assert "Unsafe" in run(directory=Path("relative"), install=True)
+    lut_root.chmod(0o775)
+    assert "Unsafe LUT root" in run(install=True)
+    lut_root.chmod(0o700)
     assert not target.parent.exists()
     outside = lut_root / "outside"
     outside.mkdir(mode=0o700)
@@ -1019,12 +1023,43 @@ def lut_checks(lut_root):
     assert "CDL skipped" in run(install=True)
     assert not list(outside.iterdir())
     target.parent.unlink()
+    open_fd = os.fdopen
+
+    def interrupt_write(fd, mode):
+        stream = open_fd(fd, mode)
+        if mode == "wb":
+            with stream:
+                stream.write(content[:10])
+            raise OSError("interrupted write")
+        return stream
+
+    with patch("os.fdopen", side_effect=interrupt_write):
+        assert "CDL skipped" in run(install=True)
+    assert not list(target.parent.iterdir())
+
+    def concurrent_install(*args, **kwargs):
+        target.write_bytes(b"concurrent")
+        return link(*args, **kwargs)
+
+    link = os.link
+    with patch("os.link", side_effect=concurrent_install):
+        assert "CDL skipped" in run(install=True)
+    assert target.read_bytes() == b"concurrent"
+    assert list(target.parent.iterdir()) == [target]
+    target.unlink()
     assert "Verified LUT before CDL on 2" in run(install=True)
     assert target.parent.stat().st_mode & 0o777 == 0o700
     assert list(target.parent.iterdir()) == [target]
     stamp = target.stat().st_mtime_ns
     assert "Verified LUT" in run() and "Verified LUT" in run(install=True)
     assert target.stat().st_mtime_ns == stamp
+    target.chmod(0o620)
+    assert "Unsafe LUT file" in run(install=True)
+    target.chmod(0o600)
+    alias = outside / "alias.cube"
+    os.link(target, alias)
+    assert "Unsafe LUT file" in run()
+    alias.unlink()
     assert "refresh rejected" in run(fault="refresh")
     for fault, reason in (
         ("wrong", "Cannot verify"),

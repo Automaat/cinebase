@@ -569,9 +569,22 @@ def prepare_lut(root, digest, source=None):
                 raise
         content = read_cube(source, digest)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        fd = os.open(name, flags, 0o600, dir_fd=directory)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
+        staging = f".{uuid.uuid4().hex}.tmp"
+        fd = os.open(staging, flags, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+            read_cube(staging, digest, directory)
+            # Publish only a complete cube, without replacing a concurrent install.
+            os.link(
+                staging,
+                name,
+                src_dir_fd=directory,
+                dst_dir_fd=directory,
+                follow_symlinks=False,
+            )
+        finally:
+            os.unlink(staging, dir_fd=directory)
         read_cube(name, digest, directory)
         return "installed"
 
