@@ -1,7 +1,10 @@
 use crate::edit::{FPS, Look};
 
 use anyhow::{Result, ensure};
-use cinebase_catalog::{Catalog, Cue};
+use cinebase_catalog::{
+    Catalog, Cue,
+    audio::{Excerpt, Report},
+};
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::PathBuf};
 
@@ -30,7 +33,45 @@ pub(crate) struct Line {
     pub start_ms: i64,
     pub frames: u32,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Excerpt>,
     score: usize,
+}
+
+pub(crate) fn spoken_lines(
+    asset: i64,
+    cues: &[Cue],
+    topics: &[String],
+    report: Option<&Report>,
+) -> Vec<Line> {
+    let mut lines = phrases(asset, cues, topics);
+    if let Some(report) = report {
+        for line in &mut lines {
+            let end = line.start_ms + i64::from(line.frames) * 1000 / i64::from(FPS);
+            line.audio = Some(report.excerpt(line.start_ms, end));
+        }
+    }
+    lines
+}
+
+// Only exchange measured retakes in the positions already earned by the same words.
+pub(crate) fn prefer_clearer<T>(items: &mut [T], candidate: impl Fn(&T) -> Option<(&str, f32)>) {
+    let mut first = std::collections::HashMap::new();
+    for i in 0..items.len() {
+        if let Some((text, score)) = candidate(&items[i]) {
+            let (slot, best) = first.entry(text.to_lowercase()).or_insert((i, score));
+            if score > *best {
+                items.swap(*slot, i);
+                *best = score;
+            }
+        }
+    }
+}
+
+impl Line {
+    pub(crate) fn measured(&self) -> Option<(&str, f32)> {
+        Some((&self.text, self.audio.as_ref()?.clarity?))
+    }
 }
 
 pub(crate) fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> {
@@ -62,6 +103,7 @@ pub(crate) fn phrases(asset: i64, cues: &[Cue], topics: &[String]) -> Vec<Line> 
                 start_ms,
                 frames: (ms * FPS as i64 / 1000) as u32,
                 text,
+                audio: None,
                 score,
             });
         }
@@ -75,19 +117,45 @@ pub(crate) fn select(mut lines: Vec<Line>, seconds: u32) -> (Vec<Line>, u32) {
     let mut assets = HashSet::new();
     let mut texts = HashSet::new();
     let mut selected = Vec::new();
+    let mut alternatives = std::collections::HashMap::<_, Vec<Line>>::new();
     for line in lines {
-        if line.frames > remaining
+        let key = line.text.to_lowercase();
+        if selected.len() == 100
+            || line.frames > remaining
             || assets.contains(&line.asset)
-            || !texts.insert(line.text.to_lowercase())
+            || !texts.insert(key.clone())
         {
+            if line.measured().is_some() {
+                alternatives.entry(key).or_default().push(line);
+            }
             continue;
         }
         assets.insert(line.asset);
         remaining -= line.frames;
         selected.push(line);
-        if selected.len() == 100 {
-            break;
+    }
+    // Reserve all distinct quotes before spending another recording or extra frames on a retake.
+    for line in &mut selected {
+        let Some((text, mut best)) = line.measured() else {
+            continue;
+        };
+        let Some(takes) = alternatives.remove(&text.to_lowercase()) else {
+            continue;
+        };
+        let budget = remaining + line.frames;
+        assets.remove(&line.asset);
+        for take in takes {
+            if take.frames <= budget
+                && !assets.contains(&take.asset)
+                && let Some((_, score)) = take.measured()
+                && score > best
+            {
+                best = score;
+                *line = take;
+            }
         }
+        assets.insert(line.asset);
+        remaining = budget - line.frames;
     }
     selected.sort_by_key(|l| l.asset);
     (selected, remaining)
@@ -102,7 +170,12 @@ pub fn propose(db: &Catalog, o: Propose) -> Result<Value> {
     let mut lines = Vec::new();
     for item in db.studio_items()? {
         if item.kind == "video" && item.collection == o.collection {
-            lines.extend(phrases(item.id, &db.speech(item.id)?, &topics));
+            lines.extend(spoken_lines(
+                item.id,
+                &db.speech(item.id)?,
+                &topics,
+                db.audio_quality(item.id)?.as_ref(),
+            ));
         }
     }
     let (selected, remaining) = select(lines, o.seconds);
@@ -123,7 +196,7 @@ pub fn propose(db: &Catalog, o: Propose) -> Result<Value> {
             shots.push(json!({"frames":cut,"query":query,"collection":o.collection}));
         }
         let voice = json!({"asset":line.asset,"start_ms":line.start_ms,"frames":line.frames});
-        quotes.push(json!({"source":voice,"text":line.text}));
+        quotes.push(json!({"source":voice,"text":line.text,"audio":line.audio}));
         chapters.push(json!({"voice":voice,"shots":shots}));
     }
     let mut brief = json!({"version":1,"name":o.name,"chapters":chapters});
@@ -138,6 +211,60 @@ pub fn propose(db: &Catalog, o: Propose) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clarity_breaks_repetitions_without_promoting_unrelated_content() {
+        let line = |asset, text: &str, score, clarity| Line {
+            asset,
+            text: text.into(),
+            start_ms: 0,
+            frames: 90,
+            score,
+            audio: Some(Excerpt {
+                start_ms: 0,
+                end_ms: 3000,
+                clarity,
+                reasons: vec![],
+                worst: None,
+            }),
+        };
+        let repeated = "We are going sailing.";
+        let lines = vec![
+            line(1, repeated, 2, Some(0.6)),
+            line(2, "A new journey begins.", 1, Some(1.0)),
+            line(3, repeated, 2, Some(0.9)),
+            line(4, repeated, 2, None),
+        ];
+        let (taken, remaining) = select(lines, 3);
+        assert_eq!(taken[0].asset, 3);
+        assert_eq!(remaining, 0);
+        let (taken, _) = select(
+            vec![line(1, repeated, 1, Some(0.4)), line(2, repeated, 1, None)],
+            3,
+        );
+        assert_eq!(taken[0].asset, 1);
+        let distinct = "The harbour opens at dawn.";
+        let (taken, remaining) = select(
+            vec![
+                line(1, repeated, 1, Some(0.6)),
+                line(2, repeated, 1, Some(0.9)),
+                line(2, distinct, 1, Some(0.7)),
+            ],
+            6,
+        );
+        assert_eq!(
+            taken
+                .iter()
+                .map(|l| (l.asset, l.text.as_str()))
+                .collect::<Vec<_>>(),
+            [(1, repeated), (2, distinct)]
+        );
+        assert_eq!(remaining, 0);
+        let mut longer = line(3, repeated, 1, Some(1.));
+        longer.frames = 91;
+        let (taken, _) = select(vec![line(1, repeated, 1, Some(0.4)), longer], 3);
+        assert_eq!(taken[0].asset, 1);
+    }
+
     #[test]
     fn keep_both_halves_of_matching_sentences() {
         let cues = vec![

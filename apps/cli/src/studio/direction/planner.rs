@@ -1,7 +1,7 @@
 use super::super::ideas::shot;
 use crate::{
     edit::{FPS, Look, Plan, Sound},
-    propose::{Line, phrases},
+    propose::{Line, prefer_clearer, spoken_lines},
 };
 use anyhow::{Result, ensure};
 use cinebase_catalog::{Catalog, Cue, CullFlag, Scene, StudioItem, is_jpeg, timestamp};
@@ -31,6 +31,8 @@ impl Scope {
 
 #[derive(Serialize)]
 pub(super) struct Pitch {
+    #[serde(skip)]
+    pub reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,25 +70,33 @@ fn strength(line: &Line) -> usize {
         + usize::from((7..=24).contains(&words))
 }
 
-fn quotes(asset: i64, cues: &[Cue]) -> Vec<Line> {
+fn quotes(
+    asset: i64,
+    cues: &[Cue],
+    report: Option<&cinebase_catalog::audio::Report>,
+    reviewed: bool,
+) -> Vec<Line> {
     let mut seen = HashSet::new();
-    phrases(asset, cues, &[])
-        .into_iter()
-        .filter(|l| {
-            let text = l.text.trim().to_lowercase();
-            let words = text
-                .split_whitespace()
-                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-                .filter(|w| !w.is_empty())
-                .collect::<Vec<_>>();
-            let unique = words.iter().collect::<HashSet<_>>().len();
-            text.ends_with(['.', '?', '!'])
-                && !text.ends_with("...")
-                && !text.ends_with('…')
-                && unique * 2 > words.len()
-                && seen.insert(text)
-        })
-        .collect()
+    let mut lines = spoken_lines(asset, cues, &[], report);
+    if !reviewed {
+        prefer_clearer(&mut lines, Line::measured);
+    }
+    lines.retain(|l| {
+        let text = l.text.trim().to_lowercase();
+        let words = text
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>();
+        let unique = words.iter().collect::<HashSet<_>>().len();
+        text.ends_with(['.', '?', '!'])
+            && !text.ends_with("...")
+            && !text.ends_with('…')
+            && unique * 2 > words.len()
+            && seen.insert(text)
+    });
+    lines.sort_by_key(|l| l.start_ms);
+    lines
 }
 
 fn time(i: &StudioItem, offset: i32) -> Option<i64> {
@@ -175,9 +185,15 @@ pub(super) fn scan(
         }
         let cues = db.speech(item.id)?;
         if !cues.is_empty() {
-            let lines = quotes(item.id, &cues);
+            let reviewed = pick.is_some_and(|c| c.decision.is_some() || c.preferred.is_some());
+            let lines = quotes(
+                item.id,
+                &cues,
+                db.audio_quality(item.id)?.as_ref(),
+                reviewed,
+            );
             if !lines.is_empty() {
-                tracks.push((item, lines));
+                tracks.push((item, lines, reviewed));
             }
         } else if flag != Some(CullFlag::Alternative)
             && item.duration >= 3000
@@ -221,7 +237,7 @@ pub(super) fn scan(
         }
     }
     let mut stories = vec![];
-    for (item, lines) in tracks {
+    for (item, lines, reviewed) in tracks {
         let pick = picks.get(&item.id);
         let select_ms = pick
             .filter(|c| {
@@ -269,6 +285,7 @@ pub(super) fn scan(
         stories.push((
             score,
             Pitch {
+                reviewed,
                 select_ms,
                 preferred: match pick {
                     Some(c) if c.preferred.is_some() && c.effective() == CullFlag::Alternative => {
@@ -320,6 +337,12 @@ pub(super) fn scan(
             std::cmp::Reverse(v.map(|x| x.score)),
             p.asset,
         )
+    });
+    prefer_clearer(&mut stories, |(_, p)| {
+        if p.reviewed {
+            return None;
+        }
+        p.lines.iter().find(|l| l.start_ms == p.hook)?.measured()
     });
     Ok(stories.into_iter().map(|(_, p)| p).collect())
 }
@@ -480,11 +503,12 @@ mod tests {
                 text: text.to_string(),
             })
             .collect::<Vec<_>>();
-        quotes(1, &cues)
+        quotes(1, &cues, None, false)
     }
 
     fn example() -> (Pitch, Brief) {
         let pitch = Pitch {
+            reviewed: false,
             select_ms: None,
             preferred: None,
             asset: 1,

@@ -21,6 +21,160 @@ fn speech(t: f32) -> f32 {
     (0.15 + 0.10 * tone(t, 3.)) * (tone(t, 220.) + 0.7 * tone(t, 440.) + 0.4 * tone(t, 880.))
 }
 
+fn dialogue(scores: &[f32]) -> Report {
+    let windows = scores
+        .iter()
+        .enumerate()
+        .map(|(i, &score)| Window {
+            start_ms: i as i64 * 1000,
+            end_ms: (i as i64 + 1) * 1000,
+            assessment: Assessment {
+                speech: Speech::Likely,
+                clarity: Some(score),
+                uncertain: false,
+                reasons: if score < 1.0 {
+                    vec![Reason::Noise]
+                } else {
+                    vec![]
+                },
+            },
+        })
+        .collect();
+    Report::summarize(windows, None)
+}
+
+#[test]
+fn spoken_ranges_weight_only_the_overlap_and_require_coverage() {
+    let mut report = dialogue(&[0.6, 1., 0.6]);
+    let middle = report.excerpt(1000, 2000);
+    assert_eq!(middle.clarity, Some(1.));
+    assert!(middle.reasons.is_empty());
+    let overlap = report.excerpt(750, 1500);
+    let worst = overlap.worst.unwrap();
+    assert_eq!((worst.start_ms, worst.end_ms), (750, 1000));
+    assert_eq!(overlap.reasons, [Reason::Noise]);
+    assert!((overlap.clarity.unwrap() - 0.866667).abs() < 0.00001);
+    assert!(report.excerpt(500, 3001).clarity.is_none());
+    report.windows[1].assessment.uncertain = true;
+    assert!(report.excerpt(500, 1500).clarity.is_none());
+    assert_eq!(report.excerpt(0, 1000).clarity, Some(0.6));
+    report.windows[1].assessment.uncertain = false;
+    report.windows[1].assessment.speech = Speech::Unknown;
+    assert!(report.excerpt(500, 1500).clarity.is_none());
+}
+
+#[test]
+fn culls_reconsider_only_equivalent_spoken_ranges_without_overwriting_choices() -> Result<()> {
+    use crate::{CullDecision, CullFlag, Recommendation, Trip};
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    db.import(
+        "camera",
+        &inventory(b"10\0a.mp4\x0010\0b.mp4\x0010\0c.mp4\0".as_slice())?,
+    )?;
+    let mut trip = Trip {
+        id: 0,
+        version: 0,
+        name: "Test".into(),
+        offset: 0,
+        cover: None,
+        collections: ["camera".to_owned()].into(),
+    };
+    trip.id = db.save_trip(&trip, None)?;
+    trip.version = 1;
+    let row = |asset, quote: &str| Recommendation {
+        asset,
+        moment: asset,
+        scene: String::new(),
+        start_ms: 1000,
+        end_ms: 2000,
+        score: 90 - asset as u8,
+        flag: if asset == 1 {
+            CullFlag::Best
+        } else {
+            CullFlag::Alternative
+        },
+        group: 1,
+        reason: "visual".into(),
+        speech: true,
+        quote: quote.into(),
+        highlight: asset == 1,
+    };
+    let words = "Time to board the boat.";
+    let mut rows = [row(1, words), row(2, words), row(3, "We left the harbour.")];
+    db.publish_culls(&trip, &rows)?;
+    let leader = |db: &Catalog| -> Result<_> {
+        Ok(db
+            .culls(trip.id)?
+            .into_iter()
+            .find(|r| r.effective() == CullFlag::Best)
+            .unwrap())
+    };
+    assert_eq!(leader(&db)?.info.asset, 1);
+    let decide = |db: &Catalog, asset, decision| -> Result<()> {
+        let version = db
+            .culls(trip.id)?
+            .into_iter()
+            .find(|row| row.info.asset == asset)
+            .unwrap()
+            .version;
+        db.decide_cull(&CullDecision {
+            trip: trip.id,
+            asset,
+            version,
+            decision,
+        })
+    };
+    decide(&db, 1, Some(CullFlag::Best))?;
+    for (asset, scores) in [(1, [1., 0.6, 1.]), (2, [0.6, 0.8, 0.6]), (3, [1., 1., 1.])] {
+        Measurement {
+            identity: Some(format!("synthetic-{asset}")),
+            report: dialogue(&scores),
+        }
+        .save(&db.0, asset)?;
+    }
+    assert_eq!(leader(&db)?.info.asset, 1);
+    decide(&db, 1, None)?;
+    decide(&db, 1, Some(CullFlag::Reject))?;
+    assert_eq!(leader(&db)?.info.asset, 2);
+    assert!(leader(&db)?.info.highlight);
+    decide(&db, 1, None)?;
+    decide(&db, 2, Some(CullFlag::Best))?;
+    let confirmed = db.culls(trip.id)?;
+    assert_eq!(confirmed[0].effective(), CullFlag::Alternative);
+    assert_eq!(confirmed[1].effective(), CullFlag::Best);
+    assert!(confirmed[1].info.highlight && !confirmed[0].info.highlight);
+    decide(&db, 2, None)?;
+    let pick = leader(&db)?;
+    assert_eq!(pick.info.asset, 2);
+    assert!(pick.info.highlight && pick.info.reason.contains("1000–2000 ms"));
+    assert_eq!(pick.audio.unwrap().clarity, Some(0.8));
+    assert_eq!(db.culls(trip.id)?.len(), 3);
+    db.decide_cull(&CullDecision {
+        trip: trip.id,
+        asset: 2,
+        version: pick.version,
+        decision: Some(CullFlag::Reject),
+    })?;
+    assert_eq!(leader(&db)?.info.asset, 1);
+    let rejected = &db.culls(trip.id)?[1];
+    assert_eq!(rejected.effective(), CullFlag::Reject);
+    db.decide_cull(&CullDecision {
+        trip: trip.id,
+        asset: 2,
+        version: rejected.version,
+        decision: None,
+    })?;
+    assert_eq!(leader(&db)?.info.asset, 2);
+    db.0.execute("UPDATE audio_quality SET version=0 WHERE file=2", [])?;
+    assert_eq!(leader(&db)?.info.asset, 1);
+    assert!(db.culls(trip.id)?[1].audio.is_none());
+    db.0.execute("UPDATE audio_quality SET version=? WHERE file=2", [VERSION])?;
+    rows[1].speech = false;
+    db.publish_culls(&trip, &rows)?;
+    assert_eq!(leader(&db)?.info.asset, 1);
+    Ok(())
+}
+
 #[test]
 fn leading_silence_is_not_voice_modulation() {
     let steady = assess(|t| {
@@ -90,6 +244,7 @@ fn legacy_catalog_and_unavailable_sources_stay_unknown() -> Result<()> {
     db.tag(1, "manual")?;
     db.0.execute_batch("DROP TABLE audio_quality")?;
     drop(db);
+    assert!(Catalog::read_only(&path)?.audio_quality(1)?.is_none());
     let mut db = Catalog::open(&path)?;
     assert!(db.audio_quality(1)?.is_none());
     let report = db.analyze_audio(d.path(), 1)?;

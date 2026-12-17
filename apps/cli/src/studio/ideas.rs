@@ -2,7 +2,7 @@ use super::{App, Web, failed};
 use crate::{
     captions::Captions,
     edit::{FPS, Look, Plan, Shot, Sound},
-    propose::{Line, phrases, select},
+    propose::{Line, select, spoken_lines},
     render::Render,
     vision::MODEL,
 };
@@ -89,6 +89,7 @@ struct Speech {
     collection: String,
     asset: i64,
     cues: Vec<Cue>,
+    audio: Option<cinebase_catalog::audio::Report>,
 }
 
 fn speech(db: &Catalog, app: &App) -> Result<Vec<Speech>> {
@@ -98,6 +99,7 @@ fn speech(db: &Catalog, app: &App) -> Result<Vec<Speech>> {
             let cues = db.speech(item.id)?;
             if !cues.is_empty() {
                 tracks.push(Speech {
+                    audio: db.audio_quality(item.id)?,
                     collection: item.collection,
                     asset: item.id,
                     cues,
@@ -117,7 +119,7 @@ fn matches(tracks: &[Speech], collection: &str, topic: &str) -> Vec<Line> {
     let lines = tracks
         .iter()
         .filter(|s| s.collection == collection)
-        .flat_map(|s| phrases(s.asset, &s.cues, &terms))
+        .flat_map(|s| spoken_lines(s.asset, &s.cues, &terms, s.audio.as_ref()))
         .collect();
     select(lines, 42).0
 }
@@ -447,6 +449,7 @@ mod tests {
     #[test]
     fn only_matching_collection_and_photo_finale() {
         let tracks = ["north", "south"].map(|c| Speech {
+            audio: None,
             collection: c.into(),
             asset: 1,
             cues: vec![Cue {
