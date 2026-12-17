@@ -24,11 +24,11 @@ run = "cargo build --locked --release --workspace"
 run = "cargo run --quiet --locked -p cinebase --"
 
 [tasks.remotion-setup]
-tools = { node = "24.22.2" }
+tools = { node = "24.24.0" }
 dir = "apps/remotion"
 run = ["npm ci --ignore-scripts", "npm run prepare-renderer"]
 
 [tasks.remotion-check]
-tools = { node = "24.22.2" }
+tools = { node = "24.24.0" }
 dir = "apps/remotion"
 run = "npm run check"
