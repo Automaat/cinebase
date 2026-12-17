@@ -37,6 +37,8 @@ struct Quote {
     start_ms: i64,
     frames: u32,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio: Option<cinebase_catalog::audio::Excerpt>,
 }
 
 #[derive(Serialize)]
@@ -131,7 +133,7 @@ fn material(db: &Catalog, pitches: &[Pitch], anchor: &Pitch, brief: &Brief) -> R
             let delta = at.abs_diff(t + l.start_ms / 1000);
             let required = p.asset == anchor.asset && l.start_ms == brief.hook;
             if (required || delta <= 5400) && l.text.len() <= 800 {
-                pool.push((!required, p.preferred.is_some(), delta, l));
+                pool.push((!required, p.preferred.is_some(), delta, l, p.reviewed));
             }
         }
     }
@@ -143,12 +145,17 @@ fn material(db: &Catalog, pitches: &[Pitch], anchor: &Pitch, brief: &Brief) -> R
                 .all(|t| anchor.lines.iter().any(|l| l.start_ms == *t)),
         "unknown omission"
     );
-    pool.sort_by_key(|(optional, retake, gap, l)| (*optional, *retake, *gap, l.asset, l.start_ms));
+    pool.sort_by_key(|(optional, retake, gap, l, _)| {
+        (*optional, *retake, *gap, l.asset, l.start_ms)
+    });
     ensure!(pool.first().is_some_and(|x| !x.0), "missing quote");
+    crate::propose::prefer_clearer(&mut pool[1..], |(_, _, _, line, reviewed)| {
+        if *reviewed { None } else { line.measured() }
+    });
     let mut quotes: Vec<Quote> = vec![];
     let mut counts = HashMap::<i64, usize>::new();
     let mut bytes = 0;
-    for (_, _, _, line) in pool {
+    for (_, _, _, line, _) in pool {
         let n = counts.entry(line.asset).or_default();
         if *n >= 6 || quotes.iter().any(|q| repeated(&q.text, &line.text)) {
             continue;
@@ -163,6 +170,7 @@ fn material(db: &Catalog, pitches: &[Pitch], anchor: &Pitch, brief: &Brief) -> R
             start_ms: line.start_ms,
             frames: line.frames,
             text: line.text.clone(),
+            audio: line.audio.clone(),
         });
     }
     ensure!(
@@ -187,7 +195,7 @@ pub(super) fn endings(
     };
     let mut values = vec![];
     for q in data.quotes.iter().skip(1) {
-        values.push(json!({"id":digest(q)?,"asset":q.asset,"text":q.text}));
+        values.push(json!({"id":digest(q)?,"asset":q.asset,"text":q.text,"audio":q.audio}));
     }
     Ok(Value::Array(values))
 }
@@ -291,7 +299,8 @@ impl Material {
             .enumerate()
             .map(|(i, l)| {
                 json!({
-                    "id":i+1,"recording":l.asset,"seconds":l.frames.div_ceil(FPS),"text":l.text
+                    "id":i+1,"recording":l.asset,"seconds":l.frames.div_ceil(FPS),"text":l.text,
+                    "clarity":l.audio.as_ref().and_then(|a| a.clarity)
                 })
             })
             .collect::<Vec<_>>();
@@ -705,6 +714,7 @@ mod tests {
             ]
             .into_iter()
             .map(|(asset, text)| Quote {
+                audio: None,
                 asset,
                 start_ms: 500,
                 frames: 180,

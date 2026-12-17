@@ -805,6 +805,12 @@ cinebase --db catalog.sqlite track /private/cache --limit 10
 
 Open **Wybór → Propozycje AI** in a trip, or follow `#trip-1/selects` for trip 1. The day selector filters the current shortlist. Studio shows one candidate range per indexed video. Photos stay in the photography workflow.
 
+For repeated dialogue, Cinebase compares the same transcribed words ignoring case. It weights clarity by the milliseconds each measured window overlaps the proposed speech. Every part of both ranges needs a current, confident likely-speech measurement. Gaps, silence, uncertain speech, an older analyzer or a missing measurement leave the existing order in place. A clean recording elsewhere in the trip earns no bonus. Visual scores still control silent inserts, ambience and photos.
+
+The trip shortlist compares a visual winner with matching alternatives on each read. A confirmed best take or highlight takes precedence. Rejecting a take leaves other eligible recordings available. The reason names the compared take and source times. To check a warning, inspect the [agent audio fields](README.md#offline-agent-search) and listen to both clips. No recording is removed.
+
+The same comparison applies to repeated lines in `propose`, Studio ideas, story hooks and the local agent’s optional quotes, and to repeated passages within a vlog day. The selected opening, pinned ending, omissions and preferred vlog takes keep their existing controls. Inspect `audio` beside each measured line in direction discovery and in the quote lists from `propose` and vlog previews.
+
 - **Wyróżnione** covers strong clips across days and subjects. Export the visible day's highlights or the whole trip as selection JSON. Open a frame to adjust the timing and add the range to a named selection.
 - **Duble** compares similar footage and repeated speech. Use **Odtwórz fragment** to preview a range. **Wyróżnij** on an alternative takes precedence over an unconfirmed AI winner.
 - **Do sprawdzenia** contains unresolved problems, possible duplicates and audio suggestions. An audio suggestion means a transcript exists over a poor image. Listen before using the sound.

@@ -15,6 +15,28 @@ fn stdio_search_is_bounded_and_offline() {
         gps: Some([12.345678, 56.789123]),
         ..Default::default()
     });
+    let measured = Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=50:duration=2",
+            "-c:a",
+            "aac",
+        ])
+        .arg(dir.path().join("second.mp4"))
+        .status()
+        .is_ok_and(|s| s.success());
+    if measured {
+        let bytes = dir.path().join("second.mp4").metadata().unwrap().len();
+        files[1] = inventory(format!("{bytes}\0second.mp4\0").as_bytes())
+            .unwrap()
+            .remove(0);
+        db.prepare_audio(dir.path(), &mut files).unwrap();
+    }
     db.import("trip", &files).unwrap();
     let trip = db
         .save_trip(
@@ -141,6 +163,17 @@ fn stdio_search_is_bounded_and_offline() {
     );
     let second = call("trip_events", json!({"trip":trip,"limit":1,"offset":1}));
     assert_eq!(second["sources"][0]["quote"]["text"], "hello");
+    assert!(call("insights", json!({"asset_id":1}))["audio"].is_null());
+    if measured {
+        let page = call("insights", json!({"asset_id":2,"limit":1,"offset":1}));
+        assert_eq!(page["audio"]["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(page["audio"]["windows"][0]["start_ms"], 1000);
+        assert!(page["audio"].get("identity").is_none());
+        assert_eq!(second["sources"][0]["audio"]["end_ms"], 2);
+        assert!(second["sources"][0]["audio"]["clarity"].is_null());
+    }
+    assert!(call("insights", json!({"asset_id":999})).is_null());
+    assert!(call("insights", json!({"asset_id":2,"root":"/"})).is_null());
     for args in [
         json!({"trip":999}),
         json!({"trip":trip,"limit":11}),
