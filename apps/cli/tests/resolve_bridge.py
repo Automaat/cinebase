@@ -170,6 +170,8 @@ def refused(manager, reason, consent=True):
     manager.CloseProject.assert_not_called()
     manager.SaveProject.assert_not_called()
     manager.LoadProject.assert_not_called()
+    manager.DeleteProject.assert_not_called()
+    manager.SetCurrentDatabase.assert_not_called()
 
 
 def placeholder():
@@ -193,6 +195,9 @@ def placeholder():
 def workspace(active=None):
     manager = Mock()
     manager.GetCurrentProject.return_value = active
+    manager.GetCurrentDatabase.return_value = {"DbType": "Disk", "DbName": "Test"}
+    manager.GetCurrentFolder.return_value = "Root"
+    manager.GotoParentFolder.return_value = False
     manager.GotoRootFolder.return_value = True
     manager.GetFolderListInCurrentFolder.return_value = []
     manager.GetProjectListInCurrentFolder.return_value = ["Other"]
@@ -203,6 +208,10 @@ def preflight_failures():
     active = placeholder()
     manager = workspace(active)
     refused(manager, "lose unsaved changes", consent=False)
+    manager.GotoRootFolder.assert_not_called()
+    manager.GotoParentFolder.assert_not_called()
+    manager.OpenFolder.assert_not_called()
+    active.GetMediaPool.assert_not_called()
     manager.CreateProject.assert_not_called()
     for args in ([], ["--diagnose"]):
         result = run_bridge(*args, "--discard-empty-untitled")
@@ -244,8 +253,15 @@ def preflight_failures():
 
     for method, value, reason in (
         ("GotoRootFolder", False, "library root"),
-        ("GetFolderListInCurrentFolder", ["Other folder"], "without subfolders"),
-        ("GetFolderListInCurrentFolder", None, "without subfolders"),
+        ("GetFolderListInCurrentFolder", ["One", " ONE "], "folder list"),
+        ("GetFolderListInCurrentFolder", None, "folder list"),
+        ("GetFolderListInCurrentFolder", [""], "folder list"),
+        ("GetFolderListInCurrentFolder", ["../Work"], "folder list"),
+        ("GetCurrentFolder", None, "separate disposable library"),
+        ("GetCurrentFolder", " ", "current folder"),
+        ("GetCurrentDatabase", {"DbType": "Disk"}, "project library"),
+        ("GetCurrentDatabase", None, "project library"),
+        ("GotoParentFolder", None, "parent folder"),
     ):
         manager = workspace(placeholder())
         getattr(manager, method).return_value = value
@@ -362,6 +378,154 @@ def setup_import(active=None, plan=data, on_append=None):
 
     pool.AppendToTimeline.side_effect = append
     return manager, project, settings, pool, timeline, source, clips
+
+
+def library(start):
+    active = placeholder()
+    manager, *_ = setup_import(active)
+    projects = {
+        (): ["Other"],
+        ("Archive",): [],
+        ("Archive", "Old"): ["Another film"],
+        ("Work",): ["Draft"],
+        ("Work", "Today"): [],
+    }
+    path = start
+    moves = []
+    destinations = []
+
+    def move(to):
+        nonlocal path
+        path = to
+        moves.append(path)
+        return True
+
+    def create(name, original=manager.CreateProject.side_effect):
+        destinations.append(path)
+        return original(name)
+
+    manager.GetCurrentFolder.side_effect = lambda: path[-1] if path else "Root"
+    manager.GetFolderListInCurrentFolder.side_effect = lambda: [
+        child[-1] for child in projects if child and child[:-1] == path
+    ]
+    manager.GetProjectListInCurrentFolder.side_effect = lambda: projects[path]
+    manager.GotoRootFolder.side_effect = lambda: move(())
+    manager.GotoParentFolder.side_effect = lambda: bool(path) and move(path[:-1])
+    manager.OpenFolder.side_effect = lambda name: move((*path, name))
+    manager.CreateProject.side_effect = create
+    return manager, active, projects, moves, destinations
+
+
+def library_checks():
+    nested = ("Work", "Today")
+    old = ("Archive", "Old")
+    manager, *_ = setup_import(placeholder())
+    manager.GetCurrentDatabase.side_effect = AttributeError("private library")
+    refused(manager, "separate disposable library")
+    manager.CreateProject.assert_not_called()
+    manager.GotoRootFolder.assert_not_called()
+
+    # A user-selected empty library with no active project needs no navigation.
+    manager, *_ = setup_import()
+    manager.GetCurrentDatabase.side_effect = AttributeError("private library")
+    manager.GetProjectListInCurrentFolder.return_value = []
+    name = import_cut(manager, "vertical")
+    manager.CreateProject.assert_called_once_with(name)
+    manager.GetCurrentDatabase.assert_not_called()
+    manager.GotoParentFolder.assert_not_called()
+    manager.GotoRootFolder.assert_not_called()
+    manager.OpenFolder.assert_not_called()
+
+    for start in ((), nested):
+        manager, active, projects, moves, destinations = library(start)
+        name = import_cut(manager, "vertical", consent=True)
+        assert destinations == [start]
+        assert moves.count(old) == 2
+        expected = [(), ("Work",), nested] if start else [()]
+        assert moves[-len(expected) :] == expected
+        assert set(moves) == set(projects)
+        manager.CreateProject.assert_called_once_with(name)
+        manager.LoadProject.assert_not_called()
+        manager.CloseProject.assert_not_called()
+        manager.DeleteProject.assert_not_called()
+        manager.SetCurrentDatabase.assert_not_called()
+        active.SetSetting.assert_not_called()
+
+    for value, reason in (
+        ([" untitled PROJECT "], "already saved"),
+        (["Cinebase-abcd"], "already in use"),
+        (None, "project list"),
+    ):
+        manager, _, projects, moves, destinations = library(nested)
+        projects[old] = value
+        with patch("uuid.uuid4") as uuid:
+            uuid.return_value.hex = "abcd"
+            refused(manager, reason)
+        assert not destinations and moves[-3:] == [(), ("Work",), nested]
+
+    manager, _, projects, moves, destinations = library(nested)
+    projects["Archive", "Today"] = []
+    refused(manager, "Ambiguous project folder")
+    assert not destinations and moves[-3:] == [(), ("Work",), nested]
+
+    for fault, reason in (
+        ("open", "Cannot open"),
+        ("wrong folder", "folder changed"),
+        ("exception", "separate disposable library"),
+        ("parent", "return to parent"),
+        ("restore", "Cannot open"),
+        ("projects", "library changed"),
+        ("folders", "library changed"),
+        ("library", "library changed"),
+        ("active", "Active project changed"),
+        ("media", "empty project"),
+    ):
+        check_navigation_failure(fault, reason, nested, old)
+
+
+def check_navigation_failure(fault, reason, nested, old):
+    manager, active, projects, moves, destinations = library(nested)
+    open_folder = manager.OpenFolder.side_effect
+
+    def navigate(child):
+        if child == "Today" and fault == "restore" and moves.count(nested) == 2:
+            return False
+        if child == "Old":
+            if fault == "open":
+                return False
+            if fault == "wrong folder":
+                return True
+            if fault == "exception":
+                raise RuntimeError("private folder")
+            if fault == "parent":
+                manager.GotoParentFolder.side_effect = lambda: False
+            if fault == "projects" and old in moves:
+                projects[old].append("Changed")
+            if fault == "folders":
+                projects["Archive", "New"] = []
+            if fault == "library":
+                manager.GetCurrentDatabase.return_value["DbName"] = "Changed"
+            if fault == "active":
+                active.GetUniqueId.return_value = "changed"
+            if fault == "media":
+                active.GetMediaPool().GetRootFolder().GetClipList.return_value = [
+                    Mock()
+                ]
+        return open_folder(child)
+
+    manager.OpenFolder.side_effect = navigate
+    refused(manager, reason)
+    assert not destinations
+    active.SetSetting.assert_not_called()
+    if fault in ("library", "active"):
+        assert moves[-1] == old
+    elif fault == "restore":
+        assert moves[-1] == ("Work",)
+    else:
+        assert moves[-3:] == [(), ("Work",), nested]
+
+
+library_checks()
 
 
 def exercise(orientation):

@@ -464,10 +464,23 @@ python3 /private/finish-v02/resolve.py --create-new landscape
 
    The exception requires the exact default name, a readable project ID
    and no clips, bins, timelines, render jobs, photo albums or gallery
-   stills. Use a disposable library without project subfolders. The bridge
-   opens the library root to rule out a saved project with the same name.
-   Project Manager can stay there even if the check fails. Save and close
-   any real project yourself. Never rename it to bypass the check.
+   stills. The bridge traces the starting folder back to the library root,
+   checks every folder twice without opening projects, then returns to the
+   starting folder to create the new project. A saved `Untitled Project`
+   or a conflicting destination name anywhere in the library blocks import.
+   Keep Project Manager idle. The SDK reports folder names only, so the
+   bridge refuses duplicate names, incomplete results and detected changes.
+   It cannot detect a consistently omitted folder or lock the library.
+
+   If verification fails, check your location in Project Manager. The bridge
+   attempts to retrace verified steps, but navigation can fail or stop when
+   the active project or library changes. Save and close your work yourself.
+   Never rename a project to bypass the check. Create and select a separate
+   disposable local library in Project Manager, leave its root empty with
+   no subfolders and retry without the flag when no project is open. If
+   Resolve recreates the empty placeholder, verify it is disposable before
+   adding the flag. If the SDK still cannot verify it, stop. The bridge
+   never switches libraries or changes preferences.
 
 3. Verify 30 fps, upright 2160 × 3840 portrait and 3840 × 2160 landscape. Step across both cuts and the final frame. Compare the camera crops, focus and full still against each preview. Solo all four stems in turn and check the tone against the visible mark and reference mix.
 4. With a known synthetic Log chart and its matching transform, compare the scopes and preview before and after the transform. Check for a missing or doubled transform and confirm the finished JPEG stays ungraded.
