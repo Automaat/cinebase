@@ -14,6 +14,11 @@ pub struct Route {
     pub points: Vec<Point>,
 }
 impl Route {
+    pub(super) fn path(&self) -> Result<Vec<Point>> {
+        let projection = Projection::new(self, 1000., 500.)?;
+        Ok(self.points.iter().map(|&p| projection.project(p)).collect())
+    }
+
     pub fn valid(&self) -> bool {
         (2..=512).contains(&self.points.len())
             && [&self.name, &self.origin, &self.destination]

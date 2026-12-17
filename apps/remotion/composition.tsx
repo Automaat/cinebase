@@ -1,28 +1,17 @@
 import React from 'react';
-import {Composition, registerRoot, useCurrentFrame, useVideoConfig} from 'remotion';
+import {Composition, registerRoot, useCurrentFrame} from 'remotion';
 import type {Request} from './request.ts';
+import {Overlay} from './templates.tsx';
 
-const Progress = ({color}: Request) => {
-  const frame = useCurrentFrame();
-  const {durationInFrames} = useVideoConfig();
-  const fraction = (frame + 1) / durationInFrames;
-  return (
-    <div style={{
-      position: 'absolute', top: '8%', left: '10%', height: '1.5%',
-      width: `${80 * fraction}%`, minWidth: '0.5%',
-      backgroundColor: color === 'amber' ? '#ffb52e' : '#ffffff',
-    }} />
-  );
-};
-
+const Frame = (props: Request) => <Overlay request={props} frame={useCurrentFrame()} />;
 const defaults: Request = {
   composition: 'Progress', color: 'amber', width: 720, height: 1280, fps: 30, frames: 1,
 };
 
 registerRoot(() => (
   <Composition
-    id="Progress"
-    component={Progress}
+    id="Overlay"
+    component={Frame}
     defaultProps={defaults}
     calculateMetadata={({props}) => ({
       width: props.width, height: props.height, fps: props.fps, durationInFrames: props.frames,

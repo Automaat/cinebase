@@ -243,7 +243,7 @@ Validate a Resolve import in an isolated 30 fps project at the chosen dimensions
 ### Optional Remotion layer
 
 Ordinary renders, plan inspection and Resolve export work without Node.
-For an animated progress bar, build Cinebase from this checkout and keep
+For a progress bar or photography template, build Cinebase from this checkout and keep
 the checkout available. Run setup online once per checkout or lockfile
 change. It installs the pinned Node dependencies and Chrome Headless
 Shell. Review the Remotion license for your use before rendering.
@@ -264,10 +264,12 @@ Save this example as `bar.json` for a cut of at least 60 frames.
 - Use `amber` or `white`. The bar grows from frame 15 through frame 59
   and disappears at 60. Choose 1–300 frames within the Rust schedule
   after retiming. The input must be a regular JSON file up to 4096 bytes.
-  The renderer accepts only this built-in design and no media, code or URLs.
+  Use one built-in design per cut. Unknown fields, external media references
+  and custom code are unsupported.
 - Rendering runs offline. Remotion serves its local bundle to a headless
-  browser. Its props contain the design, dimensions, fps and span length.
-  No catalog, footage, titles or sound go to the browser. The four passes
+  browser. Rust passes only the selected design inputs and output settings
+  on standard input. The browser receives no catalog, file paths, video,
+  raw EXIF, geographic coordinates or audio. The four passes
   run sequentially with one render worker and a 330-second limit per pass.
   On macOS and Linux, a timeout, Ctrl-C or SIGTERM during a renderer pass
   gives Remotion up to five seconds to close Chrome before forced shutdown.
@@ -285,6 +287,44 @@ Save this example as `bar.json` for a cut of at least 60 frames.
   render a new revision. Check straight alpha, first and last active frames
   and orientation during the live Studio trial. Offline tests cover the
   files and simulated SDK calls only.
+
+#### Photography templates
+
+Read `edit-plan` first. Use zero-based indices into `edit.shots` and
+half-open output frames from `schedule`. Keep `color`, `start` and `end`
+as above. Replace `composition` and add the fields in the table. For example,
+this shows the second shot as a print with a short field note.
+
+```json
+{"composition":"BehindTheShot","color":"amber","start":15,"end":60,"shot":1,"note":"Czekałem na światło między chmurami."}
+```
+
+| Composition | Additional fields | Result |
+| --- | --- | --- |
+| `PhotoReveal` | `"shot":1` | Uncover a framed JPEG and push in gently. |
+| `BehindTheShot` | `"shot":1,"note":"Światło po burzy"` | Pair the picture with a note of up to 120 characters. |
+| `ExposureSettings` | `"shot":1` | Show available numeric EXIF values or “Brak danych EXIF” when absent. |
+| `TravelRoute` | `"route":"Coast"` | Trace a named regional route from the local [travel graphics atlas](#travel-graphics). Only its name and projected drawing reach the renderer. |
+| `ContactSheet` | `"shots":[1,2,3,4]` | Reveal 2–6 distinct shots in the given order, cropped to the grid. |
+| `KineticCaptions` | None | Highlight words evenly within each saved cue. Transparent gaps follow the cue track. |
+| `BeforeAfter` | `"before":1,"after":2` | Wipe between two distinct shots with a centered crop. |
+| `LocationIntro` | `"location":"Łódź"` | Introduce a place with an explicit label of up to 80 characters. |
+
+- Choose only JPEG shots you have permission to use. No RAW sidecars or
+  originals are searched. A shot with `jpeg_digest` uses its pinned full
+  JPEG. Other shots use the prepared cache or indexed preview, which can
+  lack EXIF. The browser receives resized JPEG pixels without metadata
+  for picture designs and only the numeric label for exposure.
+- To use reviewed captions, render the clean cut's `edit.json` with
+  `--remotion`. The overlay clips overlapping cues to its own interval.
+  An empty interval of speech, unknown route or blank label fails validation.
+  No camera values or place names are inferred.
+- Keep labels on one line in JSON. Text wraps and shrinks using local
+  Avenir Next, DejaVu Sans, Arial and system sans-serif fallbacks. Check
+  Polish glyphs on the render host. Portrait templates reserve 14% above,
+  22% below, 10% left and 14% right. Preview and 4K share the same layout.
+  Keep the design, atlas and cut private. The version-2 projection retains
+  shot indices and editorial text. Resolve uses the already rendered layer.
 
 ### Private Resolve Studio handoff
 

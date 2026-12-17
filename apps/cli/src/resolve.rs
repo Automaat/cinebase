@@ -138,16 +138,7 @@ fn original(db: &Catalog, id: i64, root: &Path) -> Result<PathBuf> {
 fn still(db: &Catalog, cache: &Path, dir: &Path, shot: &Shot) -> Result<(PathBuf, Option<String>)> {
     let id = shot.asset;
     let full = shot.jpeg_digest.as_ref();
-    let cached = cache.join(format!("{id}.jpg"));
-    let bytes = if let Some(digest) = full {
-        render::finished_jpeg(&cache.join("finishes"), id, digest)
-            .with_context(|| format!("check the exact Lightroom JPEG at CACHE/finishes/{id}.jpg"))?
-    } else if cached.is_file() && db.export_digest(id)?.is_none() {
-        ensure!(cached.symlink_metadata()?.is_file(), "linked still");
-        fs::read(cached)?
-    } else {
-        db.studio_image(id)?.context("missing indexed still")?
-    };
+    let bytes = render::still_bytes(db, cache, shot)?;
     let label = shot
         .reveal
         .as_ref()
@@ -463,7 +454,7 @@ impl Export {
             "audio":plan.audio, "sound":plan.sound, "captions":!cards.is_empty()
         });
         if let Some(layer) = overlay {
-            manifest["remotion"] = json!(layer.design);
+            manifest["remotion"] = layer.design.placement();
         }
         fs::write(
             dir.join("handoff.json"),

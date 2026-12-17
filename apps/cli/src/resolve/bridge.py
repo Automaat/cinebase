@@ -128,7 +128,11 @@ def check(root):
         layer = data["remotion"]
         require(
             set(layer) == {"composition", "color", "start", "end"}
-            and layer["composition"] == "Progress"
+            and layer["composition"] in (
+                "Progress", "PhotoReveal", "BehindTheShot", "ExposureSettings",
+                "TravelRoute", "ContactSheet", "KineticCaptions", "BeforeAfter",
+                "LocationIntro",
+            )
             and layer["color"] in ("amber", "white")
             and type(layer["start"]) is int
             and type(layer["end"]) is int

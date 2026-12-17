@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
+    io::Seek,
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
@@ -88,10 +89,7 @@ fn run_renderer(command: &mut Command, stop: &Interrupt, timeout: Duration) -> R
     }
 }
 
-#[derive(Serialize, Deserialize)]
-enum Composition {
-    Progress,
-}
+mod templates;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -101,9 +99,9 @@ enum Color {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Design {
-    composition: Composition,
+    #[serde(flatten)]
+    template: templates::Template,
     color: Color,
     pub start: u32,
     pub end: u32,
@@ -153,13 +151,25 @@ impl Design {
             self.start < self.end && self.end <= frames && self.end - self.start <= 300,
             "Remotion needs 1–300 output frames within the cut"
         );
-        Ok(())
+        self.template.validate()
     }
 
-    fn render(&self, path: &Path, [width, height]: [u32; 2], stop: &Interrupt) -> Result<()> {
+    fn render(
+        &self,
+        props: &Value,
+        path: &Path,
+        [width, height]: [u32; 2],
+        stop: &Interrupt,
+    ) -> Result<()> {
         let frames = self.end - self.start;
-        let props = json!({"composition":self.composition,"color":self.color,
-            "width":width,"height":height,"fps":FPS,"frames":frames});
+        let mut request = json!({"width":width,"height":height,"fps":FPS,"frames":frames});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(props.as_object().unwrap().clone());
+        let mut input = tempfile::tempfile()?;
+        serde_json::to_writer(&input, &request)?;
+        input.rewind()?;
         let module = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -171,9 +181,8 @@ impl Design {
                 .env("TMPDIR", scratch.path())
                 .env_remove("NODE_OPTIONS")
                 .args(["--max-old-space-size=1024", "render.ts"])
-                .arg(props.to_string())
                 .arg(path)
-                .stdin(Stdio::null())
+                .stdin(input)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
             stop,
@@ -217,7 +226,7 @@ impl Design {
         clips.push(timeline::clip(
             &filename(name, resolve),
             self.end - self.start,
-            json!({"remotion":self}),
+            json!({"remotion":self.placement()}),
         ));
         let mut track = timeline::track("Video", clips);
         track["name"] = json!("Remotion");
@@ -270,14 +279,14 @@ fn timeout_allows_renderer_to_close_its_browser() -> Result<()> {
 }
 
 impl Layer {
-    pub fn prepare(design: Design, dir: &Path, hd: bool) -> Result<Self> {
+    pub fn prepare(design: Design, props: &Value, dir: &Path, hd: bool) -> Result<Self> {
         let stop = Interrupt::listen()?;
         let mut hashes = BTreeMap::new();
         for (name, size) in FORMATS {
             for (resolve, canvas) in [(false, dimensions(name, hd)), (true, size)] {
                 let file = filename(name, resolve);
                 let path = dir.join(&file);
-                design.render(&path, canvas, &stop)?;
+                design.render(props, &path, canvas, &stop)?;
                 hashes.insert(file, revision::hash(&path)?);
             }
         }
