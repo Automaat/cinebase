@@ -5,6 +5,7 @@ use std::{fs, path::Path, time::SystemTime};
 
 pub const SAMPLES: u32 = 48000 / FPS;
 pub mod cleanup;
+pub mod quality;
 pub mod voice;
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]

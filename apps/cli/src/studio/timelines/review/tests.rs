@@ -204,6 +204,55 @@ fn photo_reveal_invalidates_previous_picture_and_shutter_mix() -> Result<()> {
 }
 
 #[test]
+fn history_and_preview_track_cleanup_even_on_bypass() -> Result<()> {
+    if ffmpeg().arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let mut db = Catalog::open(":memory:".as_ref())?;
+    let id = setup(&mut db, "reel");
+    let dir = tempfile::tempdir()?;
+    let cache = dir.path();
+    run(ffmpeg()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=160x90:r=30:d=8",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=8",
+        ])
+        .arg(cache.join("1.mp4")))?;
+    let mut p = plan();
+    p["audio"] = json!([{"asset":1,"start_ms":0,"at_frame":0,"frames":30,"speech":true}]);
+    let make = |p: &Value| {
+        copies::make(
+            &db,
+            cache,
+            &serde_json::from_value(p.clone())?,
+            None,
+            None,
+            true,
+            cache,
+        )
+    };
+    let mut previews = std::collections::HashSet::new();
+    let mut original = None;
+    for mode in [json!("off"), json!("auto"), json!({"strength":45})] {
+        p["sound"] = json!({"cleanup":mode});
+        let draft = write(&db, id, json!({"plan":p})).unwrap();
+        original.get_or_insert(draft["version"].clone());
+        assert_eq!(draft["plan"]["sound"]["cleanup"], mode);
+        assert!(previews.insert(make(&draft["plan"])?));
+    }
+    let restored = write(&db, id, json!({"restore":original})).unwrap();
+    assert_eq!(restored["plan"]["sound"]["cleanup"], "off");
+    assert!(previews.contains(&make(&restored["plan"])?));
+    Ok(())
+}
+
+#[test]
 fn review_reuses_unchanged_segments_and_invalidates_replaced_media() -> Result<()> {
     if ffmpeg().arg("-version").output().is_err() {
         return Ok(());

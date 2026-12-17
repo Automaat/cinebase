@@ -1986,6 +1986,29 @@ body:has(dialog[open]) {
   max-height: 144px;
   overflow: auto;
 }
+#mixCheck, #mixCompare {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+#mixSummary {
+  white-space: pre-line;
+  margin: 0;
+}
+#mixWarnings {
+  max-height: 12rem;
+  overflow: auto;
+}
+#mixCheck button {
+  width: 100%;
+  min-height: 44px;
+  white-space: normal;
+}
+#mixCheck button[aria-pressed="true"] {
+  background: var(--gold);
+  color: #141414;
+}
 #soundHints button, #soundMake {
   min-height: 44px;
   color: var(--gold);

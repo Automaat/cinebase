@@ -236,11 +236,8 @@ async fn only_approved_clean_files_leave_the_locked_render() -> Result<()> {
     let (status, bytes) = post(&app, &body).await;
     assert_eq!(status, StatusCode::OK);
     let report: Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(
-        report["warnings"],
-        json!(["checkText", "silent", "crop"]),
-        "{report}"
-    );
+    assert_eq!(report["warnings"], json!(["checkText", "crop"]), "{report}");
+    assert_eq!(report["mix_quality"]["intentional_silence"], true);
     body["approval"] = report["approval"].clone();
     for location in [
         "52.2\u{034f}345, 21.0\u{034f}123",

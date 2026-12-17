@@ -863,6 +863,27 @@ The CLI reads `study.json`. Omit `--trip` for all trips. The optional second com
 - Direction and vlog planning skip rejected, duplicate and audio-only clips as picture sources. They favor selected speech ranges and avoid alternative cutaways. Explicit selection boards remain independent. Agents can use the read-only MCP tool `cull_selects` with a project and query to assemble a shortlist.
 - `GET /api/culls/{trip}` returns ranges, AI flags, group IDs and decisions. Send `trip`, `asset`, `version` and `decision` to `POST /api/culls` with `X-Cinebase: 1`. A null decision restores AI scoring. Reload on HTTP 409. Replacing source footage can invalidate previous recommendations.
 
+## Check the mix before export
+
+Use an empty working directory and a fresh catalog for this synthetic example. The first second is silent, followed by a tone. The speech flag exercises the dialogue path. The tone has no words to recognize.
+
+```sh
+mkdir card cache
+ffmpeg -f lavfi -i color=blue:s=320x240:r=30:d=4 -f lavfi -i 'aevalsrc=gte(t\,1)*0.3*sin(2*PI*440*t):s=48000:d=4' -c:v mpeg4 -c:a aac card/test.mp4
+cinebase scan demo card --probe
+cinebase audio-quality 1
+cinebase analyze card 1
+cinebase web-cache demo card cache
+printf '%s\n' '{"version":1,"name":"Tone","shots":[{"asset":1,"start_ms":0,"frames":120}],"audio":[{"asset":1,"start_ms":0,"at_frame":0,"frames":120,"speech":true}],"sound":{"cleanup":{"strength":45},"target_lufs":-16}}' > plan.json
+cinebase render plan.json cache cache/edits/demo
+```
+
+- In Studio, open **Projekty → Dźwięk, muzyka i animacja → Obróbka dźwięku**. Tap a source or mix warning to hear that moment. Check the initial silence against the intended edit. To leave a deliberate gap, start the audio event at frame 30 with `start_ms: 1000` and `frames: 90`. Render to a new directory.
+- With [local speech cleanup](#local-speech-cleanup) active, **A · Bez AI** and **B · Z AI** switch a repeating excerpt of up to eight seconds at the playhead. Both stereo versions use the saved timing, music, filters and levels. Only speech inference changes. The louder excerpt is attenuated to match integrated loudness, using RMS for short or ungated signals. A silent side stays silent. The extra private `bypass.wav` costs about 11 MiB per minute. Neither WAV is downloadable from the cut route.
+- If AI was bypassed, check the panel for the reason. Restore the runtime or select **Wyłączone**. In the unlocked project timeline, expand **Odszumianie mowy AI**, choose the mode and **Zapisz w historii**. Preview, compare versions or restore an older setting. Lock the reviewed timeline and select **Montuj zapisaną wersję**. Changes in the listening panel instead create a separate mix. The measurements there always describe the saved version.
+- Agents can read `mix_quality` from render JSON or `GET /api/sound/SLUG`. The local `mix-quality.json` contains the same report under `quality` with revision and audio fingerprints. Use the API to check freshness. A missing report requires a fresh render. Time ranges are half-open at 30 fps. The report uses the portrait AAC mix. **Prywatny pakiet ZIP** measures the selected movie again before approval and download. The approval response includes `mix_quality`. Private diagnostics stay outside the ZIP.
+- Check integrated loudness against the selected target (default reference −16 LUFS, tolerance 3 LU) and true peaks above −1 dBTP. A null measurement means silence or insufficient signal. Silence below −55 dB for at least 400 ms matters where the edit expects audio. Empty timelines with silent soundtracks are intentional. Dialogue warnings use one-second estimates on the actual mix. Music, pauses and effects can resemble noise or obscure words. Audition them before lowering levels, changing strength or choosing another take.
+
 ## Dialogue and sound across cuts
 
 Open **Projekty → Dźwięk, muzyka i animacja → Obróbka dźwięku** on a source edit. Use the same private cache, proxies, LUTs, indexed photographs, caption font and `director.json` as for [music](#music-in-studio). Add authorized PCM WAV files directly to `CACHE/sounds`. Keep that directory private. Studio lists regular files only and never serves the WAVs. No model or external service is required.

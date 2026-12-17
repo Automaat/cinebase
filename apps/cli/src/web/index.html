@@ -855,6 +855,20 @@
               </label>
               <label id="speechAmount" hidden>Siła (%)<input type="number" id="speechStrength" min="1" max="100" value="75" /></label>
               <p id="speechResult" role="status"></p>
+              <section id="mixCheck" aria-label="Kontrola miksu">
+                <strong>Kontrola miksu · zapisana wersja</strong>
+                <p id="mixSummary"></p>
+                <div id="mixWarnings"></div>
+                <div id="mixCompare" hidden>
+                  <small>Wyrównana głośność · do 8 s od pozycji filmu. Przełączaj bez przerywania odtwarzania.</small>
+                  <div class="soundPair">
+                    <button type="button" id="mixDry">A · Bez AI</button>
+                    <button type="button" id="mixWet">B · Z AI</button>
+                  </div>
+                  <button type="button" id="mixStop" hidden>Zatrzymaj odsłuch</button>
+                  <small id="mixStatus" role="status"></small>
+                </div>
+              </section>
               <div id="soundCleanup">
                 <label><input id="wind" type="checkbox" /> Ogranicz wiatr</label>
                 <label><input id="denoise" type="checkbox" /> Redukuj szum</label>
