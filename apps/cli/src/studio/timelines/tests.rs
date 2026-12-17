@@ -209,6 +209,36 @@ fn changed_jpeg_invalidates_open_edits_and_restore_without_losing_versions() {
 }
 
 #[test]
+fn opening_selection_tracks_shot_locks_history_and_output_ranges() {
+    let mut db = Catalog::open(":memory:".as_ref()).unwrap();
+    let id = setup(&mut db, "reel");
+    let plan = json!({"version":1,"name":"Clip","shots":[
+        {"asset":1,"start_ms":0,"frames":60,"speed":[{"source":60,"output":30}]}]});
+    let base = write(&db, id, json!({"plan":plan})).unwrap();
+    let mut change = json!({"remotion":{"fingerprint":"test","design":{
+        "composition":"LocationIntro","location":"Łódź","serif":true,"color":"white","start":1,"end":31
+    }}});
+    assert_eq!(
+        write(&db, id, change.clone()),
+        Err(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    change["remotion"]["design"]["end"] = json!(30);
+    let chosen = write(&db, id, change.clone()).unwrap();
+    assert_eq!(chosen["undo"], base["version"]);
+    write(&db, id, json!({"locks":["shots"]})).unwrap();
+    assert_eq!(
+        write(&db, id, json!({"remotion":null})),
+        Err(StatusCode::CONFLICT)
+    );
+    write(&db, id, json!({"locks":[]})).unwrap();
+    let undo = write(&db, id, json!({"restore":base["version"]})).unwrap();
+    assert!(undo.get("remotion").is_none());
+    let redo = write(&db, id, json!({"restore":chosen["version"]})).unwrap();
+    assert_eq!(redo["remotion"], change["remotion"]);
+    assert_eq!(redo["plan"], base["plan"]);
+}
+
+#[test]
 fn agent_plan_validates_ranges_scope_and_locks() {
     let mut db = Catalog::open(":memory:".as_ref()).unwrap();
     let id = setup(&mut db, "reel");

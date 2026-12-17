@@ -364,6 +364,7 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
         warnings.push("crop");
     }
     if doc.opening.is_some()
+        || doc.remotion.is_some()
         || doc.route.is_some_and(|r| r.animation.is_some())
         || plan
             .shots

@@ -800,7 +800,7 @@ main,
   padding: 10px 0;
   cursor: pointer;
 }
-.timelineHistory div {
+.timelineHistory div:where(:not(.openings *)) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -808,6 +808,93 @@ main,
 .timelineHistory :is(button, select) {
   min-height: 44px;
   max-width: 100%;
+}
+.openings:not(:empty) {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+  padding: clamp(8px, 2vw, 20px);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  grid-template-columns: minmax(0, 1fr);
+}
+.openings header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.openings header strong {
+  margin-right: auto;
+  color: var(--gold);
+}
+.openingGrid {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: clamp(4px, 1vw, 14px);
+  width: min(100%, 840px);
+  margin: auto;
+}
+.openingGrid article, .openings label, .openingFields {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+.openings button {
+  white-space: normal;
+  padding: 6px;
+  line-height: 1.3;
+}
+.openings .openingTile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  width: 100%;
+  padding: 4px;
+  gap: 6px;
+  font-size: clamp(11px, 2vw, 14px);
+}
+.openingTile[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: var(--warm);
+}
+.openingScreen {
+  position: relative;
+  width: min(100%, 260px);
+  aspect-ratio: 9/16;
+  background: #070b10;
+  overflow: hidden;
+  text-align: left;
+  letter-spacing: normal;
+}
+.openingScreen video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.openings :is(small, label, .openingTile span) { color: var(--muted); }
+.openings .openingScreen span { color: inherit; }
+.openingFields {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+}
+.openings :is(input, select) {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--gold);
+  color: var(--ink);
+  font-size: 16px;
+}
+.openingFields input {
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .timelineReview {
   margin: 10px 0;

@@ -9,7 +9,7 @@ type Template =
   | {composition: 'ContactSheet'; photos: string[]}
   | {composition: 'KineticCaptions'; cues: Cue[]}
   | {composition: 'BeforeAfter'; before: string; after: string}
-  | {composition: 'LocationIntro'; location: string};
+  | {composition: 'LocationIntro'; location: string; serif?: boolean};
 
 export type Request = Template & {
   color: 'amber' | 'white';
@@ -101,7 +101,8 @@ export function parse(value: unknown): Request {
       jpeg(fields.after);
       break;
     case 'LocationIntro':
-      count(1);
+      count('serif' in fields ? 2 : 1);
+      check(!('serif' in fields) || typeof fields.serif === 'boolean');
       label(fields.location, 80);
       break;
     default:

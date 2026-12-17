@@ -27,6 +27,7 @@ pub(super) mod kit;
 pub(super) mod review;
 #[cfg(test)]
 mod tests;
+pub(super) mod variants;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -230,6 +231,8 @@ struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     opening: Option<Design>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    remotion: Option<crate::remotion::Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     route: Option<Route>,
     locks: BTreeSet<Lock>,
 }
@@ -295,6 +298,7 @@ enum Change {
     Edit { editor: Editor, plan: Option<Plan> },
     Plan(Plan),
     Opening(Option<Design>),
+    Remotion(Option<crate::remotion::Selection>),
     Route(Option<Route>),
     Locks(BTreeSet<Lock>),
     Restore(i64),
@@ -374,7 +378,7 @@ pub(super) async fn preview(
 
     let path = app.path.clone();
     let cache = direction::cache(&app)?.to_owned();
-    let (plan, route, frames, inputs, slug, locked) =
+    let (plan, route, frames, inputs, slug, locked, remotion) =
         tokio::task::spawn_blocking(move || -> Web<_> {
             let db = Catalog::read_view(&path).map_err(failed)?;
             let (plan, route, frames) = selected_plan(&db, id, &data)?;
@@ -384,6 +388,15 @@ pub(super) async fn preview(
                 slug = format!("timeline-{}", &digest(&("route-v1", slug, layer))?[..24]);
             }
             let doc = load(&db, id, None)?;
+            if let Some(choice) = &doc.remotion {
+                if !variants::available() {
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                slug = format!(
+                    "timeline-{}",
+                    &digest(&("remotion-v1", slug, choice))?[..24]
+                );
+            }
             let locked = doc.locks.len() == 3;
             if locked {
                 slug = format!(
@@ -391,7 +404,15 @@ pub(super) async fn preview(
                     &digest(&(kit::VERSION, slug, &doc.opening))?[..24]
                 );
             }
-            Ok((plan, route, frames, inputs, slug, locked.then_some(data)))
+            Ok((
+                plan,
+                route,
+                frames,
+                inputs,
+                slug,
+                locked.then_some(data),
+                doc.remotion,
+            ))
         })
         .await
         .map_err(failed)??;
@@ -440,7 +461,11 @@ pub(super) async fn preview(
             finish: false,
             hd: false,
         }
-        .render_with_stills(&db, stage.path())?;
+        .render_bundle(
+            &db,
+            stage.path(),
+            remotion.map(crate::remotion::Input::Studio),
+        )?;
         if let Some(layer) = route {
             layer.composite(&output, frames)?;
         }
@@ -560,6 +585,7 @@ fn prepare(
             }
             doc.opening = opening;
         }
+        Change::Remotion(choice) => doc.remotion = choice,
         Change::Route(route) => doc.route = route,
         Change::Locks(locks) => doc.locks = locks,
         Change::Restore(version) => {
@@ -572,6 +598,7 @@ fn prepare(
             }
             doc.plan = prior.plan;
             doc.opening = prior.opening;
+            doc.remotion = prior.remotion;
             doc.editor = prior.editor;
             doc.route = prior.route;
         }
@@ -580,6 +607,7 @@ fn prepare(
             doc.editor = None;
             doc.plan = None;
             doc.opening = None;
+            doc.remotion = None;
             doc.route = None;
         }
     }
@@ -589,6 +617,7 @@ fn prepare(
         if old["editor"] != new["editor"]
             || old["plan"] != new["plan"]
             || old["opening"] != new["opening"]
+            || old["remotion"] != new["remotion"]
             || route_changed
             || doc.source != source
         {
@@ -600,6 +629,7 @@ fn prepare(
                 Lock::Shots => {
                     old["plan"]["shots"] != new["plan"]["shots"]
                         || old["opening"] != new["opening"]
+                        || old["remotion"] != new["remotion"]
                         || route_changed
                 }
                 Lock::Audio => {
@@ -615,6 +645,16 @@ fn prepare(
             && (scope.kind == "album" || route.validate().is_err())
         {
             return Err(invalid);
+        }
+        if let Some(choice) = &doc.remotion {
+            let plan = doc.plan.as_ref().ok_or(invalid)?;
+            if doc.opening.is_some() || doc.route.as_ref().is_some_and(|r| r.animation.is_some()) {
+                return Err(invalid);
+            }
+            choice
+                .design
+                .validate(plan.validate(db).map_err(|_| invalid)?)
+                .map_err(|_| invalid)?;
         }
         if let Some(plan) = &doc.plan {
             if scope.kind == "album"
@@ -716,6 +756,17 @@ pub(super) async fn patch(
 ) -> Web<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         review::validate_opening(&app, &data)?;
+        if let Change::Remotion(Some(choice)) = &data.change {
+            let db = Catalog::read_view(&app.path).map_err(failed)?;
+            let revision = Preview {
+                version: data.version,
+                source: data.source.clone(),
+            };
+            let preview = variants::project(&app, &db, id, &revision, &choice.design)?;
+            if choice.fingerprint != preview.fingerprint {
+                return Err(StatusCode::CONFLICT);
+            }
+        }
         let db = app.db.lock().map_err(failed)?;
         apply(&db, id, data, app.options.cache.as_deref()).map(Json)
     })

@@ -164,10 +164,19 @@ pub(crate) enum Bus {
 }
 
 pub(crate) fn still_bytes(db: &Catalog, cache: &Path, shot: &Shot) -> Result<Vec<u8>> {
+    still_bytes_in(db, cache, &cache.join("finishes"), shot)
+}
+
+pub(crate) fn still_bytes_in(
+    db: &Catalog,
+    cache: &Path,
+    stills: &Path,
+    shot: &Shot,
+) -> Result<Vec<u8>> {
     let id = shot.asset;
     let cached = cache.join(format!("{id}.jpg"));
     if let Some(digest) = &shot.jpeg_digest {
-        finished_jpeg(&cache.join("finishes"), id, digest)
+        finished_jpeg(stills, id, digest)
             .with_context(|| format!("check the exact Lightroom JPEG at CACHE/finishes/{id}.jpg"))
     } else if cached.is_file() && db.export_digest(id)?.is_none() {
         ensure!(cached.symlink_metadata()?.is_file(), "linked still");
@@ -604,22 +613,28 @@ impl Render {
 
     pub fn render_with_overlay(self, db: &Catalog, path: &Path) -> Result<serde_json::Value> {
         let stills = self.cache.join("finishes");
-        self.render_bundle(db, &stills, Some(path))
+        self.render_bundle(db, &stills, Some(crate::remotion::Input::File(path)))
     }
 
-    fn render_bundle(
+    pub(crate) fn render_bundle(
         self,
         db: &Catalog,
         stills: &Path,
-        overlay: Option<&Path>,
+        overlay: Option<crate::remotion::Input<'_>>,
     ) -> Result<serde_json::Value> {
         use crate::revision::{self, Inputs, Revision};
         let mut plan: Plan = revision::optional(&self.plan)?.context("missing edit plan")?;
         let schedule = plan.schedule(db)?;
         let total = schedule.frames;
-        let design = overlay
-            .map(|p| crate::remotion::Design::read(p, total))
-            .transpose()?;
+        use crate::remotion::{Design, Input};
+        let (design, fingerprint) = match overlay {
+            None => (None, None),
+            Some(Input::File(path)) => (Some(Design::read(path, total)?), None),
+            Some(Input::Studio(choice)) => {
+                choice.design.validate(total)?;
+                (Some(choice.design), Some(choice.fingerprint))
+            }
+        };
         let mut saved_captions = None;
         if self.plan.file_name().is_some_and(|s| s == "edit.json") {
             let dir = self.plan.parent().context("missing bundle directory")?;
@@ -689,8 +704,20 @@ impl Render {
             revision.captions = cards;
         }
         if let Some(design) = design {
-            let props = design.props(db, &self.cache, &plan, &revision)?;
-            let layer = crate::remotion::Layer::prepare(design, &props, tmp.path(), self.hd)?;
+            let props = design.props(db, &self.cache, &plan, stills, &revision.captions)?;
+            if let Some(expected) = &fingerprint {
+                ensure!(
+                    &revision::digest((&design, &props))? == expected,
+                    "stale template"
+                );
+            }
+            let layer = crate::remotion::Layer::prepare(
+                design,
+                &props,
+                tmp.path(),
+                self.hd,
+                fingerprint.is_some(),
+            )?;
             revision.attach(&plan, layer)?;
         }
         self.mix(&plan, tmp.path(), &schedule)?;
