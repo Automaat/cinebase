@@ -80,6 +80,9 @@ pub fn index(
             asset.bytes = rendition.bytes;
         }
         let frames = decode(&asset, root, transcript, &mut encoder)?;
+        if asset.kind == "video" {
+            db.analyze_audio(root, asset.id)?;
+        }
         db.replace_moments(asset.id, name, &frames)?;
         count += frames.len();
     }

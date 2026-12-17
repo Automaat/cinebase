@@ -1,5 +1,6 @@
 //! Searchable, file-level catalog. Probing and analysis are opt-in.
 
+pub mod audio;
 mod captures;
 mod culling;
 pub mod events;

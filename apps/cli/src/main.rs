@@ -59,6 +59,12 @@ enum Command {
     },
     /// Transcribe indexed videos locally, skipping existing speech
     Transcribe(enrich::Transcribe),
+    /// Read cached recording quality or refresh it from the collection root
+    AudioQuality {
+        id: i64,
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
     /// Assign travel scene suggestions and relative thumbnail quality
     Classify { model: PathBuf },
     /// Suggest wildlife and broad place labels from a trip's local SigLIP index
@@ -240,8 +246,13 @@ fn main() -> Result<()> {
             if probe {
                 cinebase_catalog::probe_entries(&root, &mut entries)?;
             }
+            db.prepare_audio(&root, &mut entries)?;
             print_json(db.import(&collection, &entries)?)
         }
+        Command::AudioQuality { id, root } => match root {
+            Some(root) => print_json(db.analyze_audio(&root, id)?),
+            None => print_json(db.audio_quality(id)?),
+        },
         Command::Transcribe(o) => print_json(enrich::transcribe(&mut db, o)?),
         Command::Classify { model } => print_json(enrich::classify(&mut db, &model)?),
         Command::SuggestLabels { trip, model } => {

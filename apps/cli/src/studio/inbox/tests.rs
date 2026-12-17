@@ -126,7 +126,7 @@ fn outages_restart_backpressure_and_cancellation() -> Result<()> {
     assert!(db.control_arrival("trip", job.id, false)?);
     assert!(db.arrival_stage(job.id, "index").is_err());
     assert!(
-        db.publish_arrival(&running, 6, Default::default(), None, |_| Ok(()))
+        db.publish_arrival(&running, 6, Default::default(), None, None, |_| Ok(()))
             .is_err()
     );
     db.fail_arrival(job.id, false)?;
@@ -184,6 +184,10 @@ fn synthetic_pocket_and_rendered_jpeg() -> Result<()> {
     assert!(!db.needs_speech(id)?);
     assert!(watcher.tick(&mut db, dir.path(), None, None)?);
     assert_eq!(db.get(id)?.path, "DJI_01.MP4");
+    assert_eq!(
+        db.audio_quality(id)?.unwrap().summary.assessment.reasons,
+        [cinebase_catalog::audio::Reason::NoAudio]
+    );
     assert_eq!(db.studio_items()?[0].moment, moment);
     assert_eq!(db.variants(id)?[0].status, "verified");
     let mut jpeg = Vec::new();

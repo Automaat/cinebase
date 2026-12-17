@@ -225,11 +225,13 @@ impl Catalog {
         job: &Job,
         size: u64,
         metadata: Metadata,
+        audio: Option<crate::audio::Measurement>,
         analysis: Option<Analysis<'_>>,
         install: impl FnOnce(i64) -> Result<()>,
     ) -> Result<bool> {
         let mut entry = inventory::entry(Path::new(&job.path), size)?.context("missing media")?;
         entry.metadata = Some(metadata);
+        entry.audio = audio;
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

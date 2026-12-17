@@ -98,6 +98,9 @@ pub(crate) fn merge(tx: &Transaction, collection: &str, entries: &[Entry]) -> Re
         let (key, role) = identity(&e.path, e.kind);
         let meta = e.metadata.as_ref().map(serde_json::to_string).transpose()?;
         link.execute(params![id, collection, key, role, meta])?;
+        if let Some(audio) = &e.audio {
+            audio.save(tx, id)?;
+        }
         touched.insert(key);
     }
     for key in touched {

@@ -38,7 +38,7 @@ fn validate(file: &ManifestFile) -> Result<Entry> {
     entry(Path::new(&file.path), file.bytes)?.context("unsupported or empty file")
 }
 
-fn verify(root: &Path, files: Vec<ManifestFile>) -> Result<Vec<Entry>> {
+fn verify(db: &Catalog, root: &Path, files: Vec<ManifestFile>) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
     let mut stamps = Vec::new();
     for file in files {
@@ -66,6 +66,7 @@ fn verify(root: &Path, files: Vec<ManifestFile>) -> Result<Vec<Entry>> {
         stamps.push((path, before.len(), before.modified()?));
         entries.push(row);
     }
+    db.prepare_audio(root, &mut entries)?;
     for (path, size, modified) in stamps {
         let after = path.symlink_metadata()?;
         ensure!(
@@ -131,7 +132,7 @@ impl Catalog {
             "UPDATE jobs SET state='checking',error=NULL WHERE id=? AND state!='ready'",
             [id],
         )?;
-        let result = verify(&root, files).and_then(|entries| {
+        let result = verify(self, &root, files).and_then(|entries| {
             let tx = self.0.transaction()?;
             if tx.execute(
                 "UPDATE jobs SET state='ready',error=NULL WHERE id=? AND state!='ready'",

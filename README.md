@@ -6,7 +6,7 @@ Search a photo and video archive while the source drive is offline. Select still
 
 ## Try it
 
-Install [mise](https://mise.jdx.dev/), then run these commands from the repository. Review the project configuration before trusting it. Install FFmpeg and ffprobe separately for contact sheets, probing, verified imports and indexing. The catalog works without a decoder.
+Install [mise](https://mise.jdx.dev/), then run these commands from the repository. Review the project configuration before trusting it. Install FFmpeg and ffprobe separately for audio analysis, contact sheets, probing, verified imports and indexing. The catalog works without a decoder.
 
 ```sh
 mise trust
@@ -44,6 +44,31 @@ Choose [Utwórz → Rolka](EDITING.md#automatic-direction) to discover stories i
 The optional [local story agent](EDITING.md#local-story-agent) builds a narrative across recordings, checks the rendered draft and prepares a second cut for review. Add [visual analysis](EDITING.md#visual-analysis) to find actions in video, compare retakes, follow faces in portrait edits and inspect sample frames with a local vision model. [Score an edit](EDITING.md#music-in-studio) to align cutaways to beats and duck a local track under speech. [Travel graphics](EDITING.md#travel-graphics) add an animated title or regional route to both formats.
 
 Open [Vlog](EDITING.md#travel-vlogs) to turn several days of recordings and finished JPEGs into a chaptered film. Review quotes and photos before rendering both formats. The [vlog API](EDITING.md#vlog-api) exposes the same plan to agents.
+
+## Recording quality
+
+`scan`, verified manifest jobs and the background NAS worker analyze each video locally before publication. `analyze` refreshes the selected source's report even when visual indexing uses a proxy. Text inventories have no media root. To analyze an existing capture or refresh after reconnecting a drive, supply its collection root.
+
+```sh
+mise run cinebase audio-quality 11 --root /path/to/card
+mise run cinebase audio-quality 11
+```
+
+The second command reads the last catalog snapshot without opening the source. It returns `null` for an unmeasured rendition or older analyzer version. Back up existing catalogs before upgrading. The new table stores measurements only. Cache keys include analyzer version and either the verified NAS SHA-256 or the local path hash, size and modification time plus device, inode and change time on Unix. Rescan after replacing media. Missing files, decode failures and changed sizes yield uncertain reports and can be retried. Originals, tags and transcripts stay intact.
+
+Version 1 reports a `summary` and one-second `windows` with inclusive start and exclusive end in milliseconds. It measures the first audio track at 16 kHz, using the louder of its first two channels per 100 ms frame. Processing stops after ten minutes (`truncated`) with a 60-second timeout per tool. Treat uncovered ranges, unavailable inputs and `no_audio` as unknown.
+
+| Signal | Heuristic |
+| --- | --- |
+| Silence | Every frame below −60 dBFS RMS |
+| Wind-like rumble | Over 35% of spectral power at 10–150 Hz in at least two frames without a mains peak |
+| Persistent broadband noise | Over 4.5% of power at 4–7.5 kHz with at least 180 occupied 10 Hz bins in 70% of frames |
+| Hum | Narrow 50, 60, 100 or 120 Hz peak above 8% of power in 70% of frames |
+| Clipping | At least three samples at or above 99.5% of full scale in either channel |
+
+Speech is `likely` when at least half the active frames (minimum three) show multiple peaks in the 160–4000 Hz band and frame power varies by more than 1.8× across the window. Silence indicates `absent`. Ambiguous ambience or a steady tone yields `unknown`. Short windows and weak evidence set `uncertain`. Music can resemble speech and bass can resemble wind. Listen before choosing a take.
+
+Clarity estimates interference in likely speech. Each window starts at 1 and loses 0.4 each for noise and clipping, 0.3 for wind and 0.2 for hum, down to 0. The summary averages by measured speech-window duration and combines reasons. Clarity stays `null` without likely speech. Use the individual windows for edits.
 
 ## Cinebase Studio
 
