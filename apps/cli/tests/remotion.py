@@ -40,6 +40,8 @@ def check_bridge(output, orientation):
     data = bridge["check"](output)
     manager = Mock()
     project = Mock()
+    project.GetUniqueId.return_value = "new-project"
+    manager.GetProjectListInCurrentFolder.return_value = []
     manager.GetCurrentProject.return_value = None
 
     def create(name):
@@ -343,7 +345,9 @@ def stale_photo_choice(root, plan):
         original = jpg.read_bytes()
         try:
             jpg.write_bytes((root / "2.jpg").read_bytes())
-            result = subprocess.run([work.binary, "--db", work.db, *args], capture_output=True)
+            result = subprocess.run(
+                [work.binary, "--db", work.db, *args], check=False, capture_output=True
+            )
             assert result.returncode and b"stale template" in result.stderr
         finally:
             jpg.write_bytes(original)
