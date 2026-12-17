@@ -2,7 +2,8 @@ use super::{App, Web, cut_file, direction, failed};
 use crate::{
     captions::{self, Card},
     edit::{FPS, Plan},
-    sound::library,
+    revision::Revision,
+    sound::{library, quality},
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -25,6 +26,31 @@ pub(super) struct Handles {
 
 fn millis(frames: u32) -> i64 {
     (i64::from(frames) * 1000 + i64::from(FPS) / 2) / i64::from(FPS)
+}
+
+fn source_quality(
+    report: cinebase_catalog::audio::Report,
+    event: &crate::edit::Sound,
+    timing: &crate::timing::Timing,
+) -> Value {
+    let start = event.start_ms;
+    let end = start + millis(event.frames);
+    let frame = |ms: i64| {
+        timing.timestamp(f64::from(event.at_frame) + (ms - start) as f64 * f64::from(FPS) / 1000.)
+    };
+    let warnings = report
+        .windows
+        .iter()
+        .filter(|w| w.end_ms > start && w.start_ms < end && !w.assessment.reasons.is_empty())
+        .map(|w| {
+            json!({
+                "start": frame(w.start_ms.max(start)),
+                "end": frame(w.end_ms.min(end)),
+                "reasons": w.assessment.reasons,
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"warnings":warnings,"clarity":report.excerpt(start,end).clarity})
 }
 
 impl Handles {
@@ -80,9 +106,11 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
         let mut events = Vec::new();
         for s in &plan.audio {
             let duration = db.indexed_duration(s.asset).map_err(failed)?;
+            let report = db.audio_quality(s.asset).map_err(failed)?;
+            let quality = report.map(|r| source_quality(r, s, &timing));
             let available = |ms: i64| (ms * i64::from(FPS) / 1000).min(i64::from(total)) as u32;
             events.push(json!({
-                "at":timing.frame(s.at_frame), "speech":s.speech,
+                "at":timing.frame(s.at_frame), "speech":s.speech,"quality":quality,
                 "lead":s.at_frame.min(available(s.start_ms)),
                 "tail":(total - s.at_frame - s.frames).min(available(duration - s.start_ms).saturating_sub(s.frames))
             }));
@@ -91,12 +119,53 @@ pub(super) async fn options(State(app): State<App>, Path(slug): Path<String>) ->
         let source = super::music::info(file.parent().ok_or(StatusCode::NOT_FOUND)?)
             .map_or(slug, |mix| mix.source);
         let takes = crate::sound::voice::list(cache, &source);
-        let cleanup = crate::revision::optional::<crate::revision::Revision>(&file.with_file_name("revision.json"))
-            .map_err(failed)?.and_then(|r| r.inputs.cleanup);
+        let dir = file.parent().ok_or(StatusCode::NOT_FOUND)?;
+        let revision = Revision::load(dir,&plan).map_err(|_|StatusCode::CONFLICT)?;
+        let report = revision.as_ref().and_then(|r|quality::read(dir,&plan,r).ok().flatten());
+        let cleanup = revision.and_then(|r|r.inputs.cleanup);
         Ok(Json(json!({"files":library(cache),"events":events,"hints":suggestions(&cards),
+            "mix_quality":report.as_ref().map(|(q,_)|q),"comparison":report.is_some_and(|(_,pair)|pair),
             "sound":plan.sound,"speech_cleanup":cleanup,"source":source,"takes":takes,"frames":playback,
             "timing":timing,"source_frames":total})))
     }).await.map_err(failed)?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Compare {
+    start: u32,
+}
+
+pub(super) async fn compare(
+    State(app): State<App>,
+    Path(slug): Path<String>,
+    Json(request): Json<Compare>,
+) -> Web<Vec<u8>> {
+    tokio::task::spawn_blocking(move || {
+        let _busy = app
+            .reviewing
+            .try_lock()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        let file =
+            cut_file(direction::cache(&app)?, &slug, "edit.json").ok_or(StatusCode::NOT_FOUND)?;
+        let dir = file.parent().ok_or(StatusCode::NOT_FOUND)?;
+        let plan: Plan =
+            serde_json::from_slice(&fs::read(&file).map_err(failed)?).map_err(failed)?;
+        let db = Catalog::read_view(&app.path).map_err(failed)?;
+        let total = plan.validate(&db).map_err(failed)?;
+        if request.start >= total {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let revision = Revision::load(dir, &plan)
+            .map_err(|_| StatusCode::CONFLICT)?
+            .ok_or(StatusCode::CONFLICT)?;
+        if !matches!(quality::read(dir, &plan, &revision), Ok(Some((_, true)))) {
+            return Err(StatusCode::CONFLICT);
+        }
+        quality::excerpt(dir, request.start, (total - request.start).min(FPS * 8)).map_err(failed)
+    })
+    .await
+    .map_err(failed)?
 }
 
 #[cfg(test)]

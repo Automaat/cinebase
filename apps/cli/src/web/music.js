@@ -1,10 +1,145 @@
 "use strict";
 
+function mixSummary(q) {
+  if (!q) return ["Brak aktualnego raportu. Zmontuj ponownie."];
+  if (q.intentional_silence) return ["Plan bez dźwięku · cisza zgodna z montażem."];
+  return [
+    (q.integrated_lufs ?? "—") + " LUFS · szczyt " + (q.true_peak_dbtp ?? "—") + " dBTP",
+    q.integrated_lufs === null ? "Za krótki lub zbyt cichy sygnał do oceny głośności." : "",
+    q.off_target ? "Sprawdź poziomy. Cel " + q.target_lufs + " LUFS ±3." : "",
+    q.peak_risk ? "Za mały zapas. Obniż szczyty do −1 dBTP lub niżej." : "",
+    "Ocena orientacyjna. Muzyka może maskować mowę. Sprawdź słowa na słuch.",
+  ].filter(Boolean);
+}
+function warningText({ start, end }, reasons) {
+  const advice = {
+    wind: "Wiatr · włącz filtr",
+    noise: "Szum · porównaj odszumianie",
+    hum: "Buczenie · sprawdź inny dubel",
+    clipping: "Przesterowanie · sprawdź źródło i poziomy",
+    ambiguous: "Niepewna czytelność · odsłuchaj głos",
+    silence: "Cisza · sprawdź wyciszenie i cięcia",
+    no_audio: "Brak ścieżki · sprawdź źródła",
+  };
+  return (start / 30).toFixed(2) + "–" + (end / 30).toFixed(2) + " s · " +
+    reasons.map(r => advice[r] ?? "Powtórz analizę").join(" / ");
+}
+function showMix(data) {
+  const q = data.mix_quality, profile = data.speech_cleanup;
+  $("mixSummary").textContent = mixSummary(q).join("\n");
+  $("mixCompare").hidden = !data.comparison;
+  const list = $("mixWarnings");
+  list.replaceChildren();
+  function add(label, range, reasons) {
+    const button = action(label + " · " + warningText(range, reasons), () => {
+      comparison.stop();
+      preview.currentTime = Math.max(0, range.start / 30 - 0.3);
+      preview.play().catch(() => {});
+    });
+    button.type = "button";
+    list.append(button);
+  }
+  for (const w of q?.warnings ?? []) add("Miks", w, [w.reason]);
+  function strength(percent) {
+    return profile?.state === "ready" && percent ? "AI " + percent + "%" : "bez AI";
+  }
+  data.events.forEach(({ speech, at, quality }, i) => {
+    if (speech) {
+      const score = quality?.clarity;
+      list.append(element("p", "Głos od " + (at / 30).toFixed(2) + " s · " +
+        strength(profile?.events?.[i]) + " · czytelność źródła " +
+        (score == null ? "nieznana" : Math.round(score * 100) + "%")));
+    }
+    for (const w of quality?.warnings ?? []) {
+      const reasons = w.reasons.filter(r => speech || r !== "ambiguous");
+      if (reasons.length) add("Źródło", w, reasons);
+    }
+  });
+  if (data.sound.voice) list.append(element("p", "Narracja · " + strength(profile?.voice)));
+}
+
+const comparison = (() => {
+  let context, buffers, selected, request;
+  const buttons = [$("mixDry"), $("mixWet")];
+  function select(side) {
+    selected = side;
+    buttons.forEach((b, i) => {
+      b.setAttribute("aria-pressed", String(i === side));
+      buffers?.[i].gain.setTargetAtTime(i === side ? 1 : 0, context.currentTime, 0.005);
+    });
+  }
+  function stop() {
+    request?.abort();
+    request = buffers = null;
+    context?.close().catch(() => {});
+    context = null;
+    select(null);
+    $("mixStop").hidden = true;
+    $("mixStatus").textContent = "";
+  }
+  async function listen(side) {
+    if (narration.busy()) return;
+    select(side);
+    if (request) return;
+    preview.pause();
+    const start = preview.ended ? 0 : Math.max(0, Math.min(soundOptions.frames - 1, Math.floor(preview.currentTime * 30)));
+    const current = request = new AbortController();
+    $("mixStop").hidden = false;
+    $("mixStatus").textContent = "Wyrównuję głośność…";
+    try {
+      context = new AudioContext();
+      await context.resume();
+      const response = await fetch("/api/sound/" + encodeURIComponent(soundSlug) + "/compare", {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Cinebase": "1" },
+        body: JSON.stringify({ start }), signal: current.signal,
+      });
+      if (!response.ok) throw Error();
+      const pcm = new Int16Array(await response.arrayBuffer());
+      if (request !== current) return;
+      const samples = pcm.length / 4;
+      const sources = buttons.map((_, side) => {
+        const source = context.createBufferSource();
+        source.buffer = context.createBuffer(2, samples, 48000);
+        for (let ch = 0; ch < 2; ch++) {
+          const channel = source.buffer.getChannelData(ch);
+          for (let i = 0; i < samples; i++)
+            channel[i] = pcm[2 * (side * samples + i) + ch] / 32768;
+        }
+        source.loop = true;
+        return source;
+      });
+      buffers = sources.map((source, i) => {
+        const level = context.createGain();
+        level.gain.value = i === selected ? 1 : 0;
+        source.connect(level).connect(context.destination);
+        return level;
+      });
+      const when = context.currentTime + 0.03;
+      sources.forEach(source => source.start(when));
+      $("mixStatus").textContent = "Pętla " + (start / 30).toFixed(2) + "–" +
+        (start / 30 + samples / 48000).toFixed(2) + " s";
+    } catch {
+      if (request !== current) return;
+      stop();
+      $("mixStatus").textContent = "Odsłuch niedostępny. Sprawdź wersję i spróbuj ponownie.";
+    }
+  }
+  buttons.forEach((button, i) => button.onclick = () => listen(i));
+  $("mixStop").onclick = stop;
+  $("screening").addEventListener("close", stop);
+  for (const id of ["voiceRecord", "voicePlay", "voiceRetake"]) $(id).addEventListener("click", stop);
+  for (const id of ["soundDesk", "finishTools"])
+    $(id).addEventListener("toggle", () => { if (!$(id).open) stop(); });
+  for (const event of ["play", "seeking"]) preview.addEventListener(event, stop);
+  return { stop };
+})();
+
 let musicCuts = [],
   musicJob,
   currentMix,
   musicRequest = 0;
 function prepareMusic(cuts) {
+  comparison.stop();
   narration.reset();
   musicCuts = cuts;
   currentMix = null;
@@ -31,6 +166,7 @@ function refreshMusic(slug) {
   const select = $("scoreTrack");
   $("scorePanel").hidden = slug.startsWith("graphics-");
   if (slug !== soundSlug) {
+    comparison.stop();
     soundSlug = null;
     narration.reset();
   }
@@ -103,7 +239,7 @@ async function makeMix(options) {
     error =
       e.status === 409
         ? "Trwa inny render. Spróbuj ponownie po zakończeniu."
-        : "Nie udało się przygotować miksu.";
+        : "Miks nie powstał. Sprawdź źródła i model lub wyłącz odszumianie AI. Poprzednia wersja pozostała bez zmian.";
   } finally {
     musicJob = null;
     refreshMusic($("revision").value);
@@ -141,7 +277,8 @@ async function loadSound(slug) {
       missing_model: "Brak modelu AI. Zachowano oryginalny dźwięk.",
       invalid_model: "Błędna suma kontrolna modelu. Zachowano oryginalny dźwięk.",
       unavailable_runtime: "Nie udało się uruchomić modelu. Zachowano oryginalny dźwięk.",
-    })[data.speech_cleanup?.state] ?? "";
+    })[data.speech_cleanup?.state] ?? (speech ? "AI wyłączone w tej wersji." : "Brak ścieżki mowy.");
+    showMix(data);
     $("soundStatus").textContent = "";
     $("soundCleanup").hidden = $("soundHandles").hidden = !data.events.length;
     $("isolate").disabled = !data.events.some((event) => event.speech);

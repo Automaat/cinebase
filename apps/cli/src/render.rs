@@ -766,6 +766,26 @@ impl Render {
         for name in ["vertical", "landscape"] {
             self.sequence(db, &plan, tmp.path(), name, &schedule, &resources)?;
         }
+        let comparison = revision
+            .inputs
+            .cleanup
+            .as_ref()
+            .is_some_and(|p| p.state == crate::sound::cleanup::State::Ready);
+        if comparison {
+            mix_bus(
+                &plan,
+                crate::sound::cleanup::Speech {
+                    cache: &self.cache,
+                    profile: None,
+                },
+                &tmp.path().join("bypass.wav"),
+                &schedule,
+                Bus::Mix,
+                self.music.as_deref(),
+                |id| self.source(id),
+            )?;
+        }
+        let quality = crate::sound::quality::save(tmp.path(), &plan, &revision, comparison)?;
         ensure!(inputs()? == revision.inputs, "render inputs changed");
         revision.save(tmp.path())?;
         fs::write(
@@ -775,7 +795,7 @@ impl Render {
         ensure!(!self.output.try_exists()?, "output exists");
         fs::rename(tmp.path(), &self.output)?;
         Ok(
-            serde_json::json!({"frames":total,"fps":FPS,"shots":plan.shots.len(),"output":self.output,"speech_cleanup":revision.inputs.cleanup}),
+            serde_json::json!({"frames":total,"fps":FPS,"shots":plan.shots.len(),"output":self.output,"speech_cleanup":revision.inputs.cleanup,"mix_quality":quality}),
         )
     }
 }

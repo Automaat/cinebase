@@ -299,6 +299,7 @@ fn inspect_text(seal: &Seal, plan: &Plan, tracks: &Tracks) -> Check<()> {
 }
 
 struct Checked {
+    mix_quality: crate::sound::quality::Quality,
     approval: String,
     warnings: Vec<Issue>,
     cover: Vec<u8>,
@@ -349,6 +350,8 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
     }
     let clean = tmp.join("film.mp4");
     let silent = media::clean(&source, &clean, frames, req.landscape)?;
+    let mix_quality =
+        crate::sound::quality::inspect(&clean, &plan, false).map_err(|_| "soundTiming")?;
     let cover = media::cover(&clean, req.frame)?;
     let mut warnings = vec![];
     if req
@@ -369,7 +372,7 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
     {
         warnings.push("checkText");
     }
-    if silent {
+    if silent && !mix_quality.intentional_silence {
         warnings.push("silent");
     }
     if tracks.pl.is_empty() {
@@ -412,10 +415,12 @@ fn check(app: &App, slug: &str, req: &Request, tmp: &FsPath) -> Check<Checked> {
         req.frame,
         &req.copy,
         &warnings,
+        &mix_quality,
         Sha256::digest(&cover).as_slice(),
     ))
     .map_err(|_| "damaged")?;
     Ok(Checked {
+        mix_quality,
         approval,
         warnings,
         cover,
@@ -468,7 +473,7 @@ fn respond(app: &App, slug: &str, req: Request) -> Web<Response> {
         Err(issue) => return Ok(Json(json!({"error":issue})).into_response()),
     };
     let Some(token) = req.approval else {
-        return Ok(Json(json!({"approval":checked.approval,"warnings":checked.warnings,
+        return Ok(Json(json!({"approval":checked.approval,"warnings":checked.warnings,"mix_quality":checked.mix_quality,
             "cover":STANDARD.encode(&checked.cover),"pl":checked.tracks.pl.len(),"en":checked.tracks.en.len()})).into_response());
     };
     if token != checked.approval {

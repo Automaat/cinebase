@@ -68,6 +68,12 @@ pub struct Excerpt {
 }
 
 impl Report {
+    /// Analyze the encoded mix without attaching it to a catalog asset.
+    pub fn movie(path: &Path) -> Result<Self> {
+        ensure!(path.symlink_metadata()?.is_file(), "expected regular movie");
+        decode::analyze(path, true)
+    }
+
     /// Score an explicitly spoken interval only when every millisecond has reliable evidence.
     pub fn excerpt(&self, start_ms: i64, end_ms: i64) -> Excerpt {
         let mut result = Excerpt {

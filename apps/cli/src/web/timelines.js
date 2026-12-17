@@ -53,6 +53,41 @@ function compareSequencePhotos(a, b) {
     a.path.localeCompare(b.path, "pl", { numeric: true }) || a.id - b.id;
 }
 
+function speechControls(plan, save) {
+  const panel = element("details", "");
+  panel.className = "timing";
+  const cleanup = plan.sound?.cleanup ?? "off";
+  const mode = element("select", "");
+  mode.setAttribute("aria-label", "Odszumianie mowy AI");
+  mode.add(new Option("Automatyczne", "auto"));
+  mode.add(new Option("Wyłączone", "off"));
+  mode.add(new Option("Ręczne", "manual"));
+  mode.value = cleanup.strength ? "manual" : cleanup;
+  const label = element("label", "Siła (%)");
+  const value = element("input", "");
+  value.type = "number";
+  value.min = 1;
+  value.max = 100;
+  value.value = cleanup.strength ?? 75;
+  label.append(value);
+  mode.onchange = () => {
+    label.hidden = value.disabled = mode.value !== "manual";
+    value.required = !value.disabled;
+  };
+  mode.onchange();
+  const apply = action("Zapisz w historii", () => {
+    if (!value.reportValidity()) return;
+    const updated = structuredClone(plan);
+    updated.sound ??= {};
+    updated.sound.cleanup = mode.value === "manual" ? { strength: Number(value.value) } : mode.value;
+    save(updated);
+  });
+  apply.type = "button";
+  panel.append(element("summary", "Odszumianie mowy AI · " +
+    (cleanup.strength ? cleanup.strength + "%" : mode.selectedOptions[0].text)), mode, label, apply);
+  return panel;
+}
+
 function timingControls(project, doc, save) {
   const panel = element("details", "");
   panel.className = "timing";
@@ -284,6 +319,8 @@ function openTimeline(project, desk, data) {
     contents.hidden = !doc.plan;
     if (doc.plan) {
       const { shots, audio, name } = doc.plan;
+      if (!timeline.stale && !locked && (audio.some(a => a.speech) || doc.plan.sound?.voice))
+        timing.append(speechControls(doc.plan, plan => write({ plan }, true)));
       const list = element("ol", "");
       if (!timeline.stale) {
         const preview = action("Montuj zapisaną wersję", async () => {

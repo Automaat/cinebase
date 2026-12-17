@@ -638,6 +638,7 @@ fn router(app: App) -> Router {
         .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
         .route("/api/sound/{slug}", get(sound::options))
+        .route("/api/sound/{slug}/compare", post(sound::compare))
         .route(
             "/voice.js",
             get(|| async {
@@ -967,6 +968,7 @@ pub fn serve(path: PathBuf, options: Options) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    mod audio_review;
     pub(super) mod route_remix;
     use super::*;
     use axum::body::Body;

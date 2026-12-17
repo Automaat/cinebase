@@ -85,6 +85,8 @@ const kitScreen = (() => {
       output.textContent = [
         "Film " + (landscape ? "16:9" : "9:16") + " · okładka z klatki " + request.frame,
         "Napisy PL: " + result.pl + " · EN: " + result.en,
+        ...(result.mix_quality ? mixSummary(result.mix_quality) : []),
+        ...(result.mix_quality?.warnings ?? []).map(w => warningText(w, [w.reason])),
         ...result.warnings.map((w) => "• " + hints[w]),
       ].join("\n");
       checked = { ...request, approval: result.approval };
