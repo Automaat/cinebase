@@ -58,7 +58,74 @@ pub struct Report {
     pub windows: Vec<Window>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Excerpt {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub clarity: Option<f32>,
+    pub reasons: Vec<Reason>,
+    pub worst: Option<Window>,
+}
+
 impl Report {
+    /// Score an explicitly spoken interval only when every millisecond has reliable evidence.
+    pub fn excerpt(&self, start_ms: i64, end_ms: i64) -> Excerpt {
+        let mut result = Excerpt {
+            start_ms,
+            end_ms,
+            clarity: None,
+            reasons: Vec::new(),
+            worst: None,
+        };
+        if self.windows.is_empty() {
+            result.reasons.clone_from(&self.summary.assessment.reasons);
+            return result;
+        }
+        let mut cursor = start_ms;
+        let mut weighted = 0.0;
+        let mut complete = self.version == VERSION && start_ms >= 0 && start_ms < end_ms;
+        let first = self.windows.partition_point(|w| w.end_ms <= start_ms);
+        for w in self.windows[first..]
+            .iter()
+            .take_while(|w| w.start_ms < end_ms)
+        {
+            let from = start_ms.max(w.start_ms);
+            let to = end_ms.min(w.end_ms);
+            let a = &w.assessment;
+            for reason in &a.reasons {
+                if !result.reasons.contains(reason) {
+                    result.reasons.push(*reason);
+                }
+            }
+            complete &= cursor == from && to > from && !a.uncertain && a.speech == Speech::Likely;
+            cursor = to;
+            let Some(score) = a.clarity.filter(|s| (0.0..=1.0).contains(s)) else {
+                complete = false;
+                continue;
+            };
+            weighted += f64::from(score) * (to - from) as f64;
+            if score < 1.0
+                && result
+                    .worst
+                    .as_ref()
+                    .is_none_or(|old| a.clarity < old.assessment.clarity)
+            {
+                result.worst = Some(Window {
+                    start_ms: from,
+                    end_ms: to,
+                    assessment: a.clone(),
+                });
+            }
+        }
+        if cursor < end_ms && self.summary.assessment.reasons.contains(&Reason::Truncated) {
+            result.reasons.push(Reason::Truncated);
+        }
+        if complete && cursor == end_ms {
+            result.clarity = Some((weighted / (end_ms - start_ms) as f64) as f32);
+        }
+        result
+    }
+
     fn unknown(reason: Reason) -> Self {
         Self::summarize(Vec::new(), Some(reason))
     }
@@ -156,6 +223,9 @@ fn stamp(path: &Path, bytes: i64) -> Result<String, Reason> {
 impl Catalog {
     /// Read only the selected rendition's snapshot. None means no current analysis.
     pub fn audio_quality(&self, id: i64) -> Result<Option<Report>> {
+        if !self.0.table_exists(None, "audio_quality")? {
+            return Ok(None);
+        }
         let json: Option<String> = self
             .0
             .query_row(
@@ -165,7 +235,8 @@ impl Catalog {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(json.map(|s| serde_json::from_str(&s)).transpose()?)
+        let report: Option<Report> = json.map(|s| serde_json::from_str(&s)).transpose()?;
+        Ok(report.filter(|r| r.version == VERSION))
     }
 
     /// Analyze a private, checksum-verified MOV snapshot before inbox publication.

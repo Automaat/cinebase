@@ -50,6 +50,7 @@ struct Passage {
     frames: u32,
     text: String,
     rank: u32,
+    audio: Option<cinebase_catalog::audio::Excerpt>,
 }
 
 fn passage(p: &Pitch, quality: u8) -> Option<Passage> {
@@ -80,6 +81,7 @@ fn passage(p: &Pitch, quality: u8) -> Option<Passage> {
             + u32::from(p.preferred.is_none()) * 40;
         if best.as_ref().is_none_or(|b: &Passage| rank > b.rank) {
             best = Some(Passage {
+                audio: None,
                 asset: l.asset,
                 start_ms: l.start_ms,
                 frames,
@@ -102,11 +104,12 @@ struct Day<'a> {
 }
 
 fn select<'a>(
+    db: &Catalog,
     input: &Input,
     items: &'a [StudioItem],
     pitches: &'a [Pitch],
     views: &crate::visuals::Index,
-) -> Vec<Day<'a>> {
+) -> Result<Vec<Day<'a>>> {
     let by_id = items.iter().map(|i| (i.id, i)).collect::<BTreeMap<_, _>>();
     let mut days = BTreeMap::new();
     for p in pitches {
@@ -116,9 +119,13 @@ fn select<'a>(
         let Some(d) = by_id.get(&p.asset).and_then(|i| day(i, input.scope.offset)) else {
             continue;
         };
-        let Some(line) = passage(p, views.get(&p.asset).map_or(60, |v| v.score)) else {
+        let Some(mut line) = passage(p, views.get(&p.asset).map_or(60, |v| v.score)) else {
             continue;
         };
+        let end = line.start_ms + i64::from(line.frames) * 1000 / i64::from(FPS);
+        line.audio = db
+            .audio_quality(line.asset)?
+            .map(|r| r.excerpt(line.start_ms, end));
         days.entry(d)
             .or_insert_with(|| Day {
                 number: d,
@@ -176,6 +183,12 @@ fn select<'a>(
         left -= 1;
         d.clips
             .sort_by_key(|(_, l)| (!input.prefer.contains(&l.asset), Reverse(l.rank), l.asset));
+        crate::propose::prefer_clearer(&mut d.clips, |(p, l)| {
+            if p.reviewed || input.prefer.contains(&l.asset) || l.frames > budget {
+                return None;
+            }
+            Some((&l.text, l.audio.as_ref()?.clarity?))
+        });
         let mut n = 0;
         d.clips.retain(|(_, l)| {
             if n == 6 || l.frames > budget || chosen.iter().any(|text| repeated(text, &l.text)) {
@@ -201,7 +214,7 @@ fn select<'a>(
         }
     }
     days.retain(|d| !d.clips.is_empty());
-    days
+    Ok(days)
 }
 
 fn assemble(input: &Input, days: &[Day<'_>], look: &Look) -> (Plan, Vec<Value>) {
@@ -261,7 +274,7 @@ fn assemble(input: &Input, days: &[Day<'_>], look: &Look) -> (Plan, Vec<Value>) 
                 frames,
                 look.clone(),
             ));
-            quotes.push(json!({"asset":line.asset,"start_ms":line.start_ms,"frames":line.frames,"text":line.text,"at":at}));
+            quotes.push(json!({"asset":line.asset,"start_ms":line.start_ms,"frames":line.frames,"text":line.text,"at":at,"audio":line.audio}));
             at += line.frames;
         }
         if let Some(photo) = d.photo {
@@ -333,7 +346,7 @@ fn prepare(app: &App, input: &Input) -> Web<Job> {
         .map_err(|_| StatusCode::CONFLICT)?;
     let pitches = stories(app, &db, &input.scope)?;
     let items = db.project_items(input.scope.project).map_err(failed)?;
-    let days = select(input, &items, &pitches, &app.visuals);
+    let days = select(&db, input, &items, &pitches, &app.visuals).map_err(failed)?;
     if days.len() < 2 {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -505,6 +518,7 @@ mod tests {
             &[],
         );
         Pitch {
+            reviewed: false,
             select_ms: None,
             asset: id,
             preferred: None,
@@ -529,11 +543,12 @@ mod tests {
     }
     #[test]
     fn sample_first_and_last_days_within_budget() {
+        let db = Catalog::open(Path::new(":memory:")).unwrap();
         let mut req = input();
         req.track = Some("test.wav".into());
         let items = (1..=15).map(|i| item(i, i, false)).collect::<Vec<_>>();
         let clips = (1..=15).map(pitch).collect::<Vec<_>>();
-        let selected = select(&req, &items, &clips, &Default::default());
+        let selected = select(&db, &req, &items, &clips, &Default::default()).unwrap();
         assert_eq!(selected.len(), 5);
         assert_eq!(selected[0].clips[0].1.asset, 1);
         assert_eq!(selected.last().unwrap().clips[0].1.asset, 15);
@@ -544,6 +559,7 @@ mod tests {
     }
     #[test]
     fn jpeg_finale_keeps_full_audio_and_never_uses_log() {
+        let db = Catalog::open(Path::new(":memory:")).unwrap();
         let mut req = input();
         let mut raw = item(3, 1, true);
         raw.path = "image.ARW".into();
@@ -552,7 +568,7 @@ mod tests {
         let clips = [pitch(1)];
         for scored in [false, true] {
             req.track = scored.then(|| "music.wav".into());
-            let days = select(&req, &items, &clips, &Default::default());
+            let days = select(&db, &req, &items, &clips, &Default::default()).unwrap();
             let (plan, chapters) = assemble(&req, &days, &Look::LogPreview);
             let last = plan.shots.last().unwrap();
             assert!(last.fit && last.fade_out);
@@ -564,9 +580,13 @@ mod tests {
             assert_eq!(plan.audio[0].frames, 14 * FPS);
         }
         req.omit.insert(2);
-        let days = select(&req, &items, &clips, &Default::default());
+        let days = select(&db, &req, &items, &clips, &Default::default()).unwrap();
         assert!(days[0].photo.is_none());
         req.omit.insert(1);
-        assert!(select(&req, &items, &clips, &Default::default()).is_empty());
+        assert!(
+            select(&db, &req, &items, &clips, &Default::default())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

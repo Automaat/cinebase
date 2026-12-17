@@ -270,11 +270,15 @@ Point a trusted local MCP client at the built binary with arguments `--db /local
 | `search_moments` | `query`, optional `collection`, `approximate` |
 | `trip_events` | Required `trip`, optional `event` asset ID and approved `label` substring (1–80 UTF-8 bytes). Returns a revision and a page of sources with event IDs, approved labels, local days, hints, gaps, times, simultaneous asset IDs and linked ranges. No paths or coordinates. Restart paging if the revision changes. |
 | `cull_selects` | Omit `trip` to list trip IDs. Supply a trip ID to rank ranges for `project` (`reel`, `vlog`, `broll`, `audio`, `all`). Optional `query` scores scene labels, quotes and visual similarity with the model. An explicit `flag` selects that category across the trip. |
-| `insights` | `asset_id` for timed speech and scene suggestions, paginated independently with the same bounds |
+| `insights` | `asset_id` for timed speech, scene suggestions and cached audio quality. The same page bounds apply independently to `speech`, `scenes` and `audio.windows`. |
 | `context` | `moment_id` for the JPEG and adjacent spans |
 | `similar` | `moment_id` for visual neighbors |
 
 List tools accept `limit` from 1 to 10 and `offset` from 0 to 10000. Tool results are capped at 64 KiB. No writes, raw SQL, filesystem reads by path or network listener are exposed. A connected client can receive private filenames, speech and images. Keep the database, client logs and exported sheets private.
+
+To compare dialogue takes, call `cull_selects` with `{"trip":1,"project":"audio"}`. Inspect `range.audio` for each spoken excerpt. Use `"project":"all"` to include alternatives and check the effective flag before choosing. The same evidence appears in `trip_events` under `sources[].audio` for the event quote. Times are source milliseconds. `reasons` lists the warnings in that interval and `worst` gives the lowest-scoring affected window clipped to the excerpt.
+
+For the full recording, call `insights` with `{"asset_id":11,"limit":5,"offset":0}`. Its `audio` object includes the analyzer version, recording summary, total window count and requested windows. A missing or null audio result means there is no current evidence for that range. A null clarity score is unknown. These calls use the selected rendition in the catalog snapshot and never refresh it. See [dialogue selection](EDITING.md#video-culling) before using a score.
 
 ## Development
 
