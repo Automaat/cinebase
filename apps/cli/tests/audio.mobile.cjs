@@ -37,7 +37,7 @@ test("mobile sound panel switches one loop and clears it on close", async () => 
       window.api = async () => ({
         sound: { cleanup: { strength: 45 } }, speech_cleanup: { state: "ready", events: [45] },
         comparison: true, frames: 30, events: [{ speech: true, at: 0, lead: 0, tail: 0 }],
-        mix_quality: { integrated_lufs: -18, true_peak_dbtp: -2, warnings: [{ start: 5, end: 25, reason: "noise" }] },
+        mix_quality: { integrated_lufs: Math.fround(-14.4), true_peak_dbtp: Math.fround(-0.2), warnings: [{ start: 5, end: 25, reason: "noise" }] },
         files: [], hints: [],
       });
     });
@@ -54,6 +54,8 @@ test("mobile sound panel switches one loop and clears it on close", async () => 
     await page.getByText("A · Bez AI").click();
     assert.equal(await page.locator("#mixDry").getAttribute("aria-pressed"), "true");
     assert.deepEqual(requests, [{ start: 0 }]);
+    assert.equal((await page.locator("#mixSummary").innerText()).split("\n")[0], "-14.4 LUFS · szczyt -0.2 dBTP");
+    assert.equal(await page.evaluate(() => mixSummary({ integrated_lufs: null, true_peak_dbtp: null })[0]), "— LUFS · szczyt — dBTP");
     assert.match(await page.locator("#mixWarnings").innerText(), /45%/);
     assert.match(await page.locator("#mixWarnings").innerText(), /Szum/);
     assert.ok(await page.locator("#mixCheck").evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));

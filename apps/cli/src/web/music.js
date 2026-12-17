@@ -4,7 +4,7 @@ function mixSummary(q) {
   if (!q) return ["Brak aktualnego raportu. Zmontuj ponownie."];
   if (q.intentional_silence) return ["Plan bez dźwięku · cisza zgodna z montażem."];
   return [
-    (q.integrated_lufs ?? "—") + " LUFS · szczyt " + (q.true_peak_dbtp ?? "—") + " dBTP",
+    (q.integrated_lufs?.toFixed(1) ?? "—") + " LUFS · szczyt " + (q.true_peak_dbtp?.toFixed(1) ?? "—") + " dBTP",
     q.integrated_lufs === null ? "Za krótki lub zbyt cichy sygnał do oceny głośności." : "",
     q.off_target ? "Sprawdź poziomy. Cel " + q.target_lufs + " LUFS ±3." : "",
     q.peak_risk ? "Za mały zapas. Obniż szczyty do −1 dBTP lub niżej." : "",
