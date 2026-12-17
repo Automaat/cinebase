@@ -477,13 +477,13 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
     uid = project_id(project)
     require(uid != previous, "Unexpected project identity")
 
-    def change(method, *args):
+    def change(method, *args, operation="operation"):
         current = manager.GetCurrentProject()
         require(
             current and current.GetName() == name and project_id(current) == uid,
             "Active project changed",
         )
-        return require(method(*args), "Resolve rejected operation in " + name)
+        return require(method(*args), f"Resolve rejected {operation} in {name}")
 
     width, height = data["formats"][orientation]
     for key, value in (
@@ -517,7 +517,7 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
         event = "Event " + str(source["event"]) if source["event"] else "Unassigned"
         item = ingest((label, event), source["path"])
         if source["proxy"]:
-            change(item.LinkProxyMedia, source["proxy"])
+            change(item.LinkProxyMedia, str(root / source["proxy"]), operation="proxy link")
         media[key] = item
     stems = [ingest(("Audio",), track + ".wav") for track in data["tracks"]]
     if "remotion" in data:

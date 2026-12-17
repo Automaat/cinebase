@@ -1,6 +1,6 @@
 use super::*;
 use crate::render::{ffmpeg, run};
-use cinebase_catalog::{Metadata, Moment};
+use cinebase_catalog::Moment;
 use std::process::Command;
 
 fn moment(end_ms: i64) -> Moment {
@@ -20,7 +20,119 @@ fn drop_frame_clock_skips_numbers_only() -> Result<()> {
     assert!((origin - 17982. * 1.001).abs() < 0.0001);
     assert!(source_origin("00:01:00;00", "30000/1001").is_err());
     assert!(source_origin("00:00:00:30", "30/1").is_err());
+    assert!(source_origin("00:00:00;00", "24000/1001").is_err());
+    assert!(source_origin("0:00:00:00", "24/1").is_err());
+    assert!(source_origin("00:00:00:+1", "24/1").is_err());
     assert_eq!(source_origin("01:00:00:12", "24/1")?, 108015.);
+    Ok(())
+}
+
+fn packets(path: &Path) -> Result<Value> {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "packet=codec_type,pts_time,duration_time,data_hash",
+            "-show_data_hash",
+            "sha256",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()?;
+    ensure!(out.status.success(), "cannot inspect proxy packets");
+    let mut data: Value = serde_json::from_slice(&out.stdout)?;
+    let packets = data["packets"].as_array_mut().unwrap();
+    packets.retain(|p| p["codec_type"] != "data");
+    assert!(!packets.is_empty() && packets.iter().all(|p| p["data_hash"].is_string()));
+    Ok(data)
+}
+
+#[test]
+fn camera_proxy_timecodes() -> Result<()> {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return Ok(());
+    }
+    for (fps, tc, sony) in [
+        ("24000/1001", "10:11:12:13", true),
+        ("30000/1001", "01:01:00;02", false),
+    ] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let original = root.join("camera.mp4");
+        let proxy = root.join("1.mp4");
+        run(ffmpeg()
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc2=s=160x90:r={fps}:d=1"),
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                "-timecode",
+                tc,
+            ])
+            .arg(&original))?;
+        if sony {
+            // Remove the video track's tmcd reference, leaving only the data tag.
+            let mut bytes = fs::read(&original)?;
+            let pos = bytes.windows(4).position(|w| w == b"tref").unwrap();
+            bytes[pos..pos + 4].copy_from_slice(b"free");
+            fs::write(&original, bytes)?;
+        }
+        run(ffmpeg()
+            .arg("-i")
+            .arg(&original)
+            .args([
+                "-map",
+                "0:v",
+                "-map",
+                "0:a",
+                "-map_metadata",
+                "-1",
+                "-write_tmcd",
+                "0",
+                "-vf",
+                "scale=80:46",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "copy",
+            ])
+            .arg(&proxy))?;
+        let before = (digest(&original)?, digest(&proxy)?);
+        let source = checked_video(&original, 1001)?;
+        assert_eq!(source.fps.as_deref(), Some(fps));
+        assert_eq!(source.timecode.as_deref(), Some(tc));
+        let untagged = checked_video(&proxy, 1001)?;
+        assert!(untagged.timecode.is_none());
+        assert_eq!(
+            prepare_proxy(&proxy, root, 1, 1001, &untagged)?,
+            proxy.canonicalize()?
+        );
+        let copy = root.join(prepare_proxy(&proxy, root, 1, 1001, &source)?);
+        assert_eq!(copy, root.join("proxy-1.mp4"));
+        assert_eq!(checked_video(&copy, 1001)?.timecode.as_deref(), Some(tc));
+        assert_eq!(packets(&proxy)?, packets(&copy)?);
+        assert_eq!(before, (digest(&original)?, digest(&proxy)?));
+        assert_eq!(
+            prepare_proxy(&copy, root, 2, 1001, &source)?,
+            copy.canonicalize()?
+        );
+        assert!(prepare_proxy(&copy, root, 2, 1001, &untagged).is_err());
+        let mut other = source;
+        other.timecode = Some("00:00:10:01".into());
+        let replaced = root.join(prepare_proxy(&copy, root, 2, 1001, &other)?);
+        assert_eq!(checked_video(&replaced, 1001)?.timecode, other.timecode);
+        assert_eq!(packets(&copy)?, packets(&replaced)?);
+    }
     Ok(())
 }
 
@@ -70,7 +182,22 @@ fn isolated_handoff() -> Result<()> {
     db.import("trip", &entries)?;
     db.replace_moments(1, "test", &[moment(3000)])?;
     db.replace_moments(2, "test", &[moment(2060)])?;
-    fs::copy(&source, root.join("1.mp4"))?;
+    run(ffmpeg()
+        .arg("-i")
+        .arg(&source)
+        .args([
+            "-map",
+            "0:v",
+            "-map",
+            "0:a",
+            "-map_metadata",
+            "-1",
+            "-write_tmcd",
+            "0",
+            "-c",
+            "copy",
+        ])
+        .arg(root.join("1.mp4")))?;
     let stage = root.join("finishes");
     fs::create_dir(&stage)?;
     let jpg = stage.join("3.jpg");
@@ -162,6 +289,11 @@ fn isolated_handoff() -> Result<()> {
     let json_file =
         |name: &str| -> Result<Value> { Ok(serde_json::from_slice(&fs::read(dir.join(name))?)?) };
     let manifest = json_file("handoff.json")?;
+    assert_eq!(manifest["media"]["1"]["proxy"], "proxy-1.mp4");
+    assert_eq!(
+        manifest["sha256"]["proxy-1.mp4"],
+        digest(&dir.join("proxy-1.mp4"))?
+    );
     assert_eq!(manifest["media"]["1"]["day"], 20089);
     assert_eq!(manifest["media"]["1"]["event"], 1);
     assert_eq!(manifest["media"]["2"]["duration_ms"], 2000);

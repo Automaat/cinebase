@@ -39,6 +39,14 @@ def offline_checks():
         assert run_bridge().returncode == 0
         assert data["formats"]["vertical"] == [2160, 3840]
         assert data["media"]["3-full"]["path"] == "still-3-full.png"
+        proxy = root / data["media"]["1"]["proxy"]
+        encoded = proxy.read_bytes()
+        try:
+            proxy.write_bytes(b"damaged")
+            result = run_bridge()
+            assert result.returncode and "Media changed since export" in result.stderr
+        finally:
+            proxy.write_bytes(encoded)
         for path, field, value, reason in [
             (data["shots"][2], "at", 1, "Bad cut"),
             (data["shots"][2], "media", "1", "Bad cut"),
@@ -606,7 +614,7 @@ def exercise(orientation):
         clip.SetEnd.assert_not_called()
     assert clips[0].SetCDL.call_args.args[0]["Slope"] == "2.0 2.0 2.0"
     assert clips[1].SetProperty.call_args == call("Scaling", 2)
-    assert source.LinkProxyMedia.call_count == 1
+    source.LinkProxyMedia.assert_called_once_with(str(root.resolve() / "proxy-1.mp4"))
     duration = data["frames"] - 60
     assert timeline.AddMarker.call_args_list[1].args[0] == duration
     assert timeline.AddMarker.call_args_list[2].args[0] == duration + 30
@@ -648,6 +656,11 @@ def exercise(orientation):
 
 for orientation in ("vertical", "landscape"):
     exercise(orientation)
+
+manager, _, _, pool, _, source, _ = setup_import()
+source.LinkProxyMedia.return_value = False
+refused(manager, "rejected proxy link")
+pool.CreateEmptyTimeline.assert_not_called()
 
 
 def set_duration(clip, frames):
