@@ -344,16 +344,18 @@ def inspect_library(manager, uid, name):
             check_active(manager, uid)
             require(manager.OpenFolder(pending) is True, "Cannot reopen project folder")
             verify(pending)
+        unchanged = True
         for parent, child in reversed(trail):
             verify(parent)
-            children = (
-                contents(parent)
-                if complete or (parent == "" and parent in listings)
-                else names(manager.GetFolderListInCurrentFolder(), "folder")
-            )
+            children = names(manager.GetFolderListInCurrentFolder(), "folder")
+            if complete and unchanged:
+                # Defer refusal until we have retraced the verified folder edges.
+                projects = names(manager.GetProjectListInCurrentFolder(), "project")
+                unchanged = listings[parent] == (children, projects)
             require(child in children, "Cannot restore project folder")
             open_child(parent, child)
         verify(start)
+        return unchanged
 
     def scan(folder, seen):
         key = folder.strip().casefold()
@@ -379,13 +381,17 @@ def inspect_library(manager, uid, name):
             moving = True
             moved = manager.GotoParentFolder()
             if moved is False:
-                # Disk roots can be "". Confirm the same snapshot independently
-                # before trusting it as an anchor for either scan or restoration.
+                # Disk roots can be "". Verify location separately so a changed
+                # project list blocks creation without losing the return route.
+                verify(folder)
+                moving = False
                 contents(folder)
+                moving = True
                 require(manager.GotoRootFolder() is True, "Cannot verify library root")
-                contents(folder)
+                verify(folder)
                 root = folder
                 moving = False
+                contents(folder)
                 break
             require(moved is True, "Cannot identify parent folder")
             require(folder != "", "Cannot identify current folder")
@@ -413,11 +419,12 @@ def inspect_library(manager, uid, name):
         raise
 
     try:
-        restore(True)
+        unchanged = restore(True)
     except Exception as error:
         raise CheckError(
             f"{library_error(error)}. Cannot restore project folder"
         ) from error
+    require(unchanged, "Project library changed")
     check_empty_project(check_active(manager, uid))
     contents(start)
 

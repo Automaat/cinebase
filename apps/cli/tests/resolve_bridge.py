@@ -683,6 +683,30 @@ def empty_root_checks():
 empty_root_checks()
 
 
+def changed_root_projects(label, change_at):
+    nested = ("Work", "Today")
+    manager, _, _, moves, destinations = library(nested, label)
+    projects = manager.GetProjectListInCurrentFolder.side_effect
+    reads = 0
+
+    def listing():
+        nonlocal reads
+        if moves and moves[-1] == ():
+            reads += 1
+            if reads >= change_at:
+                return [*projects(), "Saved meanwhile"]
+        return projects()
+
+    manager.GetProjectListInCurrentFolder.side_effect = listing
+    refused(manager, "Project library changed")
+    assert not destinations and moves[-3:] == [(), ("Work",), nested]
+
+
+for root_label in ("Root", ""):
+    for changed_read in (2, 3, 5, 8):
+        changed_root_projects(root_label, changed_read)
+
+
 def exercise(orientation):
     active = placeholder() if orientation == "landscape" else None
     manager, project, settings, pool, timeline, source, clips = setup_import(active)
