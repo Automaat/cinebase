@@ -5,9 +5,11 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import uuid
 import wave
+from contextlib import contextmanager
 from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -120,8 +122,18 @@ def check(root):
         )
         source_frames += shot["frames"]
         at += play_frames(shot)
-        if entry["lut"]:
-            files.add(entry["lut"])
+        look = (shot.get("finish") or {}).get("settings", {}).get("look", shot["look"])
+        if isinstance(look, dict):
+            cube = f"grade-{index}.cube"
+            require(
+                data["media"][key]["fps"]
+                and entry["lut"] == cube
+                and data["sha256"].get(cube) == look["lut"]["sha256"],
+                "Bad packaged LUT identity",
+            )
+            files.add(cube)
+        else:
+            require(entry["lut"] is None, "Unexpected packaged LUT")
     require(at == data["frames"] and at > 0, "Timeline length mismatch")
     layers = {f"remotion-{name}-4k.mov" for name in data["formats"]}
     if "remotion" in data:
@@ -490,7 +502,158 @@ def set_still_end(clip, end):
     return require(accepted is True, message)
 
 
-def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
+@contextmanager
+def lut_directory(root, install):
+    # Pin each path component. Never follow a link or chmod an existing directory.
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    require(
+        root.anchor == "/" and ".." not in root.parts and root.parent != root,
+        "Unsafe LUT root",
+    )
+    directory = os.open("/", flags)
+    try:
+        for part in root.parts[1:]:
+            child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        info = os.fstat(directory)
+        require(
+            info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022,
+            "Unsafe LUT root",
+        )
+        if install:
+            try:
+                os.mkdir("Cinebase", 0o700, dir_fd=directory)
+            except FileExistsError:
+                pass
+        child = os.open("Cinebase", flags, dir_fd=directory)
+        os.close(directory)
+        directory = child
+        info = os.fstat(directory)
+        require(
+            info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700,
+            "Unsafe Cinebase LUT directory",
+        )
+        yield directory
+    finally:
+        os.close(directory)
+
+
+def read_cube(path, digest, directory=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unsafe LUT file")
+        if directory is not None:
+            require(
+                info.st_uid == os.getuid() and not info.st_mode & 0o022,
+                "Unsafe LUT file",
+            )
+        content = stream.read()
+    require(
+        content and hashlib.sha256(content).hexdigest() == digest,
+        "LUT content mismatch",
+    )
+    return content
+
+
+def publish_cube(directory, staging, name):
+    # A link followed by unlink can leave a second name after a crash.
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        rename, exclusive = libc.renameatx_np, 0x4  # RENAME_EXCL
+    elif sys.platform.startswith("linux"):
+        rename, exclusive = libc.renameat2, 0x1  # RENAME_NOREPLACE
+    else:
+        raise CheckError("Exclusive LUT installation unavailable")
+    rename.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    if rename(directory, os.fsencode(staging), directory, os.fsencode(name), exclusive):
+        raise OSError(ctypes.get_errno(), "Cannot publish LUT")
+
+
+def prepare_lut(root, digest, source=None):
+    require(re.fullmatch(r"[a-f0-9]{64}", digest), "Invalid LUT checksum")
+    name = digest + ".cube"
+    with lut_directory(root, source is not None) as directory:
+        try:
+            read_cube(name, digest, directory)
+            return "reused"
+        except FileNotFoundError:
+            if source is None:
+                raise
+        content = read_cube(source, digest)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        staging = f".{uuid.uuid4().hex}.tmp"
+        fd = os.open(staging, flags, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+            read_cube(staging, digest, directory)
+            publish_cube(directory, staging, name)
+        except BaseException:
+            try:
+                os.unlink(staging, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+            raise
+        read_cube(name, digest, directory)
+        return "installed"
+
+
+def inspect_node(clip):
+    try:
+        graph = getattr(clip, "GetNodeGraph", None)
+        node = graph() if callable(graph) else clip
+        current = node.GetLUT(1)
+        writable = callable(node.SetLUT)
+    except Exception as error:
+        raise CheckError("Cannot inspect node 1") from error
+    require(
+        type(current) is str and current == "" and writable,
+        "Node 1 unavailable or already graded",
+    )
+    return node
+
+
+def refresh_luts(project):
+    try:
+        accepted = project.RefreshLUTList()
+    except Exception as error:
+        raise CheckError("LUT refresh unavailable") from error
+    require(accepted is True, "LUT refresh rejected")
+
+
+def verify_lut(node, root, digest):
+    relative = f"Cinebase/{digest}.cube"
+    try:
+        value = node.GetLUT(1)
+        require(type(value) is str and value == relative, "Unexpected LUT")
+        prepare_lut(root, digest)
+    except Exception as error:
+        raise CheckError(
+            "Cannot verify node 1 LUT. Import stopped before save. "
+            "Inspect the incomplete project before grading manually."
+        ) from error
+
+
+def create(
+    resolve,
+    root,
+    data,
+    orientation,
+    *,
+    discard_empty_untitled=False,
+    lut_root=None,
+    install_luts=False,
+):
     manager = require(resolve.GetProjectManager(), "Project manager unavailable")
     name = "Cinebase-" + uuid.uuid4().hex
     previous = check_workspace(manager, name, discard_empty_untitled)
@@ -501,12 +664,15 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
     uid = project_id(project)
     require(uid != previous, "Unexpected project identity")
 
-    def change(method, *args, operation="operation"):
+    def check_project():
         current = manager.GetCurrentProject()
         require(
             current and current.GetName() == name and project_id(current) == uid,
             "Active project changed",
         )
+
+    def change(method, *args, operation="operation"):
+        check_project()
         return require(method(*args), f"Resolve rejected {operation} in {name}")
 
     width, height = data["formats"][orientation]
@@ -576,6 +742,56 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
         placements.append((clip, record, frames))
         return clip
 
+    graded = []
+    refreshed = set()
+
+    def apply_lut(clip, cube):
+        digest = data["sha256"][cube]
+        if lut_root is None:
+            return "no --lut-root"
+        try:
+            inspect_node(clip)
+        except CheckError as error:
+            return str(error)
+        check_project()
+        try:
+            status = prepare_lut(
+                lut_root, digest, root / cube if install_luts else None
+            )
+        except CheckError as error:
+            return str(error)
+        except (OSError, ValueError, AttributeError, ImportError, NotImplementedError):
+            return "LUT missing or inaccessible, or installation failed"
+        if status == "installed":
+            print(f"Installed verified LUT for {cube}.", file=sys.stderr)
+        if digest not in refreshed or status == "installed":
+            check_project()
+            try:
+                refresh_luts(project)
+            except CheckError as error:
+                return str(error)
+            refreshed.add(digest)
+        check_project()
+        try:
+            prepare_lut(lut_root, digest)
+            node = inspect_node(clip)
+        except (CheckError, OSError, ValueError):
+            return "cannot recheck LUT or node 1"
+        check_project()
+        try:
+            accepted = node.SetLUT(1, str(lut_root / "Cinebase" / (digest + ".cube")))
+        except Exception as error:
+            raise CheckError(
+                "SetLUT failed. Inspect the incomplete project before grading."
+            ) from error
+        require(
+            accepted is True,
+            "SetLUT rejected. Inspect the incomplete project before grading.",
+        )
+        verify_lut(node, lut_root, digest)
+        graded.append((node, digest))
+        return None
+
     for index, entry in enumerate(data["shots"]):
         shot = entry["shot"]
         item = media[entry["media"]]
@@ -588,13 +804,18 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
         size = item.GetClipProperty("Resolution")
         for key, value in framing(shot, size, (width, height)).items():
             change(clip.SetProperty, key, value)
-        if fps:
-            change(clip.SetCDL, grade(shot))
         notes = [shot["subtitle"]]
+        if fps:
+            cube = entry["lut"]
+            reason = apply_lut(clip, cube) if cube else None
+            if reason:
+                note = f"Apply {cube} then CDL manually ({reason}). CDL skipped."
+                notes.append(note)
+                print(f"Shot {index + 1}. {note}", file=sys.stderr)
+            else:
+                change(clip.SetCDL, grade(shot))
         if shot.get("speed"):
             notes.append(f"Retimed from capture {shot['asset']}. See handoff.json")
-        if entry["lut"]:
-            notes.append("Apply " + entry["lut"] + " before CDL")
         if shot["look"] == "log_preview":
             notes.append("Match Log preview manually")
         finish = shot.get("finish") or {}
@@ -633,7 +854,11 @@ def create(resolve, root, data, orientation, *, discard_empty_untitled=False):
         and read_frame(timeline, "GetEndFrame") == start + data["frames"],
         "Timeline drift",
     )
+    for node, digest in graded:
+        verify_lut(node, lut_root, digest)
     change(manager.SaveProject)
+    if graded:
+        print(f"Verified LUT before CDL on {len(graded)} shot(s).", file=sys.stderr)
     return name
 
 
@@ -644,6 +869,12 @@ def main():
         "--diagnose", action="store_true", help="Inspect local files only"
     )
     mode.add_argument("--create-new", choices=["vertical", "landscape"])
+    parser.add_argument("--lut-root", type=Path, help="Absolute Resolve LUT directory")
+    parser.add_argument(
+        "--install-luts",
+        action="store_true",
+        help="Allow creating missing verified cubes under Cinebase",
+    )
     parser.add_argument(
         "--discard-empty-untitled",
         action="store_true",
@@ -652,6 +883,10 @@ def main():
         "the library and returns to the starting folder before creation.",
     )
     args = parser.parse_args()
+    if args.lut_root is not None and not args.create_new:
+        parser.error("--lut-root requires --create-new")
+    if args.install_luts and args.lut_root is None:
+        parser.error("--install-luts requires --lut-root")
     if args.discard_empty_untitled and not args.create_new:
         parser.error("--discard-empty-untitled requires --create-new")
     try:
@@ -695,6 +930,8 @@ def main():
                 data,
                 args.create_new,
                 discard_empty_untitled=args.discard_empty_untitled,
+                lut_root=args.lut_root,
+                install_luts=args.install_luts,
             )
         )
     except CheckError as error:
