@@ -27,7 +27,7 @@ jiff = { version = "1", default-features = false, features = ["tz-system", "tzdb
 ureq = { version = "3", default-features = false }
 rustix = { version = "1", features = ["fs"] }
 ort = { version = "=2.0.0-rc.15", optional = true }
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
 zip = { version = "9.9.0", default-features = false }
 roxmltree = "0.21"
 time = { version = "0.3", features = ["parsing"] }
