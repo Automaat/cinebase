@@ -22,7 +22,7 @@ use std::{
 #[derive(Clone)]
 pub(super) struct Inbox {
     pub(super) collection: String,
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl std::str::FromStr for Inbox {

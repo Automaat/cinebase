@@ -45,6 +45,7 @@ jobs:
           mise exec node@24.22.2 -- python3 apps/cli/tests/remotion.py target/debug/cinebase
           python3 apps/cli/tests/travel_workflow.py target/debug/cinebase "$CINEBASE_TEST_FONT"
           cargo test --locked -p cinebase render::audio_tests
+          cargo test --locked -p cinebase studio::elevenlabs
           cargo test --locked -p cinebase resolve::tests
           cargo test --locked -p cinebase route_survives_music_and_voice_remixes
           cargo test --locked -p cinebase font_versions_and_safe_edges

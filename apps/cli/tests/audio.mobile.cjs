@@ -22,7 +22,7 @@ test("mobile sound panel switches one loop and clears it on close", async () => 
         requests.push(route.request().postDataJSON());
         return route.fulfill({ body: Buffer.alloc(48000 * 8) });
       }
-      if (["/studio.css", "/workspace.css", "/music.js"].includes(url.pathname))
+      if (["/studio.css", "/workspace.css", "/music.js", "/elevenlabs.js"].includes(url.pathname))
         return route.fulfill({ path: path.join(web, url.pathname) });
       return route.abort();
     });
@@ -42,6 +42,7 @@ test("mobile sound panel switches one loop and clears it on close", async () => 
       });
     });
     await page.addScriptTag({ url: "/music.js" });
+    await page.addScriptTag({ url: "/elevenlabs.js" });
     await page.evaluate(() => {
       musicCuts = [{ slug: "demo", frames: 30 }];
       $("revision").add(new Option("Wersja", "demo"));
@@ -59,6 +60,35 @@ test("mobile sound panel switches one loop and clears it on close", async () => 
     assert.match(await page.locator("#mixWarnings").innerText(), /45%/);
     assert.match(await page.locator("#mixWarnings").innerText(), /Szum/);
     assert.ok(await page.locator("#mixCheck").evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+    await page.evaluate(() => {
+      const variants = [];
+      window.calls = [];
+      window.api = async (path, body) => {
+        calls.push(path);
+        const id = "a".repeat(64);
+        if (path === "elevenlabs") return { enabled: true, remaining: 10, daily_limit: 10, variants };
+        if (path.endsWith("/prepare")) return { ...body, id, state: "confirmation_required" };
+        if (path.endsWith("/generate") && body.confirm_cost && body.id === id) {
+          variants.push({ ...body.spec, id, state: "cached", file: "eleven-" + id + ".wav" });
+          return variants[0];
+        }
+        throw Error();
+      };
+      $("elevenDesk").open = true;
+    });
+    await page.locator("#elevenExample").click();
+    assert.deepEqual(await page.evaluate(() => calls), ["elevenlabs"]);
+    await page.locator("#elevenSeconds").fill("3");
+    await page.locator("#elevenPrepare").click();
+    await page.locator("#elevenPay").waitFor();
+    assert.ok(await page.locator("#elevenDesk").evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+    await page.locator("#elevenVariant").fill("2");
+    assert.equal(await page.locator("#elevenPay").isVisible(), false);
+    await page.locator("#elevenPrepare").click();
+    await page.locator("#elevenPay").click();
+    await page.locator("#elevenUse").click();
+    assert.equal(await page.evaluate(() => window.generatedAudio.track()), "eleven-" + "a".repeat(64) + ".wav");
+    assert.deepEqual(await page.evaluate(() => calls), ["elevenlabs", "elevenlabs/prepare", "elevenlabs/prepare", "elevenlabs/generate", "elevenlabs"]);
     await page.evaluate(() => $("soundDesk").open = false);
     await page.waitForFunction(() => $("mixStop").hidden && !$("mixStatus").textContent);
     assert.deepEqual(errors, []);

@@ -289,7 +289,12 @@ pub(super) async fn score(State(app): State<App>, Json(data): Json<Request>) -> 
             {
                 return Err(StatusCode::BAD_REQUEST);
             }
-            let mut name = prior.as_ref().map_or(data.track, |mix| mix.track.clone());
+            let mut name = data.track;
+            if name.is_empty()
+                && let Some(mix) = &prior
+            {
+                name.clone_from(&mix.track);
+            }
             let original = prior.map_or_else(|| data.source.clone(), |mix| mix.source);
             if name.is_empty()
                 && let Some(file) = cut_file(&cache, &data.source, "vlog.json")
