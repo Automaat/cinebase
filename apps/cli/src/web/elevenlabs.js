@@ -51,6 +51,7 @@ window.generatedAudio = (() => {
       $("elevenStatus").textContent = data.enabled
         ? "Pozostało " + data.remaining + " z " + data.daily_limit + " prób do północy UTC."
         : data.reason === "missing_key" ? "Tryb lokalny. Generowanie wymaga --elevenlabs-key-file."
+        : data.reason === "missing_ffmpeg" ? "Generowanie wyłączone. Sprawdź, czy Studio może uruchomić FFmpeg."
         : "Generowanie wyłączone. Sprawdź prywatny plik klucza i cache.";
       form.hidden = !data.enabled;
       library = data.variants.filter(v => v.state === "cached");
@@ -97,7 +98,7 @@ window.generatedAudio = (() => {
       $("elevenConfirm").hidden = false;
     } catch (e) {
       if (current === epoch) message.textContent = e.status === 429
-        ? "Wyczerpano dzienny limit prób." : "Sprawdź parametry, klucz i dostęp do cache.";
+        ? "Wyczerpano dzienny limit prób." : "Sprawdź parametry, klucz, FFmpeg i dostęp do cache.";
     }
   };
   $("elevenPay").onclick = async () => {

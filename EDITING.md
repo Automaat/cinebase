@@ -1089,7 +1089,9 @@ Send Studio POSTs with `X-Cinebase: 1` and `Content-Type: application/json`. Nev
 
 Studio allows one in-flight request and 10 attempts per UTC day per cache. The provider can charge even if the connection or conversion fails. A `reserved` result means the attempt is recorded with no finished file. Refresh the local list and check provider usage before considering another variant. Never change variant automatically. A 400 indicates invalid input or confirmation, 403 a disallowed client, 429 a busy generator or daily limit, 503 unavailable local configuration and 502 an unverified provider or decoding result. No automatic retries occur.
 
-Keep the private `CACHE/.elevenlabs` attempt ledger together with `CACHE/music` and `CACHE/sounds` when moving the cache. It contains request fingerprints, timing and variant metadata. Studio reserves an ID durably before sending. Replaying that specification in this cache cannot buy it again, including after a restart or loss of the audio file. A fresh cache or rollback of the ledger loses this protection. The standard metadata backup does not replace these files. Audio is limited to 20 MiB before decoding to stereo 48 kHz PCM WAV.
+Studio checks that FFmpeg runs before reserving an attempt. If it cannot start, status reports `missing_ffmpeg` and the variant and budget remain available. Cached audio stays accessible. The decoder limits replies to 20 MiB and trims excess audio to the requested duration in stereo 48 kHz PCM WAV. It rejects audio that falls short by more than 20% or one second, whichever is smaller.
+
+Keep the private `CACHE/.elevenlabs` attempt ledger together with `CACHE/music` and `CACHE/sounds` when moving the cache. It contains request fingerprints, timing and variant metadata. Studio reserves an ID durably before sending. Replaying that specification in this cache cannot buy it again, including after a restart or loss of the audio file. A fresh cache or rollback of the ledger loses this protection. The standard metadata backup does not replace these files.
 
 ## Travel graphics
 

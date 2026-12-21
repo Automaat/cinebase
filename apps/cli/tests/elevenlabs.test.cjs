@@ -5,7 +5,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const code = fs.readFileSync(path.join(__dirname, "../src/web/elevenlabs.js"), "utf8");
 
-function setup() {
+function setup(status = {}) {
   const elements = {}, calls = [], variants = [];
   const $ = id => elements[id] ??= {
     addEventListener() {}, removeAttribute() {}, pause() {}, options: [],
@@ -19,7 +19,7 @@ function setup() {
     narration: { busy: () => false }, setEffectTime() { $("soundHere").clicked = true; },
     async api(route, body) {
       calls.push({ route, body });
-      if (!body) return { enabled: true, variants, remaining: 5, daily_limit: 10 };
+      if (!body) return { enabled: true, variants, remaining: 5, daily_limit: 10, ...status };
       if (route === "elevenlabs/prepare") return variants[0] ?? { ...body, id: "abcdef", state: "confirmation_required" };
       const item = { ...body.spec, id: body.id, state: "cached", file: "eleven-abcdef.wav" };
       variants.push(item);
@@ -34,6 +34,16 @@ function setup() {
   const prepare = () => $("elevenForm").onsubmit({ preventDefault() {} });
   return { $, calls, prepare, desk: window.generatedAudio };
 }
+
+test("missing FFmpeg disables purchases while cached audio remains available", async () => {
+  const { $, calls } = setup({ enabled: false, reason: "missing_ffmpeg",
+    variants: [{ kind: "music", id: "abcdef", duration_ms: 3000, variant: 1, state: "cached" }] });
+  await $("elevenReload").onclick();
+  assert.match($("elevenStatus").textContent, /FFmpeg/);
+  assert.equal($("elevenForm").hidden, true);
+  assert.equal($("elevenLibrary").hidden, false);
+  assert.deepEqual(calls.map(c => c.route), ["elevenlabs"]);
+});
 
 test("no paid call on a preset, edit, duplicate confirmation, cache hit or reload", async () => {
   const { $, calls, prepare } = setup();

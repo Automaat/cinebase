@@ -119,6 +119,8 @@ async fn status(State(app): State<App>) -> Web<Json<Value>> {
                 "missing_key"
             } else if storage::key(&app.options).is_err() {
                 "invalid_key"
+            } else if transport::check_ffmpeg().is_err() {
+                "missing_ffmpeg"
             } else {
                 "ready"
             };
@@ -142,6 +144,7 @@ async fn prepare(State(app): State<App>, body: Input<Spec>) -> Web<Json<Value>> 
             return Ok(Json(store.summary(&item)?));
         }
         storage::key(&app.options)?;
+        transport::check_ffmpeg()?;
         if storage::remaining(&store.records()?)? == 0 {
             return Err(Status::TOO_MANY_REQUESTS);
         }
@@ -182,6 +185,7 @@ fn execute(
         return store.summary(&item);
     }
     let key = storage::key(options)?;
+    transport::check_ffmpeg()?;
     let item = Attempt {
         id,
         kind: spec.kind,

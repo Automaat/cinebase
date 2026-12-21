@@ -25,7 +25,7 @@ pub(super) fn payload(spec: &Spec) -> (&'static str, Value) {
     }
 }
 
-pub(super) fn post(key: &str, url: &str, payload: Value) -> Web<Vec<u8>> {
+pub(super) fn check_ffmpeg() -> Web<()> {
     if !crate::render::ffmpeg()
         .arg("-version")
         .stdout(Stdio::null())
@@ -35,6 +35,10 @@ pub(super) fn post(key: &str, url: &str, payload: Value) -> Web<Vec<u8>> {
     {
         return Err(Status::SERVICE_UNAVAILABLE);
     }
+    Ok(())
+}
+
+pub(super) fn post(key: &str, url: &str, payload: Value) -> Web<Vec<u8>> {
     let agent = ureq::Agent::config_builder()
         .https_only(true)
         .proxy(None)
@@ -112,7 +116,7 @@ pub(super) fn decode(bytes: &[u8], ms: u32, output: &Path) -> Web<()> {
             "-c:a",
             "pcm_s16le",
             "-t",
-            &format!("{}ms", ms + 2000),
+            &format!("{ms}ms"),
             "-f",
             "wav",
         ])

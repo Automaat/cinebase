@@ -110,10 +110,14 @@ async fn local_only_and_no_cost_without_confirmation() {
         "http://localhost:8787",
     )
     .await;
-    assert_eq!(status, Status::OK);
-    let result: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(result["id"], music.id);
-    assert_eq!(result["state"], "confirmation_required");
+    if transport::check_ffmpeg().is_ok() {
+        assert_eq!(status, Status::OK);
+        let result: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["id"], music.id);
+        assert_eq!(result["state"], "confirmation_required");
+    } else {
+        assert_eq!(status, Status::SERVICE_UNAVAILABLE);
+    }
     for invalid in [
         json!({"spec":data,"id":music.id,"confirm_cost":false}),
         json!({"spec":data,"id":"wrong","confirm_cost":true}),
@@ -135,6 +139,46 @@ async fn local_only_and_no_cost_without_confirmation() {
     assert_eq!(
         call(&app, "/prepare", Some(data), false, "").await.0,
         Status::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn missing_ffmpeg_keeps_budget_and_variant_available() {
+    if std::env::var_os("CINEBASE_TEST_NO_FFMPEG").is_none() {
+        let empty = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("missing_ffmpeg_keeps_budget_and_variant_available")
+            .env("CINEBASE_TEST_NO_FFMPEG", "1")
+            .env("PATH", empty.path())
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    let (cache, _key, app) = configured();
+    let request = order(Kind::Music, 3000, 1);
+    let data = serde_json::to_value(&request.spec).unwrap();
+    assert_eq!(
+        call(&app, "/prepare", Some(data), false, "").await.0,
+        Status::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        execute(&app.options, request, |_, _, _| panic!()),
+        Err(Status::SERVICE_UNAVAILABLE)
+    );
+    let (status, body) = call(&app, "", None, false, "").await;
+    assert_eq!(status, Status::OK);
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(result["enabled"], false);
+    assert_eq!(result["reason"], "missing_ffmpeg");
+    assert_eq!(result["remaining"], DAILY);
+    assert_eq!(result["variants"], json!([]));
+    assert!(
+        Store::new(cache.path())
+            .unwrap()
+            .records()
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -204,6 +248,13 @@ fn failure_and_restart_do_not_recharge_or_bypass_budget() {
         Err(Status::TOO_MANY_REQUESTS)
     );
     drop(lock);
+    if transport::check_ffmpeg().is_err() {
+        assert_eq!(
+            execute(opts, first(), |_, _, _| panic!()),
+            Err(Status::SERVICE_UNAVAILABLE)
+        );
+        return;
+    }
     assert_eq!(
         execute(opts, first(), |_, _, _| Err(Status::BAD_GATEWAY)),
         Err(Status::BAD_GATEWAY)
@@ -238,11 +289,7 @@ fn failure_and_restart_do_not_recharge_or_bypass_budget() {
 
 #[tokio::test]
 async fn synthetic_mp3_round_trip_through_both_libraries() {
-    if std::process::Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .is_err()
-    {
+    if transport::check_ffmpeg().is_err() {
         return;
     }
     let (cache, _key, mut app) = configured();
@@ -251,7 +298,7 @@ async fn synthetic_mp3_round_trip_through_both_libraries() {
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=550:duration=3",
+            "sine=frequency=550:duration=4.5",
             "-c:a",
             "libmp3lame",
             "-f",
@@ -284,7 +331,7 @@ async fn synthetic_mp3_round_trip_through_both_libraries() {
         .await;
         assert_eq!(status, Status::OK);
         assert_eq!(&bytes[..4], b"RIFF");
-        assert!(bytes.len() > 560000);
+        assert_eq!(bytes.len(), 44 + 3000 * 192);
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("range", "bytes=100-199".parse().unwrap());
         let response = audio(
@@ -301,7 +348,7 @@ async fn synthetic_mp3_round_trip_through_both_libraries() {
         );
     }
     assert!(
-        execute(&app.options, order(Kind::Effect, 500, 3), |_, _, _| Ok(
+        execute(&app.options, order(Kind::Effect, 7000, 3), |_, _, _| Ok(
             tone.stdout
         ))
         .is_err()
