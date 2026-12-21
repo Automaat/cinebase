@@ -23,6 +23,7 @@
   <script src="/digest.js" defer></script>
   <script src="/voice.js" defer></script>
   <script src="/music.js" defer></script>
+  <script src="/elevenlabs.js" defer></script>
   <script src="/graphics.js" defer></script>
   <script src="/typography.js" defer></script>
   <script src="/tracks.js" defer></script>
@@ -820,7 +821,41 @@
           <details id="soundDesk">
             <summary>Obróbka dźwięku</summary>
             <small id="soundStatus" role="status"></small>
+            <details id="elevenDesk" hidden>
+              <summary>ElevenLabs · podkład i efekty</summary>
+              <small id="elevenStatus" role="status"></small>
+              <form id="elevenForm" hidden>
+                <label>Rodzaj
+                  <select id="elevenKind">
+                    <option value="music">Muzyka instrumentalna</option>
+                    <option value="effect">Efekt dźwiękowy</option>
+                  </select>
+                </label>
+                <label>Opis dźwięku
+                  <textarea id="elevenPrompt" rows="4" required placeholder="Opisz brzmienie i nastrój" spellcheck="false" autocomplete="off"></textarea>
+                </label>
+                <button type="button" id="elevenExample">Wstaw przykład pod dialog</button>
+                <div class="soundPair">
+                  <label>Sekundy<input id="elevenSeconds" type="number" step="0.001" required /></label>
+                  <label>Wariant<input id="elevenVariant" type="number" min="1" max="99" value="1" required /></label>
+                </div>
+                <small id="elevenHint"></small>
+                <button type="submit" id="elevenPrepare">Sprawdź wariant bez opłat</button>
+                <div id="elevenConfirm" hidden>
+                  <p id="elevenQuote"></p>
+                  <button type="button" id="elevenPay">Wyślij i zużyj kredyty</button>
+                </div>
+              </form>
+              <p id="elevenMessage" role="status"></p>
+              <div id="elevenLibrary" hidden>
+                <label>Warianty lokalne · bez opłat<select id="elevenChoices"></select></label>
+                <audio id="elevenPlayer" controls preload="none"></audio>
+                <button id="elevenUse" type="button">Wybierz do miksu</button>
+              </div>
+              <button id="elevenReload" type="button">Odśwież listę lokalną</button>
+            </details>
             <form id="soundForm" hidden>
+              <button type="button" id="elevenClear" hidden></button>
               <details id="voiceDesk">
                 <summary>Narracja</summary>
                 <div id="voiceTools">

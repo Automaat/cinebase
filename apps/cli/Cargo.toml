@@ -19,12 +19,13 @@ rmcp = { version = "3", features = ["transport-io", "transport-child-process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 axum = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
+http-range-header = "0.4"
 tower = { version = "0.5", features = ["util"] }
 sha2 = "0.10"
 regex = "1"
 tokio-util = { version = "0.7", features = ["io"] }
 jiff = { version = "1", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
-ureq = { version = "3", default-features = false }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 rustix = { version = "1", features = ["fs"] }
 ort = { version = "=2.0.0-rc.15", optional = true }
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }

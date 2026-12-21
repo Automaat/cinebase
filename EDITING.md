@@ -1064,6 +1064,35 @@ Put authorized local WAV, MP3, FLAC or M4A tracks directly in `CACHE/music`. Use
 - The mix uses local proxies and the configured caption font. Custom typography previews are separate. Retain the original track and `music.json` with the bundle. The downloadable shot plan alone does not include the music.
 - `GET /api/music` lists track names. Use the usual Studio write headers to send `{"source":"example-cut","track":"Dawn.wav"}` to `POST /api/music`. The response contains a stable edit ID. Follow `GET /api/direction/runs` for busy and failure status. Find the new slug and its music metadata in `GET /api/cuts`. Open the private link `/#cut-SLUG` to compare. Choose the original source for another track.
 
+### ElevenLabs in Studio
+
+Open an edit before adding graphics. In **Dźwięk, muzyka i animacja → Obróbka dźwięku → ElevenLabs** choose instrumental music or an effect. Music starts at the edit's playback length. Adjust the time if needed. The dialogue example only fills the editable description. Leave out personal information. **Sprawdź wariant bez opłat** checks local availability. Review the exact text, duration and variant before clicking **Wyślij i zużyj kredyty**. Only this last step contacts ElevenLabs.
+
+Choose a saved variant to listen locally. **Wybierz do miksu** selects the backing track or places the effect at the playhead. Use **Utwórz wersję do odsłuchu** to render a separate private version. The original stays available. A new numbered variant requires another confirmation and can incur another charge.
+
+#### Server setup
+
+1. Create a dedicated [restricted API key](https://elevenlabs.io/docs/api-reference/authentication) with only Music and Sound Effects generation access. Set a small credit quota at the provider. Check plan access, current prices and retention terms there. Cinebase does not query your account, predict prices or request zero retention.
+2. Export just the key from a password manager to a regular owner-only file (0400 or 0600, one line with optional final LF, no links) in a private directory (0700) outside repositories, the Studio cache, exports, backups and inboxes. Use a trusted local filesystem. Keep the key out of command arguments, browser storage and source control. The server reads it from disk when needed.
+3. Keep the usual Studio options and add the absolute **file path**. For example, `cinebase --db /private/catalog.sqlite studio --cache /private/cache --elevenlabs-key-file /private/keys/elevenlabs`. The user running Studio must own the cache and audio folders. Remove the flag to disable purchases. Local mixing and cached variants remain available. Install FFmpeg with MP3 decoding before generating.
+
+Use a trusted single-user machine. Other local processes can call the API. Do not proxy or forward the port. The four generation and audition routes require a loopback connection with the exact `localhost:PORT` or `127.0.0.1:PORT` Host. Browsers must use the same origin. Tailscale peers cannot call these routes. The existing library and rendered mixes keep their usual Studio permissions.
+
+#### Agent API
+
+Send Studio POSTs with `X-Cinebase: 1` and `Content-Type: application/json`. Never supply the provider key in an API request. Use the same private cache for every retry.
+
+- `GET /api/elevenlabs` returns `enabled`, `reason` (ready, missing_key, invalid_key, missing_ffmpeg or missing_cache), `remaining`, `daily_limit`, `variants` and `unavailable`. Ready means local configuration passed checks. The key is never verified online in this step. The list omits unsafe or corrupt WAV files and counts them in `unavailable`. Their attempts stay recorded so replay cannot spend credits again.
+- `POST /api/elevenlabs/prepare` with `{"kind":"music","prompt":"Slow ripples under dialogue","duration_ms":18000,"variant":1}`. For edit length use `round(frames * 1000 / 30)` from `GET /api/sound/SLUG`. Use 3000–600000 ms and up to 4100 characters for [instrumental music](https://elevenlabs.io/docs/api-reference/music/compose/) or `"kind":"effect"` with 500–30000 ms and up to 450 characters for [sound effects](https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert). Use whole milliseconds, trimmed text and a variant from 1 through 99.
+- If `state` is `confirmation_required`, show the exact specification and credit warning. Only after explicit user approval, `POST /api/elevenlabs/generate` with `{"spec":{"kind":"music","prompt":"Slow ripples under dialogue","duration_ms":18000,"variant":1},"id":"ID_FROM_PREPARE","confirm_cost":true}`. The server sends only the prompt, model and duration, plus the instrumental flag for music, over HTTPS to ElevenLabs. The models are `music_v2_5` and `eleven_text_to_sound_v3`. Variant numbers stay local.
+- A `cached` result includes `file` and `id`. Audition with `GET /api/elevenlabs/audio/ID`. Use the filename as `track` in `POST /api/music`, or add the effect to `sound.layers` as described above. Include the current `sound` when revising a mix. A nonempty track replaces its bed in the new version. Omit the track to keep it.
+
+Studio allows one in-flight request and 10 attempts per UTC day per cache. The provider can charge even if the connection or conversion fails. A `reserved` result means the attempt is recorded with no finished file. Refresh the local list and check provider usage before considering another variant. Never change variant automatically. A 400 indicates invalid input or confirmation, 403 a disallowed client, 429 a busy generator or daily limit, 503 unavailable local configuration and 502 an unverified provider or decoding result. No automatic retries occur.
+
+Studio checks that FFmpeg runs before reserving an attempt. If it cannot start, status reports `missing_ffmpeg` and the variant and budget remain available. Cached audio stays accessible. The decoder limits replies to 20 MiB and trims excess audio to the requested duration in stereo 48 kHz PCM WAV. It rejects audio that falls short by more than 20% or one second, whichever is smaller.
+
+Keep the private `CACHE/.elevenlabs` attempt ledger together with `CACHE/music` and `CACHE/sounds` when moving the cache. It contains request fingerprints, timing and variant metadata. Studio reserves an ID durably before sending. Replaying that specification in this cache cannot buy it again, including after a restart or loss of the audio file. A fresh cache or rollback of the ledger loses this protection. The standard metadata backup does not replace these files.
+
 ## Travel graphics
 
 Open **Projekty**, select a finished edit, then **Dodaj animację**. Choose a film title or a named map, enter a heading and optional kicker, and choose a local typeface. The animation covers up to four seconds from the start. Use a short establishing shot there. **Bez grafiki** returns to the source. **Zmień animację** renders a fresh version from that source. Add music before graphics.

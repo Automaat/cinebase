@@ -167,5 +167,26 @@ async fn route_survives_music_and_voice_remixes() -> Result<()> {
     let captioned = cache.join("edits").join(&voiced).join("captions");
     assert_eq!(fs::read_to_string(captioned.join("speech.srt"))?, srt);
     check_mix(&captioned.join("vertical.mp4"), true)?;
+    let original = fs::read(edit.join("vertical.mp4"))?;
+    let prior = fs::read(cache.join("edits").join(&music).join("vertical.mp4"))?;
+    fs::create_dir(cache.join("sounds"))?;
+    fs::write(cache.join("sounds/ice.wav"), tone(1000., 30))?;
+    fs::write(cache.join("music/alternate.wav"), tone(400., 90))?;
+    let alternate = remix(
+        &app,
+        json!({"source":music,"track":"alternate.wav",
+        "sound":{"layers":[{"file":"ice.wav","at_frame":0,"frames":30,"gain_db":-3}]}}),
+    )
+    .await?;
+    let folder = cache.join("edits").join(&alternate);
+    check_mix(&folder.join("vertical.mp4"), true)?;
+    let info: Value = serde_json::from_slice(&fs::read(folder.join("music.json"))?)?;
+    assert_eq!(info["track"], "alternate.wav");
+    assert_eq!(info["source"], "demo");
+    assert_eq!(fs::read(edit.join("vertical.mp4"))?, original);
+    assert_eq!(
+        fs::read(cache.join("edits").join(&music).join("vertical.mp4"))?,
+        prior
+    );
     Ok(())
 }

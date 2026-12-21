@@ -1936,6 +1936,38 @@ body:has(dialog[open]) {
   cursor: pointer;
   padding: 10px 0;
 }
+#elevenDesk {
+  border-block: 1px solid var(--line);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+#elevenForm, #elevenLibrary, #elevenDesk label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+#elevenDesk :is(button, input, select, audio, textarea), #elevenClear {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+}
+#elevenDesk textarea {
+  resize: vertical;
+  color: inherit;
+  font: inherit;
+  background: #111214;
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+}
+#elevenQuote {
+  white-space: pre-wrap;
+  color: var(--gold);
+}
+#elevenDesk small {
+  color: var(--muted);
+}
 #soundForm, #soundFiles, #soundHandles, #soundForm label {
   display: grid;
   gap: 8px;

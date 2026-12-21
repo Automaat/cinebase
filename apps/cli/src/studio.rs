@@ -1,6 +1,7 @@
 pub mod backup;
 mod digest;
 mod direction;
+mod elevenlabs;
 mod events;
 mod grading;
 mod graphics;
@@ -91,6 +92,9 @@ pub struct Options {
     /// Trusted browser derivatives, keyed by capture ID
     #[arg(long)]
     cache: Option<PathBuf>,
+    /// Private server-side API key file for paid local music and sound requests
+    #[arg(long, requires = "cache")]
+    elevenlabs_key_file: Option<PathBuf>,
     /// Dedicated source COLLECTION=/absolute/path. Repeat for more inboxes
     #[arg(long, requires = "cache")]
     inbox: Vec<inbox::Inbox>,
@@ -148,6 +152,25 @@ async fn guard(
         host == format!("{ip}:{}", opts.port)
             && (addr.ip() == ip || opts.peer.iter().any(|peer| addr.ip() == *peer))
     });
+    if req.uri().path().starts_with("/api/elevenlabs")
+        && (!local
+            || req.headers().get_all(header::HOST).iter().count() != 1
+            || req
+                .headers()
+                .get_all(header::ORIGIN)
+                .iter()
+                .any(|v| v != format!("http://{host}").as_str())
+            || req
+                .headers()
+                .get_all("sec-fetch-site")
+                .iter()
+                .any(|v| v != "same-origin" && v != "none")
+            || ["forwarded", "x-forwarded-for", "x-forwarded-host"]
+                .iter()
+                .any(|h| req.headers().contains_key(*h)))
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if !(local || remote)
         || (req.uri().path() != "/"
             && req
@@ -637,6 +660,16 @@ fn router(app: App) -> Router {
         )
         .route("/api/graphics", get(graphics::options).post(graphics::make))
         .route("/api/music", get(music::list).post(music::score))
+        .route(
+            "/elevenlabs.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("web/elevenlabs.js"),
+                )
+            }),
+        )
+        .merge(elevenlabs::routes())
         .route("/api/sound/{slug}", get(sound::options))
         .route("/api/sound/{slug}/compare", post(sound::compare))
         .route(
@@ -1080,6 +1113,7 @@ mod tests {
                 inbox_speech: None,
                 lightroom_mcp: None,
                 caption_translator: None,
+                elevenlabs_key_file: None,
                 cache: Some(dir.path().to_owned()),
             },
         });

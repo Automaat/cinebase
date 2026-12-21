@@ -139,6 +139,7 @@ let musicCuts = [],
   currentMix,
   musicRequest = 0;
 function prepareMusic(cuts) {
+  window.generatedAudio?.reset();
   comparison.stop();
   narration.reset();
   musicCuts = cuts;
@@ -166,6 +167,7 @@ function refreshMusic(slug) {
   const select = $("scoreTrack");
   $("scorePanel").hidden = slug.startsWith("graphics-");
   if (slug !== soundSlug) {
+    window.generatedAudio?.reset();
     comparison.stop();
     soundSlug = null;
     narration.reset();
@@ -310,6 +312,7 @@ async function loadSound(slug) {
     }
     setEffectTime();
     $("soundForm").hidden = false;
+    window.generatedAudio?.load(data.frames);
   } catch {
     if (slug !== soundSlug) return;
     soundSlug = null;
@@ -356,6 +359,7 @@ $("soundForm").onsubmit = (e) => {
   const lead = Number($("soundLead").value);
   const tail = Number($("soundTail").value);
   makeMix({
+    ...(window.generatedAudio?.track() ? { track: window.generatedAudio.track() } : {}),
     sound: {
       cleanup: $("speechCleanup").value === "manual"
         ? { strength: Number($("speechStrength").value) }

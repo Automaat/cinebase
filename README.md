@@ -35,6 +35,8 @@ Follow the [reel and chaptered vlog runbook](TRAVEL.md) to test the complete wor
 
 Use [Photography](EDITING.md#photography) to match a finished JPEG to footage, make a captioned photo reveal or export an ordered 4:5 carousel.
 
+Optionally [generate instrumental music and sound effects](EDITING.md#elevenlabs-in-studio) from your own text. This requires a private server key and a separate paid confirmation. Audition saved variants locally and mix them into a new version.
+
 Open [Projekty → Plan wyjazdu](EDITING.md#trip-story-slate) to compare seven story formats, review camera angles and approve an editable draft. A single clip with no transcript is enough to start.
 
 Use the [private publication journal](EDITING.md#private-publication-journal) to annotate references, plan publication dates and compare manually imported results offline.
