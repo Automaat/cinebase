@@ -288,6 +288,73 @@ fn failure_and_restart_do_not_recharge_or_bypass_budget() {
 }
 
 #[tokio::test]
+async fn invalid_wav_does_not_hide_other_variants_or_refund_attempts() {
+    let (cache, app) = test_studio();
+    let store = Store::new(cache.path()).unwrap();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(96_036u32.to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data");
+    wav.extend(96_000u32.to_le_bytes());
+    wav.resize(96_044, 0);
+    let request = |variant| order(Kind::Effect, 500, variant);
+    let lock = store.lock().unwrap();
+    for variant in [1, 2] {
+        let item = Attempt {
+            id: request(variant).id,
+            kind: Kind::Effect,
+            duration_ms: 500,
+            variant,
+            created: storage::now().unwrap(),
+        };
+        let path = store.reserve(&item).unwrap();
+        fs::write(&path, &wav).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    drop(lock);
+    let bad = request(1).id;
+    let good = request(2).id;
+    let path = cache
+        .path()
+        .join("sounds")
+        .join(format!("eleven-{bad}.wav"));
+    let list = || async {
+        let (status, body) = call(&app, "", None, false, "").await;
+        assert_eq!(status, Status::OK);
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let initial = list().await;
+    assert_eq!(initial["variants"].as_array().unwrap().len(), 2);
+    for (mode, error) in [
+        (0o644, Status::SERVICE_UNAVAILABLE),
+        (0o600, Status::BAD_GATEWAY),
+    ] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        if mode == 0o600 {
+            fs::write(&path, b"broken").unwrap();
+        }
+        let state = list().await;
+        assert_eq!(state["remaining"], initial["remaining"]);
+        assert_eq!(state["unavailable"], 1);
+        assert_eq!(state["variants"].as_array().unwrap().len(), 1);
+        assert_eq!(state["variants"][0]["id"], good);
+        assert_eq!(
+            call(&app, &format!("/audio/{good}"), None, false, "").await,
+            (Status::OK, wav.clone())
+        );
+        assert_eq!(
+            call(&app, &format!("/audio/{bad}"), None, false, "")
+                .await
+                .0,
+            error
+        );
+        assert_eq!(
+            execute(&app.options, request(1), |_, _, _| panic!()),
+            Err(error)
+        );
+    }
+}
+
+#[tokio::test]
 async fn synthetic_mp3_round_trip_through_both_libraries() {
     if transport::check_ffmpeg().is_err() {
         return;

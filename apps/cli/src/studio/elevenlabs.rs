@@ -106,6 +106,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Web<T> + Send + 'sta
 async fn status(State(app): State<App>) -> Web<Json<Value>> {
     blocking(move || {
         let mut variants = Vec::new();
+        let mut unavailable = 0;
         let mut remaining = 0;
         let mut reason = "missing_cache";
         if let Ok(cache) = direction::cache(&app) {
@@ -113,7 +114,10 @@ async fn status(State(app): State<App>) -> Web<Json<Value>> {
             let records = store.records()?;
             remaining = storage::remaining(&records)?;
             for item in records {
-                variants.push(store.summary(&item)?);
+                match store.summary(&item) {
+                    Ok(summary) => variants.push(summary),
+                    Err(_) => unavailable += 1,
+                }
             }
             reason = if app.options.elevenlabs_key_file.is_none() {
                 "missing_key"
@@ -127,7 +131,7 @@ async fn status(State(app): State<App>) -> Web<Json<Value>> {
         }
         Ok(Json(
             json!({"enabled":reason=="ready","reason":reason,"daily_limit":DAILY,
-            "remaining":remaining,"variants":variants}),
+            "remaining":remaining,"variants":variants,"unavailable":unavailable}),
         ))
     })
     .await
